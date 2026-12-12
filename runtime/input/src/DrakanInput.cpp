@@ -1289,10 +1289,8 @@ void InputModule::carryDragonCamera(IGuest& g, uint32_t ctx, uint32_t dragon, co
 
 bool InputModule::sceneBlocksControl(IGuest& g, bool dragon) const {
     constexpr uint32_t kActiveSequenceCount = 0x23c;
-    constexpr uint32_t kHandleFlags = 0x4, kHandleRunning = 0x20;
+    constexpr uint32_t kHandleFlags = 0x4, kControllerListMask = 0x30;
     constexpr uint32_t kCameraSceneControl = 0x2000;
-    // Arokh can move under player control with bit 0x20 clear after a save restore. A sequence must be running
-    // for the clear bit to signal a scene's run/stop action.
     if (camera_.sequenceManager && !g.read32(camera_.sequenceManager + kActiveSequenceCount))
         return false;
     const auto& l = camera_.layout;
@@ -1311,7 +1309,9 @@ bool InputModule::sceneBlocksControl(IGuest& g, bool dragon) const {
             return true;
     }
     const uint32_t h = valid(ctx, uint64_t(l.contextActor) + 4) ? g.read32(ctx + l.contextActor) : 0;
-    return valid(h, uint64_t(kHandleFlags) + 4) && !(g.read32(h + kHandleFlags) & kHandleRunning);
+    // Bits 4-5 select the controller update list (PAL 0x14185c). Entering a cave can switch Arokh
+    // from 0x20 to 0x10 while a background sequence runs. A scene stop removes him from both.
+    return valid(h, uint64_t(kHandleFlags) + 4) && !(g.read32(h + kHandleFlags) & kControllerListMask);
 }
 
 // dragon_mode = mouse: the counts gathered since the last world tick turn the controlled Arokh's transform about the

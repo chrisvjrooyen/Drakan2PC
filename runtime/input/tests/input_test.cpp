@@ -805,8 +805,7 @@ static void testDragonMouseSteer() {
         }
     }
     {
-        // a scene holds him (handle flags bit 0x20 clear): no steering, and the mouse's Attack (Square) is not sent;
-        // both come back when the scene gives him back
+        // A scene removes him from both controller update lists. Steering and Attack resume on handoff.
         FakeGuest g;
         setup(g);
         const uint32_t sequenceCount = CameraProfile{}.sequenceManager + 0x23c;
@@ -833,19 +832,21 @@ static void testDragonMouseSteer() {
         NEAR(yawOf(g), -0.2, 1e-4); // the counts of the held tick are dropped, this tick's apply
         CHECK(m.fillPadSample(0, 0, buf));
         CHECK((unpackPadSample(buf).buttons & Pad::SQUARE) != 0);
-        // A restored Grimstone save has bit 0x20 clear during regular, steerable gameplay.
+        // Without a sequence, the list flags alone cannot signal a scene hold.
         g.write32(sequenceCount, 0);
-        g.write32(actorHandle + 4, 0x1055);
+        g.write32(actorHandle + 4, 0x1049);
         m.beginFrame(f);
         m.beforePadMgrUpdate(g, true);
         NEAR(yawOf(g), -0.4, 1e-4);
         CHECK(m.fillPadSample(0, 0, buf));
         CHECK((unpackPadSample(buf).buttons & Pad::SQUARE) != 0);
     }
-    {
-        // Meeting Tuiri re-enables Arokh's updates before the cinematic camera gives control back.
+    for (uint32_t flags : {0x1069u, 0x1055u}) {
+        // Meeting Tuiri resumes updates before the camera gives control back. Test both update lists,
+        // including the one Arokh joins when Rynn crosses a Ravenshold cave entrance (issue #51).
         FakeGuest g;
         setup(g);
+        g.write32(actorHandle + 4, flags);
         g.write32(CameraProfile{}.sequenceManager + 0x23c, 1);
         g.write32(CAM + 0x48, 0x2000);
         InputModule m;

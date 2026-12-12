@@ -61,12 +61,14 @@ The keys were already right: W / S = forward / back (axis 2), Space (Triangle) c
 up raises the nose (mouse-look sense) and `invert_y` reverses it. The stick path had the opposite sense: mouse up put
 the nose down, as a pad's stick does. Steering stops while a physical right stick or an `RSTICK` binding is active,
 in menus, while host-owned or uncaptured, during scripted control (`0x4fbafc`), and while his `+0x94` bit 0 is set
-(controller A reads no player input then). With a sequence running, mounted input is held while either Arokh's
-handle has updates disabled (`+4` bit `0x20` clear) or the camera remains under scene control (`+0x48` bit `0x2000`).
+(controller A reads no player input then). With a sequence running, mounted input is held while Arokh is off both
+controller update lists (handle `+4 & 0x30` is zero) or the camera remains under scene control (`+0x48` bit `0x2000`).
+Either list allows control. At the [Ravenshold caves](../journal/2026-12-13/issue51-ravenshold-cave-input.md),
+Arokh can switch from `0x20` to `0x10` while Rynn is on foot and a background sequence keeps running.
 The camera keeps the lock through the landing in Alwarren's Meeting Tuiri scene, where the actor's updates resume
 before the cinematic ends. While held, all stick axes are centred, queued gameplay presses are discarded, and the pad
-keeps Start and Select. Cross is suppressed because it makes Arokh dive. A restored Grimstone Mines quicksave with
-bit `0x20` clear and no active sequence still permits mouse steering and Attack.
+keeps Start and Select. Cross is suppressed because it makes Arokh dive. With no active sequence, the list flags
+alone never block controls.
 His `+0x94` bit 3 (the branch where A does not pitch him) stops the mouse
 pitch. Both bits are [M] and were not seen set in flight. Bit 3 is set during a landing but not while he stands or
 walks, so the mouse pitch is also held while his instance data `+0x9c` is 1 (on the ground: Ready, Walk, strafe; 0 in
