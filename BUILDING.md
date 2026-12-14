@@ -50,8 +50,11 @@ failing the build; `upload_artifacts=false` skips uploading.
   SDK. `scripts/buildtool/vs_toolchain.py` picks the instance and its generator for `Build-LocalGame.ps1`,
   `Build-Drakan.ps1` and `build_tool.py` (2022, then 2026, then 2019; an existing build tree keeps the instance it was
   configured with, and a tree whose instance is gone gets a fresh CMake cache). It also finds a CMake that knows the
-  generator (3.21+, 4.2+ for Visual Studio 2026) on PATH, under `build/native-tools` or in the instance, else installs
-  one from PyPI into `build/native-tools/cmake-4`. `DRAKAN_VS_INSTANCE=<installation path>` forces an instance. The
+  generator (3.21+, 4.2+ for Visual Studio 2026) on PATH, under `build/native-tools` or in the instance. If none
+  qualifies, the builder downloads the Windows x64 CMake wheel from PyPI, verifies the SHA-256 in
+  `scripts/buildtool/kit/installer.lock.json` and unpacks it into `build/native-tools/cmake-4` without pip.
+  For an offline build, put a compatible CMake on PATH before starting the builder.
+  `DRAKAN_VS_INSTANCE=<installation path>` forces an instance. The
   CMake presets name Visual Studio 17 2022; with another version pass `-G "<generator>"` and
   `-DCMAKE_GENERATOR_INSTANCE=<path>` (prerelease channels: `<path>,version=<version>`) after `--preset`.
 - Linux compiler only: GCC with C++20, CMake and Ninja.
@@ -188,7 +191,7 @@ when "Start the game when the build has finished" is ticked).
 
 `Build-Drakan.cmd` runs `scripts/buildtool/Build-Drakan.ps1` with the bundled PowerShell (else `pwsh` on PATH). It
 checks Python (bundled, else 3.11+ on PATH), Git (only when the kit lacks the bundled sources) and disk space, and when
-no VS 2022 instance has the C++ x64 tools and CMake it installs the VCTools workload with `--passive` (one UAC
+no supported Visual Studio instance has the C++ x64 tools it installs the VCTools workload with `--passive` (one UAC
 prompt): through the Visual Studio Installer already on the PC when VS 2022 Build Tools exist, else with
 `winget install Microsoft.VisualStudio.2022.BuildTools --override ...`; without winget it stops and links the Build
 Tools page. It never downloads and starts an installer itself, because that pattern makes antivirus heuristics flag

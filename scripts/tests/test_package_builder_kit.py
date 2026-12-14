@@ -335,7 +335,7 @@ class BuilderKitTests(unittest.TestCase):
 
     def test_installer_inputs_are_pinned(self):
         lock = json.loads((kit.KIT / "installer.lock.json").read_text(encoding="utf-8"))
-        for name in ("python", "pwsh", "node", "ffmpeg"):
+        for name in ("python", "cmake", "pwsh", "node", "ffmpeg"):
             with self.subTest(name=name):
                 self.assertTrue(lock[name]["url"].startswith("https://"))
                 self.assertRegex(lock[name]["sha256"], r"^[0-9a-f]{64}$")

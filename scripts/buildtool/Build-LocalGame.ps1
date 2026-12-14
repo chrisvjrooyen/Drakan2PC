@@ -521,7 +521,7 @@ if ($windowsHost -and -not $WindowsNinja -and -not $webBuild) {
     # Visual Studio 2019, 2022 or 2026 (Insiders included) and a CMake that knows its generator; an existing tree keeps
     # the instance it was configured with (vs_toolchain.py).
     $toolchainJson = & $Python (Join-Path $PSScriptRoot 'vs_toolchain.py') --build-dir $runtimeBuild
-    if ($LASTEXITCODE -ne 0 -or -not $toolchainJson) { throw 'No usable Visual Studio C++ toolchain (see the message above).' }
+    if ($LASTEXITCODE -ne 0 -or -not $toolchainJson) { throw 'Could not prepare Visual Studio and CMake (see the message above).' }
     $toolchain = ($toolchainJson | Select-Object -Last 1) | ConvertFrom-Json
     $cmake = $toolchain.cmake
     foreach ($tree in $toolchain.stale) {

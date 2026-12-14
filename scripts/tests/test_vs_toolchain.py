@@ -1,10 +1,15 @@
 """Visual Studio instance and generator choice for the Windows build (scripts/buildtool/vs_toolchain.py)."""
 
+import hashlib
 import importlib.util
+import io
 import sys
 import tempfile
 import unittest
+import zipfile
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("vs_toolchain", REPO / "scripts/buildtool/vs_toolchain.py")
@@ -78,6 +83,58 @@ class ChooseTests(unittest.TestCase):
     def test_vs2026_needs_cmake_4_2(self):
         self.assertEqual(vs.MIN_CMAKE[18], (4, 2))
         self.assertEqual(vs.MIN_CMAKE[16], (3, 21))
+
+
+class CMakeTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.instance = vs.Instance(str(self.root / "Visual Studio"), INSIDERS.version, False)
+        self.exe = self.root / vs.LOCAL_CMAKE / "cmake/data/bin/cmake.exe"
+        self.enterContext(mock.patch.object(vs.shutil, "which", return_value=None))
+        self.stderr = self.enterContext(redirect_stderr(io.StringIO()))
+        self.stdout = self.enterContext(redirect_stdout(io.StringIO()))
+        wheel = io.BytesIO()
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("cmake/data/bin/cmake.exe", b"new")
+            archive.writestr("cmake/data/share/module.cmake", b"module")
+        spec = {"url": "https://example.invalid/cmake.whl", "sha256": hashlib.sha256(wheel.getvalue()).hexdigest()}
+        self.enterContext(mock.patch("extras.load_lock", return_value={"cmake": spec}))
+        wheel.seek(0)
+        self.urlopen = self.enterContext(mock.patch("urllib.request.urlopen", return_value=wheel))
+
+    def test_missing_cmake_unpacks_wheel_without_pip_and_reuses_install(self):
+        def version(command, **kwargs):
+            exe, flag = command
+            self.assertEqual(flag, "--version")
+            self.assertEqual(Path(exe).read_bytes(), b"new")
+            return mock.Mock(stdout="cmake version 4.2.3")
+
+        with mock.patch.object(vs.subprocess, "run", side_effect=version):
+            self.assertEqual(vs.find_cmake(self.instance, self.root), str(self.exe))
+            self.assertEqual(vs.find_cmake(self.instance, self.root, install=False), str(self.exe))
+        self.assertEqual((self.exe.parents[1] / "share/module.cmake").read_bytes(), b"module")
+        self.urlopen.assert_called_once()
+        self.assertIn("Downloading", self.stderr.getvalue())
+        self.assertEqual(self.stdout.getvalue(), "")
+
+    def test_no_install_does_not_download(self):
+        with self.assertRaisesRegex(RuntimeError, r"CMake 4\.2\+ is required"):
+            vs.find_cmake(self.instance, self.root, install=False)
+        self.urlopen.assert_not_called()
+
+    def test_bad_digest_is_rejected_before_running_cmake(self):
+        self.urlopen.return_value = io.BytesIO(b"wrong archive")
+        with mock.patch.object(vs.subprocess, "run") as run, self.assertRaisesRegex(RuntimeError, "SHA-256"):
+            vs.find_cmake(self.instance, self.root)
+        run.assert_not_called()
+        self.assertFalse(self.exe.exists())
+
+    def test_unusable_wheel_preserves_existing_install(self):
+        self.exe.parent.mkdir(parents=True)
+        self.exe.write_bytes(b"old")
+        with mock.patch.object(vs, "cmake_version", return_value=(4, 1)), self.assertRaisesRegex(RuntimeError, "PATH"):
+            vs.find_cmake(self.instance, self.root)
+        self.assertEqual(self.exe.read_bytes(), b"old")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,15 @@ The single ISO pipeline is `scripts/buildtool/Build-LocalGame.ps1`. Linux uses t
 `Build-Drakan.sh` bootstrap; Windows can request `-TargetPlatform web` through WSL.
 See [BUILDING.md](../../BUILDING.md#linux-and-browser-iso-builds) for commands.
 
+## Windows builder tools
+
+Setup runs the build scripts under isolated, embedded Python. Its default search
+path excludes the script directory, and it has no pip. When Visual Studio needs
+a newer CMake than the machine provides, `scripts/buildtool/vs_toolchain.py`
+unpacks the verified Windows x64 wheel and runs its native executable directly.
+See [Windows prerequisites](../../BUILDING.md#prerequisites) and the
+[issue #52 reproduction](../journal/2026-12-15/setup-cmake.md).
+
 ## Build CPU affinity
 
 The Windows builders optionally accept `-CpuAffinity 0xFFF` alongside their

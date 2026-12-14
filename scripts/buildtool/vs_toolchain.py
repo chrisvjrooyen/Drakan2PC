@@ -7,8 +7,8 @@ installed, so an incremental build never switches compilers under the existing o
 is reported as stale (the caller removes its CMake cache and the tree is configured again).
 
 CMake must be 3.21+ (presets) and know the chosen generator (Visual Studio 18 2026 needs 4.2+). Candidates: cmake on
-PATH, the repo-local copies under build/native-tools, the instance's own bundled CMake. When none fits, a pinned CMake
-is installed from PyPI into build/native-tools/cmake-4 (no admin rights needed).
+PATH, the repo-local copies under build/native-tools, the instance's own bundled CMake. When none fits, unpack the
+SHA-256-pinned Windows wheel into build/native-tools/cmake-4. Setup's embedded Python has no pip.
 
     python vs_toolchain.py [--build-dir DIR ...] [--no-install] [--instance-only]
 
@@ -25,16 +25,22 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import zipfile
+from contextlib import redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
+
+# The kit's embedded Python omits the script directory needed for the download helper.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 ROOT = Path(__file__).resolve().parents[2]
 GENERATORS = {16: "Visual Studio 16 2019", 17: "Visual Studio 17 2022", 18: "Visual Studio 18 2026"}
 # 2022 is the configuration CI and the release kit use; 2026 next, 2019 last.
 PREFERENCE = (17, 18, 16)
 MIN_CMAKE = {16: (3, 21), 17: (3, 21), 18: (4, 2)}
-PIP_CMAKE = "cmake>=4.2,<5"
 LOCAL_CMAKE = Path("build/native-tools/cmake-4")
+CMAKE_EXE = Path("cmake/data/bin/cmake.exe")
 VC_TOOLS = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
 
 
@@ -136,8 +142,8 @@ def stale(build_dirs: list[Path], chosen: Instance) -> list[str]:
 
 def cmake_version(exe: str | Path) -> tuple[int, ...] | None:
     try:
-        text = subprocess.run([str(exe), "--version"], capture_output=True, text=True, check=False).stdout
-    except OSError:
+        text = subprocess.run([str(exe), "--version"], capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
         return None
     m = re.search(r"cmake version (\d+)\.(\d+)", text)
     return (int(m.group(1)), int(m.group(2))) if m else None
@@ -148,45 +154,57 @@ def candidates(instance: Instance, root: Path) -> list[Path]:
     on_path = shutil.which("cmake")
     if on_path:
         out.append(Path(on_path))
-    # pip --target copies: data/bin holds the real executable (bin/ only has launchers that need the package on
-    # sys.path). The 3.x copy first: CMake 4 is only needed for the Visual Studio 18 generator.
-    out.append(root / "build/native-tools/cmake/data/bin/cmake.exe")
-    out.append(root / LOCAL_CMAKE / "cmake/data/bin/cmake.exe")
+    # Use the wheel's native executable, not a Python launcher. Prefer an existing 3.x copy when sufficient.
+    out.append(root / "build/native-tools" / CMAKE_EXE)
+    out.append(root / LOCAL_CMAKE / CMAKE_EXE)
     out.append(Path(instance.path) / "Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe")
     return out
 
 
-def find_cmake(instance: Instance, root: Path = ROOT, install: bool = True, python: str = sys.executable) -> str:
+def install_cmake(target: Path, need: tuple[int, int]) -> Path:
+    import extras
+
+    # Keep stdout exclusively for the toolchain JSON consumed by PowerShell.
+    with redirect_stdout(sys.stderr):
+        wheel = extras.download(extras.load_lock()["cmake"], target.parent)
+    # An interrupted extraction must not leave a discoverable cmake.exe without its modules.
+    target.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target) as temp:
+        stage = Path(temp)
+        extras.safe_extract_zip(wheel, stage)
+        version = cmake_version(stage / CMAKE_EXE)
+        if not version or version < need:
+            raise RuntimeError(f"{wheel.name} did not provide a usable CMake")
+        current = target / "cmake"
+        previous = stage / "previous"
+        if current.exists():
+            current.rename(previous)
+        try:
+            (stage / "cmake").rename(current)
+        except OSError:
+            if previous.exists():
+                previous.rename(current)
+            raise
+    return target / CMAKE_EXE
+
+
+def find_cmake(instance: Instance, root: Path = ROOT, install: bool = True) -> str:
     need = MIN_CMAKE[instance.major]
     for exe in candidates(instance, root):
         if exe.is_file():
             version = cmake_version(exe)
             if version and version >= need:
                 return str(exe)
+    required = f"CMake {need[0]}.{need[1]}+"
     if not install:
-        raise RuntimeError(f"CMake {need[0]}.{need[1]}+ is required for {instance.generator}")
-    target = root / LOCAL_CMAKE
-    print(f"Installing {PIP_CMAKE} into {target} (no CMake {need[0]}.{need[1]}+ found)", file=sys.stderr)
-    subprocess.run(
-        [
-            python,
-            "-m",
-            "pip",
-            "install",
-            "--disable-pip-version-check",
-            "--upgrade",
-            "--target",
-            str(target),
-            PIP_CMAKE,
-        ],
-        check=True,
-        stdout=sys.stderr,
-    )
-    exe = target / "cmake/data/bin/cmake.exe"
-    version = cmake_version(exe)
-    if not version or version < need:
-        raise RuntimeError(f"The CMake installed into {target} did not run")
-    return str(exe)
+        raise RuntimeError(f"{required} is required for {instance.generator}")
+    try:
+        return str(install_cmake(root / LOCAL_CMAKE, need))
+    except (OSError, RuntimeError, zipfile.BadZipFile) as error:
+        raise RuntimeError(
+            f"Could not install CMake for {instance.generator}: {error}\n"
+            f"Retry the build or install {required} on PATH and restart the builder."
+        ) from error
 
 
 def select(build_dirs: list[Path], root: Path = ROOT, install: bool = True, with_cmake: bool = True) -> dict:
