@@ -26,5 +26,15 @@ overlay applies at the next texture load.
 ## Verified
 
 * `texture_budget_policy` test (new cases for `farther`) passes; the runtime file compiles.
-* Not run in the game: no game build tree or ISO was available in this session. The reporter's log line to compare is
-  `[texbudget] level 'Level 8 - Stratos': ... texture loads did not fit`, which should read 0 or near it after the fix.
+* Game run (full rebuild, `scripts/harness/play_run.py --level stratos`, the reporter's distances through
+  `DRAKAN_VIEW_DISTANCE=3 DRAKAN_FAR_SCENERY=0 DRAKAN_DRAW_DISTANCE=4 DRAKAN_LOD_DISTANCE=8 DRAKAN_TERRAIN_DISTANCE=4`,
+  A/B by `DRAKAN_TEX_CACHE_KB=native` against the default). Route: `DRAKAN_PLAYTEST_POS=655555 147500 956500 0`
+  (`HOLD=60`, `SOFT=1`) puts Rynn 2,600 units in front of Arokh (spawned at 655555, 147225, 953926); W walks her into him,
+  which mounts (E calls him away and does not mount); three Space taps take off; 1,500 mouse counts (about 0.002 rad
+  each) turn him from yaw 3.03 to 0, the way out of the start cavern (-z); W with Space held climbs to the ceiling of
+  about 164,000. He then flies about 125,000 units out over the islands in a minute (`DRAKAN_DRAGON_TRACE=1` positions).
+  * native: the cache fills (5.24 of 5.24 MB) and 10 Stratos texture loads did not fit. auto: the budget goes
+    5,242,880 -> 16,777,216 bytes on the first load and 0 loads missed.
+  * Pictures (`build/harness/issue53-ride-{native,auto}`): islands and sky drawn correctly on both sides in this
+    minute; the reporter's garbled panels came after a much longer session (13,000 misses), which this short flight
+    does not reach. So the overflow is reproduced, the visible failure is not.
