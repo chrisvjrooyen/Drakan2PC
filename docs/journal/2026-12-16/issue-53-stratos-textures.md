@@ -38,3 +38,10 @@ overlay applies at the next texture load.
   * Pictures (`build/harness/issue53-ride-{native,auto}`): islands and sky drawn correctly on both sides in this
     minute; the reporter's garbled panels came after a much longer session (13,000 misses), which this short flight
     does not reach. So the overflow is reproduced, the visible failure is not.
+  * Five-minute flight (same start; `DRAKAN_PLAYTEST_WAYPOINTS` with `WP_ACTIVATE=8000` takes over at the cavern exit
+    and flies 18 points back and forth along x 632,000 to 672,000, z 840,000 to 925,000 at y 164,000; all reached in
+    both runs): native over 1,000 Stratos texture loads did not fit (5.22 of 5.24 MB in use), auto 0. Screenshots every
+    1,500 frames (`build/harness/issue53-long-{native,auto}`) differ only by combat effects (enemy dragons, spell
+    flashes); no striped or missing sky panels and no missing islands. The corridor keeps the same few islands in view,
+    so the native run is in the runaway miss state of the report without its pictures; a route that sweeps the sky
+    panels would be needed to show them.
