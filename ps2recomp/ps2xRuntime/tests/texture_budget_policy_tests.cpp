@@ -18,6 +18,11 @@ int main() {
            budgetFor(true, "auto", true) == kMaxBudgetKb * 1024u);
     assert(budgetFor(false, nullptr, true) == 0 && budgetFor(true, "native", true) == 0);
     assert(budgetFor(true, "6144", true) == 6144u * 1024u);
+    // Raised draw distances: auto raises a disc level too (issue 53, Stratos); native and numbers still win.
+    assert(budgetFor(false, nullptr, false, true) == kCampaignBudget);
+    assert(budgetFor(false, "auto", true, true) == kMaxBudgetKb * 1024u);
+    assert(budgetFor(false, "native", true, true) == 0 && budgetFor(false, "6144", true, true) == 6144u * 1024u);
+    assert(budgetFor(true, nullptr, false, true) == kCampaignBudget);
     assert(budgetFor(true, "8m") == kCampaignBudget);
     assert(budgetFor(false, "-5") == 0);
     // "0" turns it off everywhere; a number applies to every game, clamped.

@@ -313,7 +313,8 @@ constexpr Entry kEntries[] = {
      "the game's own texture memory: auto = 8192 KiB in Order of the Flame and in any level from a mod pack (their "
      "levels hold more textures; less and a level can wait for its textures; 16384 KiB there while far_scenery widens "
      "a view_distance above 1), the original 5530 KiB in the disc "
-     "levels | native = always the original size | 1024 .. 16384 = that many KiB everywhere (PAL only; env "
+     "levels unless a view, draw, LOD or ground texture distance is above 1 (then the same raise; 16384 KiB with "
+     "heap_extend) | native = always the original size | 1024 .. 16384 = that many KiB everywhere (PAL only; env "
      "DRAKAN_TEX_CACHE_KB)"},
     {"video", "hd_texture_keep_s", "60",
      "seconds an HD or upscaled texture stays in video memory after it was last drawn, 4 .. 600, so turning back "

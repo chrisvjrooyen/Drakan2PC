@@ -512,6 +512,10 @@ The renderer caches these lists per terrain layout, fog range, view layer and ca
 authored lists at every view distance because the terrain search cannot see the model walls between chambers.
 Gameplay and collision use the authored lists. `DRAKAN_FAR_LAND_REACH` can cap the search for performance comparisons.
 With far scenery enabled, `game_texture_cache_kb = auto` gives converted levels 16 MB.
+Disc levels keep the native 5.4 MB only at the original distances: with any of `view_distance`, the model draw or
+LOD distance or the ground texture distance above 1, `auto` raises them too (16 MB with `heap_extend`, else 8 MB).
+At the native size Stratos at view distance x3 missed over 13,000 texture loads in a few minutes, which drew sky
+panels garbled or as bare fog and let islands vanish (issue 53).
 [distance view](../journal/2026-11-16/ootf-distance-view.md).
 
 Object `+0xf8` comes from the model's 0x0200 float (`shading & 0x20000`), from `radius * 70.71` (`0x17f8d8`) or from a

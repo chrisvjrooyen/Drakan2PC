@@ -34,7 +34,12 @@ inline bool equalsNoCase(const char* a, const char* b) {
 // `wide`: far scenery widens the terrain draw ([video] far_scenery with view_distance above 1): converted levels then
 // keep the textures of 150 cells of islands resident, which overflowed 8 MiB in the Islands (a near island and Arokh
 // went undrawn), so "auto" gives a raised level the largest budget. The extended heap that far scenery needs has room.
-inline uint32_t budgetFor(bool raised, const char* setting, bool wide = false) {
+// `farther`: the player draws the world further than the PS2 did (view, model draw, model LOD or ground texture
+// distance above 1). The disc levels' native budget was sized for the original distances: Stratos at view distance x3
+// missed over 13,000 texture loads in a few minutes (issue 53: sky panels drawn garbled or as bare fog, islands
+// vanishing), so "auto" raises a disc level too then, to the largest budget when `wide` (the caller also sets it when
+// the heap extends).
+inline uint32_t budgetFor(bool raised, const char* setting, bool wide = false, bool farther = false) {
     if (setting && *setting && !equalsNoCase(setting, "auto")) {
         if (equalsNoCase(setting, "native"))
             return 0;
@@ -50,7 +55,7 @@ inline uint32_t budgetFor(bool raised, const char* setting, bool wide = false) {
             return clamped * 1024u;
         }
     }
-    return raised ? (wide ? kMaxBudgetKb * 1024u : kCampaignBudget) : 0;
+    return raised || farther ? (wide ? kMaxBudgetKb * 1024u : kCampaignBudget) : 0;
 }
 
 // The value to write over the manager's budget word, or 0 to leave it. Only ever raises a positive budget.

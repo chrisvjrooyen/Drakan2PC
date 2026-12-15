@@ -2,9 +2,12 @@
 #include "drakan_texture_budget.h"
 #include "drakan_guest_layout.h"
 #include "drakan_config.h"
+#include "drakan_extended_heap.h"
 #include "drakan_game.h"
 #include "drakan_lifecycle.h"
+#include "drakan_model_detail.h"
 #include "drakan_region.h"
+#include "drakan_terrain_distance.h"
 #include "drakan_texture_budget_policy.h"
 #include "drakan_view_distance.h"
 #include "ps2_runtime.h"
@@ -40,6 +43,16 @@ std::atomic<bool> g_packLevel{false};
 uint64_t g_calls = 0, g_full = 0;
 std::string g_level;
 
+// The automatic budget for the current settings (live: the distances can change in the settings overlay).
+uint32_t autoTarget(bool raised) {
+    // Any distance above the original keeps more of a level's textures resident at once.
+    const bool farther = drakan_view_distance::factor() > 1.0f || drakan_model_detail::drawFactor() > 1.0f ||
+                         drakan_model_detail::lodFactor() > 1.0f || drakan_terrain_distance::factor() > 1.0f;
+    static const bool roomy = drakan_extended_heap::heapWillExtend();
+    const bool wide = drakan_view_distance::sceneryWidens() || (farther && roomy);
+    return budgetFor(raised, g_setting.c_str(), wide, farther);
+}
+
 bool isPackLevel(const std::string& name) {
     std::lock_guard<std::mutex> l(g_levelsMutex);
     for (const std::string& p : g_packLevels)
@@ -57,8 +70,7 @@ void overBudget(uint8_t* ram, R5900Context* ctx, PS2Runtime* rt) {
         const uint32_t request = GPR_U32(ctx, 6);
         uint32_t inForce = budget;
         ++g_calls;
-        if (const uint32_t raised =
-                raisedBudget(budget, budgetFor(raise, g_setting.c_str(), drakan_view_distance::sceneryWidens()))) {
+        if (const uint32_t raised = raisedBudget(budget, autoTarget(raise))) {
             std::memcpy(ram + kManager + 4, &raised, 4);
             inForce = raised;
             if (budget != g_lastLogged) { // once per engine budget value (boot, then the level's)
@@ -89,8 +101,7 @@ void beforeLevelLoad(const drakan_lifecycle::Event& e) {
         e.level.c_str(), [](const char* n) { return isPackLevel(n); }, std::getenv("DRAKAN_START_LEVEL"),
         std::getenv("DRAKAN_START_LEVEL_FROM"));
     g_packLevel.store(pack);
-    const uint32_t target = budgetFor(pack || drakan_game::current() != drakan_game::Game::Drakan, g_setting.c_str(),
-                                      drakan_view_distance::sceneryWidens());
+    const uint32_t target = autoTarget(pack || drakan_game::current() != drakan_game::Game::Drakan);
     std::fprintf(stderr, "[texbudget] level '%s'%s: texture cache budget %s\n", e.level.c_str(),
                  pack ? " (from a pack)" : "", target ? (std::to_string(target / 1024) + " KiB").c_str() : "native");
 }
