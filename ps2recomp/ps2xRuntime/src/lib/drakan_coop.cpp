@@ -450,8 +450,11 @@ struct Claim {
     int32_t damage;
     int player; // the claimant (stamped by the server)
 };
-std::deque<Claim> g_claims; // host: validated-on-apply claims from the client
-int32_t g_pendingHurt = 0;  // client: damage taken from host enemies, applied at the next boundary
+std::deque<Claim> g_claims;           // host: validated-on-apply claims from the client
+int32_t g_pendingHurt = 0;            // client: damage taken from host enemies, applied at the next boundary
+int g_testHurt = 0, g_testHurtMs = 0; // DRAKAN_COOP_TEST_HURT
+bool g_testHurtOld = false;
+double g_lastTestHurt = 0;
 std::mutex g_hookM;
 std::deque<std::vector<uint8_t>> g_objEvents;      // replays waiting for the guest (EE thread)
 std::unordered_map<uint64_t, uint64_t> g_suppress; // (key, type) -> until ms: a replayed message must not echo
@@ -1595,7 +1598,7 @@ void clientEvents(drakan_input::IGuest& guest, uint8_t* rdram) {
             if (lethal) {
                 g_pendingHurt = 0;
                 startDeath(rdram);
-            } else if (d > 0 && mounted) {
+            } else if (d > 0 && mounted && !g_testHurtOld) {
                 g_pendingHurt = 0;
                 setPlayerHp(rdram, hp - d);
                 ++g_st.hurtApplied;
@@ -2481,6 +2484,8 @@ void clientTick(drakan_input::IGuest& guest, uint8_t* rdram, uint32_t levelHash,
 //   follows the anchor; Arokh faces his -z axis, so a negative _DIST puts the creature in front of a dragon.
 // DRAKAN_COOP_TEST_FORCE_GHOST=1     (host): every creature targets the partner's ghost when there is one.
 // DRAKAN_COOP_TEST_TAKE=<file>       : remove the first live pickup once the file exists (a stand-in for taking it).
+// DRAKAN_COOP_TEST_HURT=<n>,<ms>[,old] (client): n damage as from a host enemy every ms; `old` sends a mounted
+//   player's damage through Rynn's damage method as before the mounted fix (to show the crash it caused).
 // DRAKAN_COOP_TEST_GOD=1             : keep the local player's HP at its maximum.
 // DRAKAN_COOP_TEST_CLAIM=<ms>       : (client) claim damage on the nearest live proxy every <ms> (no weapon needed).
 struct TestGoto {
@@ -2739,6 +2744,15 @@ void testAids(drakan_input::IGuest& guest, uint8_t* rdram) {
                                          : -1.0,
                     g_aiLast.count(h) && g_aiLast[h] ? "ghost" : "player");
     }
+    if (g_testHurt > 0 && !g_host && g_keyedThisLevel && nowMs() - g_lastTestHurt > g_testHurtMs) {
+        if (g_lastTestHurt > 0) { // the first interval only starts the clock
+            g_pendingHurt += g_testHurt;
+            coopLog("test: %d damage as from a host enemy (%s, hp %d)", g_testHurt,
+                    senderClass(rdram, controlled(rdram)) == world::kClassDragon ? "on the dragon" : "on foot",
+                    playerHp(rdram));
+        }
+        g_lastTestHurt = nowMs();
+    }
     if (!g_takeFile.empty() && !g_takeDone && g_keyedThisLevel && fileTick % 20 == 3) {
         if (std::FILE* f = std::fopen(g_takeFile.c_str(), "rb")) {
             std::fclose(f);
@@ -2851,6 +2865,11 @@ void install(PS2Runtime& rt) {
     g_god = std::getenv("DRAKAN_COOP_TEST_GOD") != nullptr;
     if (const char* s = std::getenv("DRAKAN_COOP_TEST_TAKE"))
         g_takeFile = s;
+    if (const char* s = std::getenv("DRAKAN_COOP_TEST_HURT")) {
+        char mode[8] = {};
+        if (std::sscanf(s, "%d,%d,%7s", &g_testHurt, &g_testHurtMs, mode) >= 2)
+            g_testHurtOld = std::string(mode) == "old";
+    }
     g_forceGhost = std::getenv("DRAKAN_COOP_TEST_FORCE_GHOST") != nullptr;
     g_forceAll = g_forceGhost && std::string(std::getenv("DRAKAN_COOP_TEST_FORCE_GHOST")) == "all";
     if (const char* s = std::getenv("DRAKAN_COOP_TEST_SUMMON")) {
