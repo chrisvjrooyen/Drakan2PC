@@ -305,6 +305,9 @@ struct Flight {
         false; // an Arokh body: its init inserts itself and, with camera mode 7, returns before the rider link
     uint32_t linkA = 0, linkB = 0,
              partner = 0; // the controlled actor's rider / dragon link (data+0x4d8) before the spawn
+    // The camera actor's attach list (+0x90: array of registry refs, +0x98 count) before the spawn, see spawnStage2.
+    uint32_t camList = 0, camCount = 0;
+    uint16_t camRefs[4] = {};
 } g_flight;
 constexpr uint32_t kDragonRecord = 0x20a60u;
 
@@ -358,6 +361,17 @@ void spawnStage1(uint8_t* rdram, R5900Context* c, PS2Runtime*) {
     g_flight.linkA = linkOf(rdram, g_flight.player);
     g_flight.partner = linkedActor(rdram, ctx, g_flight.linkA);
     g_flight.linkB = linkOf(rdram, g_flight.partner);
+    g_flight.camList = g_flight.camCount = 0;
+    if (guest::isHeapPtr(g_flight.camera)) {
+        const uint32_t list = guest::read32(rdram, g_flight.camera + 0x90),
+                       count = guest::read32(rdram, g_flight.camera + 0x98);
+        if (guest::isHeapPtr(list) && count <= 4u && count <= guest::read32(rdram, g_flight.camera + 0x94)) {
+            g_flight.camList = list;
+            g_flight.camCount = count;
+            for (uint32_t i = 0; i < count; ++i)
+                g_flight.camRefs[i] = guest::read16(rdram, list + 2u * i);
+        }
+    }
     SET_GPR_U32(c, 29, sp);
     SET_GPR_U32(c, 4, ctx);
     SET_GPR_U32(c, 5, 0u);
@@ -417,6 +431,22 @@ void spawnStage2(uint8_t* rdram, R5900Context* c, PS2Runtime*) {
                      g_flight.player, p, g_flight.camera, cam, guest::read32(rdram, g_flight.camModeAddr));
         guest::write32(rdram, ctx + drakan_layout::engine::kControlledActor, g_flight.player);
         guest::write32(rdram, ctx + drakan_layout::engine::kCameraActor, g_flight.camera);
+        // An Arokh body's mode-7 init (0x456de0) also attaches the camera to itself (0x44d6c8 rewrites the camera
+        // actor's attach list, +0x90): the mounted flight camera then followed the partner's dragon ghost and stayed
+        // behind it while the player flew away. Put the list back as it was.
+        if (g_flight.camList && guest::read32(rdram, g_flight.camera + 0x90) == g_flight.camList) {
+            bool changed = guest::read32(rdram, g_flight.camera + 0x98) != g_flight.camCount;
+            for (uint32_t i = 0; i < g_flight.camCount; ++i)
+                changed |= guest::read16(rdram, g_flight.camList + 2u * i) != g_flight.camRefs[i];
+            if (changed) {
+                std::fprintf(stderr,
+                             "[ghost] the spawn attached the camera to itself (first ref %u): restored (%u refs)\n",
+                             guest::read16(rdram, g_flight.camList), g_flight.camCount);
+                for (uint32_t i = 0; i < g_flight.camCount; ++i)
+                    guest::write16(rdram, g_flight.camList + 2u * i, g_flight.camRefs[i]);
+                guest::write32(rdram, g_flight.camera + 0x98, g_flight.camCount);
+            }
+        }
         // The local player's own dragon link (rider <-> Arokh, data+0x4d8 at both ends) must survive the spawn.
         const uint32_t a = linkOf(rdram, g_flight.player), pa = linkedActor(rdram, ctx, a), b = linkOf(rdram, pa);
         std::fprintf(

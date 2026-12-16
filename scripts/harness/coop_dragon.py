@@ -224,6 +224,8 @@ def main() -> int:
         "b: dragon of a spawned": "dragon of player" in text["b"] and "spawned" in text["b"],
         "no local dragon link changed": all("CHANGED" not in text[k] for k in keys),
         "link check ran": any("link check (dragon ghost)" in text[k] for k in keys),
+        # The dragon ghost's init attaches the camera to itself; the spawn puts the camera's attach list back.
+        "camera kept on the local player": all("the spawn attached the camera to itself" in text[k] for k in keys),
     }
     for name, ok in checks.items():
         print(("PASS " if ok else "FAIL ") + name)
