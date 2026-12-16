@@ -621,7 +621,8 @@ stream `0x10015`, flame chunk `0x1006a` FX `0x29e5`, Flame Breath Burn Effect `0
 partner's body is not friendly fire. In real play (journal 2026-12-16/real-play-breath-brightness.md) the host's breath and
 the guest's breath both killed a host creature, but no claim was sent: the kill came from the burn effect that the
 host's copy of the guest's breath left on the creature, which is not marked remote-made. So the guest's breath does hurt
-host creatures through the copy, not through a claim; the guest's fireball (which could then count twice) is not tried.
+host creatures through the copy, not through a claim. The guest's fireball does the same: one direct hit through the
+copy (20, as the host's own), no claim, and a weaker burn (the copy's burn messages are dropped), so nothing counts twice.
 
 **Ghosts on the local player.** A remote player's ghost is filed in the collision cells (blade sweeps and projectiles
 find it there), so it is solid. Co-op players start on one spot and held each other in place. Within 64 units of the

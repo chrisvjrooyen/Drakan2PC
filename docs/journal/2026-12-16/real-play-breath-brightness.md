@@ -146,3 +146,19 @@ after it, with a log line "the spawn attached the camera to itself (first ref N)
 follows A's own dragon to the town, B's stays behind B's hovering dragon while A's ghost flies off. Pictures:
 `build/review/dragon-camera/` (before and after). `coop_dragon.py` checks for the restore line in both games.
 
+## Follow-up 2026-12-17: the rest of "Left unverified"
+
+- Guest fireball on a creature (run `bc22`, `--breath-b 1 --summon-lift=600`: the creature at the mouth's height; at
+  -300 the fireball passed over it, run `bc21`): one fireball, the host's copy hit it for 20 (40 -> 20), no claim
+  sent, and the burn took it to 9 in 25 s. The host's own fireball (run `bc23`): 40 -> 20, then dead from the burn in
+  0.7 s. So the guest's fireball is not counted twice: its direct hit lands once through the copy, and its burn is
+  weaker, because the copy's burn messages (0x10d7) are dropped.
+- Mounted guest damage (test aid `DRAKAN_COOP_TEST_HURT=30,3000` on B, mounted in Ravenshold, run `hurt1`): the fixed
+  path logs "took 30 damage ... on the dragon" at hp 100, 70, 40, and the lethal hit at hp 10 starts the co-op death
+  while mounted; both games exit cleanly (`build/review/mounted-damage/`, the health orb empties). The old path
+  (`...,old`, run `hurt2`, Rynn's damage method on Arokh's data) did not crash in this run either, so the 0x10aa6c
+  stop seen in runs bc16 to bc20 is not shown to come from that call; the fix stays (that method has no business on
+  Arokh's data) and the cause of those stops is still open.
+- PvP `hurtLocal`: already guarded. The hit event calls it only when the controlled actor is not the dragon
+  (`!controlledIsDragon`) and sets the HP block separately, so a mounted PvP player never runs Rynn's damage method.
+
