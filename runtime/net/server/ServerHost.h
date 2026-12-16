@@ -4,6 +4,7 @@
 // the same lines the console reads (post()), and run() / pump() execute them on the server thread, the only thread that
 // touches MatchServer. Other threads read a copy of the state (snapshot()) and the log (logSince()), both taken under a
 // mutex. Platform free (std + net); see docs/reference/netcode.md "Dedicated server".
+#include "SaveStore.h"
 #include "ServerSettings.h"
 
 #include "net/MatchServer.h"
@@ -36,6 +37,8 @@ const CommandInfo* findCommand(const std::string& nameOrAlias);
 
 // Splits a command line into words; double quotes keep spaces ("Big Bob"), \" is a quote inside them.
 std::vector<std::string> splitCommandLine(const std::string& line);
+// The line as the log may show it: the value of a secret setting (set password ...) is hidden.
+std::string commandForLog(const std::string& line);
 
 struct PlayerRow {
     net::PlayerId id = 0;
@@ -73,8 +76,12 @@ struct HostSnapshot {
     std::vector<std::string> campaignLevels;
     struct MapChoice {
         std::string id, name, description;
+        std::string level; // the level it is built on
+        std::string game;  // "Drakan 1" / "Drakan 2" / ""
+        std::string rules; // "air", "ground", "master of the dragon" (Order of the Flame rules), "" = none
         bool dm = true, tdm = true;
         unsigned maxPlayers = 8;
+        unsigned spawns = 0, pickups = 0;
         std::vector<std::string> modes; // custom mode ids it fits
     };
     std::vector<MapChoice> maps;
@@ -82,6 +89,29 @@ struct HostSnapshot {
         std::string id, name, description;
     };
     std::vector<ModeChoice> modes;
+    // The co-op campaigns: the disc's first (id ""), then the campaign packs of the mods folder.
+    struct CampaignChoice {
+        std::string id, name, description, start, modId;
+        std::vector<std::string> levels;
+    };
+    std::vector<CampaignChoice> campaigns;
+    std::string campaign; // the running match's campaign id ("" = the disc's)
+    // The packs of the mods folder (required = named by required-mods or the campaign's).
+    struct ModChoice {
+        std::string file, id, name, version, description, campaign, error;
+        bool required = false;
+    };
+    std::vector<ModChoice> modPacks;
+    struct CharacterChoice {
+        uint16_t id = 0;
+        std::string name;
+        bool allowed = true;
+    };
+    std::vector<CharacterChoice> characters;
+    std::vector<std::string> rotation; // map-rotation as map names, in order (empty = every map)
+    std::vector<SaveInfo> saves;       // the co-op saves of the chosen campaign, newest first
+    std::string launchSave;            // the save the next co-op match starts from ("" = from the level)
+    std::string workDir;               // the server's working folder (relative paths in settings start here)
     std::vector<std::pair<std::string, std::string>> settings; // key, value (password shown as typed)
     uint64_t version = 0;
 };
@@ -165,10 +195,26 @@ private:
     void cmdServer(const std::vector<std::string>& a);
     void cmdResults(net::ResultsChoice c, const char* what);
     void cmdList(const std::string& what);
+    void cmdCharacters(const std::vector<std::string>& a);
+    void cmdRotation(const std::vector<std::string>& a);
+    void cmdMods(const std::vector<std::string>& a);
+    void cmdSaves(const std::vector<std::string>& a);
+    void applyLiveSettings();
+    void storeUpload(const net::UploadedSave& up);
+    void refreshSaves();
+    const std::vector<net::ServerModPack>& packsFor(const std::string& folder) const;
+    SaveStore saveStore() const { return SaveStore(settings_.get("saves-folder")); }
+    std::string
+    chosenCampaign() const; // the campaign id the saves commands use (the running match's, else the setting)
 
-    ServerSettings settings_;           // what the admin set (the window and `set` edit these)
-    ServerSettings savedSettings_;      // as last loaded from / saved to the settings file
-    ServerSettings runningSettings_;    // what the listener was started with (restart keys)
+    ServerSettings settings_;        // what the admin set (the window and `set` edit these)
+    ServerSettings savedSettings_;   // as last loaded from / saved to the settings file
+    ServerSettings runningSettings_; // what the listener was started with (restart keys)
+    ServerSettings appliedSettings_; // what the match runs with (next-match keys as last applied)
+    std::string launchSaveName_;     // `saves launch`: the co-op save the next match starts from
+    mutable std::string modsFolderCached_;
+    mutable std::vector<net::ServerModPack> modsCache_;
+    mutable bool modsCacheValid_ = false;
     net::DedicatedServerConfig active_; // finalized config of the running listener
     std::string configPath_;
     bool changesWaiting_ = false;

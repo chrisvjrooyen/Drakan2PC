@@ -13,12 +13,27 @@ namespace drakan::server {
 
 // When a changed setting takes effect on a running server.
 enum class SettingApply {
-    Now,       // at once (admin only: log file, status lines, command file)
+    Now,       // at once, also during a match (limits, password, slots, allowed characters and mods, admin settings)
     NextMatch, // in the lobby: at once when the lobby is showing, else when the current match is over
     Restart,   // when the server is started again (Stop / Start, or `server restart`)
 };
 
-enum class SettingKind { Text, Secret, Number, Decimal, Switch, Mode, Level, GameMode, File };
+enum class SettingKind {
+    Text,
+    Secret,
+    Number,
+    Decimal,
+    Switch,
+    Mode,
+    Level,
+    GameMode,
+    File,          // a file path (the window has a Browse button)
+    Folder,        // a folder path (Browse picks a folder)
+    MapList,       // comma separated multiplayer maps (map-rotation)
+    CharacterList, // comma separated co-op characters (allowed-characters)
+    ModList,       // comma separated mod pack ids (required-mods)
+    Campaign,      // a campaign id (campaign)
+};
 
 struct SettingInfo {
     const char* key;   // server.ini key and command line option without the dashes
@@ -55,8 +70,10 @@ public:
     // The DedicatedServerConfig these values give, finalized (map and mode catalogs, the level). `readFile` reads the
     // `maps` files. False and `error` when the server could not run with them.
     using ReadFile = std::function<bool(const std::string& path, std::string& text)>;
+    // `scanMods` lists the packs of the mods folder (campaigns, required mods); none = no packs.
+    using ScanMods = std::function<std::vector<net::ServerModPack>(const std::string& folder)>;
     bool build(net::DedicatedServerConfig& cfg, const ReadFile& readFile, std::vector<std::string>& notes,
-               std::string& error) const;
+               std::string& error, const ScanMods& scanMods = {}) const;
 
 private:
     std::map<std::string, std::string> values_; // set keys (normalized) -> value; maps lives in maps_

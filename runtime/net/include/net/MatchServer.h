@@ -86,6 +86,28 @@ struct ServerOptions {
     // passwordRetryMs; a join from an address over its budget is refused without looking at the password.
     uint32_t passwordAttempts = 5;
     uint32_t passwordRetryMs = 5000;
+    // A server that keeps a match running whoever is connected (a dedicated server's `keep-running`): the last player
+    // leaving does not send the match back to the lobby, and when the results are over the next match starts on its own
+    // (with nobody connected too).
+    bool keepRunning = false;
+    // Mod pack ids every player must have loaded (Hello.mods, compared without case); a player missing one is refused
+    // with RejectReason::MissingMods naming them. At most kMaxHelloMods entries.
+    std::vector<std::string> requiredMods;
+    // Co-op saves kept by the server (SaveChunk): the world owner's uploads are accepted and handed to onSaveUploaded;
+    // off = every SaveChunk from a client is dropped.
+    bool serverSaves = false;
+    // Upload budget per player: this many saves at once, one more every saveRetryMs (a save a few seconds after another
+    // one is refused). Abuse (a slice out of order, a save while another is unfinished past its size) drops the player.
+    uint32_t saveBurst = 3;
+    uint32_t saveRetryMs = 20000;
+};
+
+// A co-op save the world owner uploaded (MatchServer::onSaveUploaded), complete and within the limits.
+struct UploadedSave {
+    PlayerId player = kNoPlayer;
+    std::string playerName;
+    std::string level, label; // control characters already refused by the decoder
+    std::vector<uint8_t> data;
 };
 
 // Arena potion effects: index into ServerPlayer::powerUntilMs and bit of PlayerState::arenaPower.
@@ -139,6 +161,13 @@ struct ServerPlayer {
     uint64_t coopAtMs = 0;
     float logTokens = -1.0f; // log lines about this player's refused claims (a flood must not flood the log)
     uint64_t logAtMs = 0;
+    bool characterWarned = false; // told that its character is not allowed (once per pick)
+    // The save it is uploading (SaveChunk), and its upload budget (ServerOptions::saveBurst; < 0: a full bucket).
+    std::vector<uint8_t> saveData;
+    uint32_t saveTotal = 0;
+    std::string saveLevel, saveLabel;
+    float saveTokens = -1.0f;
+    uint64_t saveAtMs = 0;
 };
 
 struct ServerStats {
@@ -149,6 +178,9 @@ struct ServerStats {
     uint32_t coopRelayed = 0;    // v6: co-op messages forwarded
     uint32_t coopRejected = 0;   // v6: co-op messages dropped by the routing rules
     uint32_t coopMigrations = 0; // v6: times the co-op authority left and another player took over
+    uint32_t savesUploaded = 0;  // v18: complete uploads handed to onSaveUploaded
+    uint32_t savesRefused =
+        0; // v18: SaveChunk messages dropped (not the world owner, over the budget, server saves off)
 };
 
 class MatchServer {
@@ -161,6 +193,9 @@ public:
     // Lobby -> Loading. False if not in the lobby or nobody is connected. With options.startCountdownMs > 0 this starts
     // the countdown (CountdownKind::MatchStart in Status) and Loading follows when it is up; true while one runs.
     bool startMatch(uint64_t nowMs);
+    // The dedicated server's admin start: like startMatch(), but also with nobody connected (the match loads and plays
+    // empty; players who join later drop into it like any late joiner). False outside the lobby.
+    bool startMatchEvenEmpty(uint64_t nowMs);
     // The countdown a client would be shown right now (kind None / 0 when nothing counts down).
     CountdownKind countdown(uint32_t& remainingMs) const;
     // The host (longest connected player, kNoPlayer when empty).
@@ -173,6 +208,17 @@ public:
     // level, arena, rotation, rules, password, start rules). Lobby only, like setConfig; serverId is kept, and
     // maxPlayers is raised to the players already connected. False outside the lobby or when the config is invalid.
     bool applyOptions(const ServerOptions& next);
+    // The settings a running match can take at once (any phase): frag / time limits, max players (never below the
+    // players connected), respawn delay, server name, friendly fire, allowed characters, password, profile hash, mod
+    // lists, damage scale, reach check, start rules, results time, keep running, server saves, the map rotation. The
+    // rest of `next` (mode, level, game mode, campaign, teams, arena) waits for applyOptions() in the lobby. A changed
+    // MatchConfig is broadcast (the HUD shows the new limits); a reached frag limit ends the match. False when invalid.
+    bool applyLive(const ServerOptions& next);
+    // The co-op save the next match starts from (a dedicated server's `saves launch`): when a Coop match loads, the
+    // server sends it to the world owner (SaveChunk, paced over several ticks). Empty data = start from the level.
+    void setLaunchSave(std::vector<uint8_t> data, const std::string& level, const std::string& label);
+    bool hasLaunchSave() const { return !launchSave_.empty(); }
+    const std::string& launchSaveLevel() const { return launchSaveLevel_; }
     // What the host's results screen buttons do, for the dedicated server's admin. Results phase only.
     bool resultsChoice(ResultsChoice choice);
     // End the current match early (Playing -> Results).
@@ -209,8 +255,14 @@ public:
     // times out the longest-connected remaining player takes over (CoopAuthority broadcast, stats().coopMigrations).
     PlayerId coopAuthority() const { return coopAuthority_; }
 
+    const ServerOptions& options() const { return options_; }
+    // A character id is allowed by config().allowedCharacters (Rynn always is).
+    bool characterAllowed(uint16_t character) const;
+
     // Optional log sink (joins, leaves, phase changes, rejections).
     std::function<void(const std::string&)> onLog;
+    // A complete co-op save the world owner uploaded (ServerOptions::serverSaves). The receiver stores it.
+    std::function<void(const UploadedSave&)> onSaveUploaded;
 
 private:
     struct Peer {
@@ -241,6 +293,11 @@ private:
     void onVitals(ServerPlayer& p, const std::vector<uint8_t>& data);
     void onSetCharacter(ServerPlayer& p, const std::vector<uint8_t>& data);
     void onResultsAction(ServerPlayer& p, const std::vector<uint8_t>& data);
+    // false: the player abused the upload and must be dropped
+    bool onSaveChunk(ServerPlayer& p, const std::vector<uint8_t>& data);
+    void enforceCharacter(ServerPlayer& p);
+    void tellPlayer(const ServerPlayer& p, const std::string& text);
+    void pumpLaunchSave();
     void returnToLobby(bool byHost = false);
     bool advanceMap();
     bool applyArena(const ArenaDef& a);
@@ -297,6 +354,7 @@ private:
     uint64_t lobbyCountdownStartMs_ = 0;
     bool countdownActive_ = false;
     bool startPending_ = false; // startMatch() countdown running
+    bool emptyStart_ = false;   // startMatchEvenEmpty(): the countdown / load go on with nobody connected
     bool readyStart_ = false;   // that countdown was started by startWhenAllReady (a Ready taken back cancels it)
     uint64_t startPendingAtMs_ = 0;
     uint64_t lastStatusMs_ = 0;
@@ -348,6 +406,12 @@ private:
     std::vector<ArenaDef> voteCands_;                               // the results screen's candidates
     std::map<PlayerId, uint8_t> votes_;                             // player -> candidate index
     std::map<PlayerId, ServerPlayer> players_;
+    // The save the next co-op match starts from and how far it went out to the world owner this match.
+    std::vector<uint8_t> launchSave_;
+    std::string launchSaveLevel_, launchSaveLabel_;
+    PlayerId launchSaveTo_ = kNoPlayer;
+    size_t launchSaveSent_ = 0;
+    bool launchSavePending_ = false;
     ServerStats stats_;
     MatchOutcome outcome_;
 };

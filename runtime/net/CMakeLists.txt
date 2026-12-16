@@ -34,6 +34,7 @@ add_library(drakan_net STATIC
     src/ArenaMaps.cpp
     src/GameModes.cpp
     src/CampaignLevels.cpp
+    src/CoopCharacters.cpp
     src/ServerConfig.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/ArenaMapsBuiltin.cpp")
 add_library(drakan::net ALIAS drakan_net)
@@ -50,9 +51,12 @@ if(NOT EMSCRIPTEN)
 
     # The server's admin layer (settings, console commands, the listener), shared by the window, the console and the
     # tests. The window (Win32 + Direct3D 11 + Dear ImGui) is Windows only; elsewhere the server runs the console.
-    add_library(drakan_server_host STATIC server/ServerHost.cpp server/ServerSettings.cpp server/LocalAddresses.cpp)
+    # ModFolder reads only the manifest of each mod pack (drakan::hle's zip directory reader and manifest parser).
+    drakan_component_require(hle)
+    add_library(drakan_server_host STATIC server/ServerHost.cpp server/ServerSettings.cpp server/LocalAddresses.cpp
+                                          server/ModFolder.cpp server/SaveStore.cpp)
     target_include_directories(drakan_server_host PUBLIC server)
-    target_link_libraries(drakan_server_host PUBLIC drakan_net drakan::common PRIVATE drakan::options)
+    target_link_libraries(drakan_server_host PUBLIC drakan_net drakan::common PRIVATE drakan::hle drakan::options)
 
     add_executable(drakan_server server/main.cpp)
     target_link_libraries(drakan_server PRIVATE drakan_server_host drakan::options)
@@ -98,6 +102,10 @@ if(DRAKAN_BUILD_RUNTIME_TESTS)
     # The server.ini shipped in the DrakanServer release zip must load without errors.
     target_compile_definitions(net_server_config_test PRIVATE
         DRAKAN_SERVER_INI="${CMAKE_CURRENT_LIST_DIR}/server/server.ini")
+
+    add_executable(net_server_control_test tests/server_control_test.cpp)
+    target_link_libraries(net_server_control_test PRIVATE drakan_net drakan::options)
+    add_test(NAME net_server_control_test COMMAND net_server_control_test)
 
     add_executable(net_lobby_test tests/lobby_test.cpp)
     target_link_libraries(net_lobby_test PRIVATE drakan_net drakan::options)

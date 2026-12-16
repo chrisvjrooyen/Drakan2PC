@@ -23,14 +23,26 @@ Header      Running or Stopped, the match phase, game type, level, players and u
 Players     Everyone connected: id, name, team, Ready, score, kills / deaths, ping, and their role (Host = connected
             the longest; World owner = in co-op, runs the level's creatures for everybody). Kick asks first and can
             give a reason that every player sees. Below the table you can send a message to every player.
-Match       This match: Start match now, End match, Restart match, Next map, and on the results screen Rematch and
-            Back to lobby. Next match: choose the game type (co-op, deathmatch, team deathmatch or a custom game
-            mode) and the level or map, then Apply. In the lobby the change applies at once; during a match it
-            applies when the match is over.
+Match       This match: the map's picture, Start match now (also with nobody connected), End match, Restart
+            match, Next map, and on the results screen Rematch and Back to lobby. Next match: choose the game type
+            (co-op, deathmatch, team deathmatch or a custom game mode), the co-op campaign and the level or map
+            (with its picture; campaign levels show a card with the level's name), then Apply. In the lobby the
+            change applies at once; during a match it applies when the match is over. Match rules: kills to win,
+            match length, slots, password and the other rules a running match takes at once.
+Maps        The map rotation: tick the maps that may be played, order them with the arrows (the picture of the
+            selected map shows beside the list). Next map, the map vote and nextmap only use these maps.
+Co-op       The co-op characters players may pick (tick the allowed ones; Rynn is always allowed), the campaigns
+            found in the mods folder, and the co-op saves the server keeps: Launch (the next match starts from
+            it), Start fresh, Rename, Delete and Import (Browse for a .dsave file).
+Mods        The mod packs in the mods folder with their id, version and description. Tick Required for the packs
+            every player must have; Rescan reads the folder again.
 Settings    Every server.ini setting with a short explanation (hover the (?) mark). Edited fields turn gold;
-            Apply changes uses them. The badge on the right says when a change takes effect: "now", "next match"
-            (in the lobby) or "restart" (stop and start the server). Save to file writes server.ini and keeps its
-            comments; Reload file reads it again.
+            Apply changes uses them. The badge on the right says when a change takes effect: "now" (also during a
+            match), "next match" (in the lobby) or "restart" (stop and start the server). Settings that take a file
+            or a folder (log, command-file, maps, mods-folder, saves-folder) have a Browse button that opens the
+            Windows file or folder picker; a file inside the server's folder is stored as a relative path. Save to
+            file writes server.ini and keeps its comments (Browse picks another file); Reload file reads it again
+            (Browse picks the file to load).
 Server log  Everything the server reports. The line at the bottom takes the console commands below (Tab completes
             a command, Up and Down recall earlier ones). Every button in the window runs one of these commands, so
             the window and the console can do the same things.
@@ -66,7 +78,8 @@ Type these in the window's command line or in the console. Words with spaces go 
                                   and (world) for the co-op world owner. Also: who
   kick <id|name> [reason]         remove a player; with a reason, everybody is told why.  kick 3 too much lag
   say <text>                      a message to every player.                  say Next match in five minutes
-  start                           start the match from the lobby now (with the start countdown).
+  start                           start the match from the lobby now (with the start countdown), also with nobody
+                                  connected: the match runs empty and players who join later drop into it.
   end                             end the running match; the results screen shows.
   nextmap                         lobby: switch to the next multiplayer map that fits the game type; results
                                   screen: like the host's Next map button; during a match: the next match plays
@@ -81,11 +94,30 @@ Type these in the window's command line or in the console. Words with spaces go 
                                   first that fits unless you name one.        mode dm Surdana Meadow
   level <code or name>            change the level (co-op) or map (deathmatch) for the next match. Also: map
                                                                               level 2A
-  levels                          list the campaign levels co-op accepts.
-  maps                            list the multiplayer maps and the game types each fits.
+  levels                          list the levels of the chosen co-op campaign.
+  maps                            list the multiplayer maps: players, spawn points, pickups, air or ground rules,
+                                  the game types each fits, and * for the maps in the rotation.
   modes                           list the custom game modes.
-  set <setting> <value>           change a setting (see the list below). The reply says when it takes effect.
-                                  An empty value goes back to the default: set password ""
+  rotation [add|remove|move|clear] [map] [position]
+                                  show or edit the map rotation (the maps that may be played, in order). add puts
+                                  a map at the end, remove takes it out, move <map> <position> moves it (1 = first),
+                                  clear allows every map.            rotation add Hill of Fire (ground)
+  characters [allow|deny|all] [character]
+                                  show the co-op characters with yes / no for allowed, or allow / deny one (a name
+                                  or an id); all allows every one. Rynn is always allowed.  characters deny Monk Boss
+  mods [require|optional|rescan] [pack id]
+                                  list the mod packs in the mods folder (id, name, version, campaign, required),
+                                  make one required or optional, or read the folder again.  mods require ootf
+  campaigns                       list the co-op campaigns: the disc's and every campaign pack in the mods folder,
+                                  with the id for `set campaign`.
+  saves [launch|fresh|delete|rename|import] [name] [new name or file]
+                                  list the co-op saves the server keeps for the chosen campaign (newest first),
+                                  make the next co-op match start from one (launch), start from the level again
+                                  (fresh), delete or rename one, or copy a .dsave file in (import).
+                                                                              saves launch "2026-12-16 20-15-03 3B"
+  set <setting> <value>           change a setting (see the list below). The reply says when it takes effect:
+                                  now (also during a match), next match or restart. An empty value goes back to
+                                  the default: set password "" (the password itself is never shown or logged)
                                                                               set max-players 6
   get [setting]                   show every setting, or one with its help. Also: settings
   save [file]                     write the settings to server.ini (or the file named), keeping its comments.
@@ -106,40 +138,62 @@ option: `DrakanServer.exe --port 47801` overrides `port`. `--config FILE` reads 
 "When" says when a change on a running server takes effect: now; next match (in the lobby: at once when the lobby
 is showing, else when the current match is over); restart (server restart).
 
-  key              default        when        meaning
-  port             47800          restart     UDP port players connect to. The LAN list finds ports 47800 to 47809.
-  bind             (empty)        restart     listen on one IPv4 address of this PC only (empty = every card).
-  name             Drakan Server  next match  the name in the server list (up to 32 characters).
-  password         (empty)        next match  players must type it to join (up to 24 characters; empty = open).
-  max-players      8              next match  player slots, 1 to 16.
-  mode             dm             next match  coop = the campaign together, dm = deathmatch, tdm = team
-                                              deathmatch.
-  level            (empty)        next match  co-op: the campaign level to start from (1A, Surdana, "Level 1A -
-                                              Surdana"); deathmatch: a multiplayer map name or id. Empty = the
-                                              first level, or the first map that fits.
-  maps             (empty)        next match  extra maps and game modes from a map pack file (mp_maps.ini format);
-                                              repeat the line for more files.
-  game-mode        (empty)        next match  a custom game mode id (deathmatch only), for example a capture or a
-                                              lives mode; it also sets the limits it names.
-  frag-limit       20             next match  kills that win a deathmatch, 0 = no limit.
-  time-limit       600            next match  match length in seconds, 0 = no limit.
-  damage-scale     3              next match  multiplier on the damage of accepted hits (0.1 to 100).
-  respawn-ms       3000           next match  respawn delay in milliseconds (500 to 60000).
-  max-hit-range    900            next match  the farthest two players may be apart for a sword hit to count.
-  ready-start      yes            next match  start the match once every connected player pressed Ready.
-  auto-start       2              next match  start once this many players are connected (0 = never).
-  lobby-countdown  5              next match  countdown of auto-start, 0 to 60 seconds.
-  start-countdown  5              next match  countdown once a match is starting, 0 to 60 seconds.
-  results-sec      15             next match  seconds the results screen stays up, 1 to 600.
-  host-kick        no             next match  the player connected the longest may kick others and choose on the
-                                              results screen.
-  log              (empty)        now         also write the server log to this file.
-  status-sec       0              now         print the player table every N seconds (0 = only on request).
-  command-file     (empty)        now         run console commands written to this file, then empty it (for a
-                                              server without a console; see Running as a service).
-  tick-rate        30             restart     server updates per second, 1 to 240.
-  profile-hash     (empty)        next match  only accept games built from this disc profile (hex).
-  mods             (empty)        next match  mod pack names shown in server lists, comma separated.
+  key                 default        when        meaning
+  port                47800          restart     UDP port players connect to. The LAN list finds 47800 to 47809.
+  bind                (empty)        restart     listen on one IPv4 address of this PC only (empty = every card).
+  name                Drakan Server  now         the name in the server list (up to 32 characters).
+  password            (empty)        now         players must type it to join (up to 24 characters; empty =
+                                                 open). New joins need it at once; players already in stay.
+  max-players         8              now         player slots, 1 to 16 (never below the players already in).
+  mode                dm             next match  coop = the campaign together, dm = deathmatch, tdm = team
+                                                 deathmatch.
+  campaign            (empty)        next match  co-op: the campaign; empty = the disc's own, else the campaign id
+                                                 of a pack in the mods folder (see campaigns). Its pack becomes
+                                                 required.
+  level               (empty)        next match  co-op: the campaign level to start from (1A, Surdana, "Level 1A -
+                                                 Surdana"); deathmatch: a multiplayer map name or id. Empty = the
+                                                 campaign's first level, or the first map that fits.
+  map-rotation        (empty)        now         the maps that may be played, in order, comma separated. Empty =
+                                                 every map that fits the game type.
+  maps                (empty)        next match  extra maps and game modes from a map pack file (mp_maps.ini
+                                                 format); repeat the line for more files.
+  game-mode           (empty)        next match  a custom game mode id (deathmatch only), for example a capture or
+                                                 a lives mode; it also sets the limits it names.
+  frag-limit          20             now         kills that win a deathmatch, 0 = no limit. Lowered below the
+                                                 leader's kills, it ends the match.
+  time-limit          600            now         match length in seconds, 0 = no limit (from the match start).
+  damage-scale        3              now         multiplier on the damage of accepted hits (0.1 to 100).
+  respawn-ms          3000           now         respawn delay in milliseconds (500 to 60000).
+  friendly-fire       no             now         team deathmatch: team mates can hurt each other.
+  max-hit-range       900            now         the farthest two players may be apart for a sword hit to count.
+  allowed-characters  (empty)        now         co-op characters players may pick, comma separated (empty = all;
+                                                 Rynn always). Another pick plays as Rynn and is told why.
+  required-mods       (empty)        now         mod pack ids every player must have; others are refused with a
+                                                 message naming the missing packs.
+  ready-start         yes            now         start the match once every connected player pressed Ready.
+  auto-start          2              now         start once this many players are connected (0 = never).
+  lobby-countdown     5              now         countdown of auto-start, 0 to 60 seconds.
+  start-countdown     5              now         countdown once a match is starting, 0 to 60 seconds.
+  results-sec         15             now         seconds the results screen stays up, 1 to 600.
+  host-kick           no             now         the player connected the longest may kick others and choose on
+                                                 the results screen.
+  keep-running        no             now         the match goes on when the last player leaves, and after the
+                                                 results the next match starts on its own, with or without
+                                                 players.
+  start-empty         no             restart     start the first match when the server starts, with nobody
+                                                 connected.
+  server-saves        yes            now         co-op: keep the world owner's saves on the server (see Co-op
+                                                 saves).
+  saves-folder        saves          now         where the co-op saves are kept (one folder per campaign).
+  saves-max           50             now         saves kept per campaign, 1 to 1000; the oldest go first.
+  log                 (empty)        now         also write the server log to this file.
+  status-sec          0              now         print the player table every N seconds (0 = only on request).
+  command-file        (empty)        now         run console commands written to this file, then empty it (for a
+                                                 server without a console; see Running as a service).
+  tick-rate           30             restart     server updates per second, 1 to 240.
+  profile-hash        (empty)        now         only accept games built from this disc profile (hex).
+  mods-folder         mods           now         the folder with the mod packs (only each pack's manifest is read).
+  mods                (empty)        now         mod pack names shown in server lists (empty = the required ones).
 
 Examples:
   DrakanServer.exe --mode dm --level "Surdana Meadow" --port 47801
@@ -154,7 +208,50 @@ players who join later follow the same route. Every player needs their own copy 
 release and disc region, plus any mod pack the server's level or maps come from.
 
 Deathmatch: `level` names a multiplayer map (or leave it empty for the first one). The results screen's map vote and
-Next map go through every map the server knows; `maps` adds the maps and modes of a map pack.
+Next map go through the map rotation (`map-rotation`, or every map the server knows when it is empty); `maps` adds
+the maps and modes of a map pack.
+
+Empty servers and always-on matches
+-----------------------------------
+`start` (the window's Start match now) works with nobody connected: the match loads and runs, the time limit runs,
+and players who join later drop straight into it. Without keep-running, the match goes back to the lobby when the
+last player leaves. For a server that is always in a match, set `start-empty = yes` (the first match starts when the
+server starts) and `keep-running = yes` (the match never falls back to the lobby; after the results the next match
+starts on its own, on the next map of the rotation). Both work in every mode, --headless included:
+  DrakanServerConsole.exe --headless --start-empty yes --keep-running yes --mode dm
+
+Changing a running match
+------------------------
+Settings marked "now" apply at once, also during a match: kills to win, match length, slots, password, server name,
+damage, respawn delay, allowed characters, required mod packs, the map rotation and the admin settings. The players'
+games show the new limits straight away. A password set during a match keeps out new players only; players already
+in stay (kick them to make them join again). The server list shows "password required" at once. Game type, level,
+campaign and game mode wait for the next match; port, bind, tick-rate and start-empty for a server restart.
+
+Co-op campaigns, characters and saves
+-------------------------------------
+Campaigns: `campaign` chooses what co-op plays: the disc's campaign (empty) or a campaign pack (a mod pack whose
+manifest says `campaign = "<id>"`, such as Order of the Flame) found in `mods-folder`. The server reads only each
+pack's manifest; it never opens, unpacks or runs anything else in a pack. Every player needs that pack; the players'
+games switch to the campaign when they join. `campaigns` lists them, `levels` lists the chosen campaign's levels.
+
+Characters: `allowed-characters` (the window's Co-op tab, or `characters allow|deny`) limits the stand-in characters
+players may pick in the lobby. The game's lobby only offers the allowed ones; a player who picks another one anyway
+plays as Rynn and is told why.
+
+Co-op saves: with `server-saves = yes` the world owner's game sends each save it makes to the server, which keeps it
+in `saves-folder`/<campaign> as a .dsave file (at most 4 MB each, `saves-max` per campaign; the oldest go first).
+Only the world owner may send saves, a few at a time; a game that sends anything malformed is removed. `saves` lists
+them; `saves launch <name>` makes the next co-op match start from that save: the match loads the save's level and the
+world owner's game receives the save. `saves fresh` starts from the level again. The server never looks inside a
+save; it only stores the bytes and sends them back.
+
+Mod packs
+---------
+`mods-folder` (default `mods` next to the server) holds the mod packs, as zip files or folders. `mods` lists them;
+`required-mods` (or the Mods tab's Required ticks, or `mods require <id>`) names the packs every player must have
+turned on in their game. A player without one is refused with "Missing mod packs: ..." naming them. The server list
+shows the required packs (or the names in the `mods` setting) so players know what to install.
 
 Linux
 -----
@@ -203,6 +300,9 @@ Safety
   a mesh VPN your friends join); do not open the port to the whole internet.
 * Admin commands come only from the server's own window, its own console and the command file, never over the
   network. Protect the command file like the server's settings (see Running as a service).
+* The server runs nothing that comes from players, saves, mod packs or map files: saves are stored as opaque bytes
+  under the saves folder with names the server makes, mod packs are only read for their manifest, and every message
+  from the network has fixed size limits.
 
 DrakanServer is free software under the GNU General Public License version 3 (LICENSE.txt). Source code:
 https://github.com/ChristopherVR/Drakan2PC

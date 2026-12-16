@@ -10,6 +10,16 @@
 
 namespace drakan::net {
 
+// A mod pack the dedicated server found in its mods folder: only the manifest's text was read (ServerHost, never the
+// pack's content). A pack with `campaign` set is a co-op campaign the server can run.
+struct ServerModPack {
+    std::string file; // the zip or folder name in the mods folder
+    std::string id, name, version, description;
+    std::string campaign, campaignName, campaignStart, campaignDescription; // campaign packs only
+    std::vector<std::string> levels;                                        // the pack's `levels` (level titles)
+    std::string error;                                                      // why the manifest could not be read
+};
+
 struct DedicatedServerConfig {
     ServerOptions options;   // the PvP tuning, auto start at 2 players, start when everybody is ready
     uint16_t port = 0;       // 0 = basePort() (47800, or DRAKAN_MP_PORT)
@@ -23,7 +33,18 @@ struct DedicatedServerConfig {
     // Admin commands for a server without a console (a service): lines appended to this file are run as console
     // commands, then the file is emptied (empty = off). Local only: whoever may write the file administers the server.
     std::string commandFile;
+    bool startEmpty = false;              // start the first match when the server starts, with nobody connected
+    std::vector<std::string> mapRotation; // `map-rotation`: the allowed maps in order (empty = every map that fits)
+    std::string modsFolder = "mods";      // where the mod packs (and campaigns) are looked for
+    std::string savesFolder = "saves";    // where the server keeps co-op saves (ServerOptions::serverSaves)
+    unsigned savesMax = 50;               // saves kept per campaign (the oldest go first)
+    // The packs found in modsFolder (filled by the caller before finalizeServerConfig, which takes the campaign's pack
+    // and checks required-mods against it).
+    std::vector<ServerModPack> modPacks;
 };
+
+// The campaign ids a co-op server accepts for the disc's own campaign.
+bool isDiscCampaign(const std::string& id);
 
 // The defaults of a dedicated server before any setting is applied.
 DedicatedServerConfig defaultDedicatedServerConfig();

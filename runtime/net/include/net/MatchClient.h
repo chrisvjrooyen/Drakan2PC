@@ -18,6 +18,7 @@ struct ClientOptions {
     std::string name = "Player";
     uint64_t profileHash = 0;
     std::string password;                // v5: sent in Hello
+    std::vector<std::string> mods;       // v18: the ids of the mod packs the game loaded (sent in Hello)
     uint32_t interpolationDelayMs = 100; // remote players are shown this far behind the server clock
     uint32_t connectTimeoutMs = 5000;    // handshake (transport connect + Welcome) must finish within this
     size_t maxBufferedStates = 32;       // per remote player
@@ -109,6 +110,16 @@ public:
     bool sendLevelChange(uint32_t destHash, const float exit[3]);
     // PvP arena: the local player took pickup `index` of the map's list (the server answers with a PickupState).
     bool sendPickupClaim(uint16_t index);
+    // v18 server-kept co-op saves. The world owner uploads a save it made (paced in tick(), a few slices per tick); a
+    // new upload replaces one still going out. False when not connected or the save is empty or too large.
+    bool uploadSave(const std::string& level, const std::string& label, const std::vector<uint8_t>& data);
+    bool uploadingSave() const { return uploadSent_ < upload_.size(); }
+    // The save the match starts from, once all of it arrived (SaveChunk from the server); taken once.
+    struct ReceivedSave {
+        std::string level, label;
+        std::vector<uint8_t> data;
+    };
+    bool takeReceivedSave(ReceivedSave& out);
 
     bool pollEvent(ClientEvent& out);
 
@@ -145,6 +156,8 @@ private:
     void applySnapshot(const Snapshot& s);
     void applyScore(const Score& s);
     bool sendReliable(const std::vector<uint8_t>& bytes);
+    void pumpUpload();
+    void onSaveChunk(const SaveChunk& c);
 
     Transport& transport_;
     ClientOptions options_;
@@ -187,6 +200,13 @@ private:
     std::optional<NeutralDragonState> neutralDragon_;
     uint32_t neutralDragonTime_ = 0;
     std::deque<ClientEvent> events_;
+    std::vector<uint8_t> upload_;
+    size_t uploadSent_ = 0;
+    std::string uploadLevel_, uploadLabel_;
+    ReceivedSave incoming_;
+    uint32_t incomingTotal_ = 0;
+    bool haveReceived_ = false;
+    ReceivedSave received_;
 };
 
 } // namespace drakan::net

@@ -125,11 +125,78 @@ void MatchClient::disconnect() {
         state_ = ClientState::Disconnected;
 }
 
+bool MatchClient::uploadSave(const std::string& level, const std::string& label, const std::vector<uint8_t>& data) {
+    if (state_ != ClientState::Connected || data.empty() || data.size() > kMaxSaveBytes)
+        return false;
+    upload_ = data;
+    uploadSent_ = 0;
+    uploadLevel_ = cleanText(level).substr(0, kMaxLevelLength);
+    uploadLabel_ = cleanText(label).substr(0, kMaxSaveLabelLength);
+    pumpUpload();
+    return true;
+}
+
+// At most kUploadBytesPerTick a tick: the reliable backlog never fills, everything else keeps flowing.
+void MatchClient::pumpUpload() {
+    constexpr size_t kUploadBytesPerTick = 16 * 1024;
+    size_t budget = kUploadBytesPerTick;
+    while (state_ == ClientState::Connected && budget > 0 && uploadSent_ < upload_.size()) {
+        SaveChunk c;
+        c.total = static_cast<uint32_t>(upload_.size());
+        c.offset = static_cast<uint32_t>(uploadSent_);
+        c.level = uploadLevel_;
+        c.label = uploadLabel_;
+        const size_t n = std::min(kMaxSaveChunk, upload_.size() - uploadSent_);
+        c.data.assign(upload_.begin() + static_cast<std::ptrdiff_t>(uploadSent_),
+                      upload_.begin() + static_cast<std::ptrdiff_t>(uploadSent_ + n));
+        if (!sendReliable(encode(c)))
+            return;
+        uploadSent_ += n;
+        budget -= std::min(budget, n);
+    }
+    if (uploadSent_ >= upload_.size()) {
+        upload_.clear();
+        upload_.shrink_to_fit();
+        uploadSent_ = 0;
+    }
+}
+
+// Slices of the save the match starts from, in order (offset 0 starts over); anything else drops what came so far.
+void MatchClient::onSaveChunk(const SaveChunk& c) {
+    if (c.offset == 0) {
+        incoming_ = ReceivedSave{};
+        incoming_.level = cleanText(c.level);
+        incoming_.label = cleanText(c.label);
+        incomingTotal_ = c.total;
+    } else if (incomingTotal_ == 0 || c.total != incomingTotal_ || c.offset != incoming_.data.size()) {
+        incoming_ = ReceivedSave{};
+        incomingTotal_ = 0;
+        return;
+    }
+    incoming_.data.insert(incoming_.data.end(), c.data.begin(), c.data.end());
+    if (incoming_.data.size() == incomingTotal_) {
+        received_ = std::move(incoming_);
+        haveReceived_ = true;
+        incoming_ = ReceivedSave{};
+        incomingTotal_ = 0;
+    }
+}
+
+bool MatchClient::takeReceivedSave(ReceivedSave& out) {
+    if (!haveReceived_)
+        return false;
+    out = std::move(received_);
+    received_ = ReceivedSave{};
+    haveReceived_ = false;
+    return true;
+}
+
 void MatchClient::tick(uint64_t nowMs) {
     now_ = nowMs;
     TransportEvent ev;
     while (transport_.poll(ev))
         handleMessage(ev);
+    pumpUpload();
     if ((state_ == ClientState::Connecting || state_ == ClientState::Handshaking) &&
         now_ - connectStartMs_ > options_.connectTimeoutMs) {
         disconnect();
@@ -268,6 +335,9 @@ void MatchClient::handleMessage(const TransportEvent& ev) {
         h.profileHash = options_.profileHash;
         h.name = options_.name;
         h.password = options_.password;
+        for (const std::string& m : options_.mods)
+            if (!m.empty() && m.size() <= kMaxModIdLength && !isControlText(m) && h.mods.size() < kMaxHelloMods)
+                h.mods.push_back(m);
         transport_.send(peer_, Channel::Reliable, encode(h));
         state_ = ClientState::Handshaking;
         return;
@@ -299,6 +369,12 @@ void MatchClient::handleMessage(const TransportEvent& ev) {
             Status st;
             if (decode(ev.data, st))
                 applyStatus(st);
+            break;
+        }
+        case MsgType::SaveChunk: {
+            SaveChunk c;
+            if (decode(ev.data, c))
+                onSaveChunk(c);
             break;
         }
         case MsgType::Vitals: {

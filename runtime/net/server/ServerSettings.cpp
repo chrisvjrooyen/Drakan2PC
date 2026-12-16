@@ -76,47 +76,77 @@ const std::vector<SettingInfo>& serverSettings() {
          "example 192.168.1.20:47800). The game's LAN list finds servers on ports 47800 to 47809."},
         {"bind", "Network card address", "Network", K::Text, A::Restart, "",
          "Listen on one IPv4 address of this PC only (empty = every network card)."},
-        {"name", "Server name", "Network", K::Text, A::NextMatch, "Drakan Server",
-         "The name shown in the game's server list (up to 32 characters)."},
-        {"password", "Password", "Network", K::Secret, A::NextMatch, "",
-         "Players must type this to join (empty = open, up to 24 characters). It is not encryption: play over a LAN "
-         "or a private VPN."},
-        {"max-players", "Player slots", "Network", K::Number, A::NextMatch, "8", "How many players may join, 1 to 16."},
+        {"name", "Server name", "Network", K::Text, A::Now, "Drakan Server",
+         "The name shown in the game's server list (up to 32 characters). A change shows at once."},
+        {"password", "Password", "Network", K::Secret, A::Now, "",
+         "Players must type this to join (empty = open, up to 24 characters). A change applies at once to new joins; "
+         "players already in stay. It is not encryption: play over a LAN or a private VPN."},
+        {"max-players", "Player slots", "Network", K::Number, A::Now, "8",
+         "How many players may join, 1 to 16. A change applies at once (never below the players already in)."},
         {"mode", "Game type", "What to play", K::Mode, A::NextMatch, "dm",
          "coop = the campaign together, dm = deathmatch, tdm = team deathmatch."},
+        {"campaign", "Co-op campaign", "What to play", K::Campaign, A::NextMatch, "",
+         "Co-op: the campaign to play. Empty = the disc's own campaign; else the campaign id of a mod pack in the mods "
+         "folder (campaigns lists them). Every player needs that pack."},
         {"level", "Level or map", "What to play", K::Level, A::NextMatch, "",
          "Co-op: the campaign level to start from, as a code (1A, 3B, 8), a place (Surdana) or the full name. "
-         "Deathmatch: a multiplayer map name or id. Empty = the first level, or the first map that fits the game "
-         "type."},
+         "Deathmatch: a multiplayer map name or id. Empty = the campaign's first level, or the first map that fits "
+         "the game type."},
+        {"map-rotation", "Map rotation", "What to play", K::MapList, A::Now, "",
+         "The multiplayer maps that may be played, in order, comma separated (names or ids). Next map, the map vote "
+         "and nextmap only offer these, and level only accepts these. Empty = every map that fits the game type."},
         {"maps", "Map packs", "What to play", K::File, A::NextMatch, "",
          "Extra multiplayer maps and game modes from map pack files in the mp_maps.ini format (several files: repeat "
          "the line in server.ini, or separate them with commas)."},
         {"game-mode", "Custom game mode", "What to play", K::GameMode, A::NextMatch, "",
          "A custom game mode id from the built-in list or a map pack (deathmatch only), for example a capture or a "
          "lives mode. Empty = a standard match. It also sets the limits it names."},
-        {"frag-limit", "Kills to win", "Deathmatch rules", K::Number, A::NextMatch, "20",
-         "Kills that win a deathmatch, 0 = no limit. Co-op ignores it."},
-        {"time-limit", "Match length (seconds)", "Deathmatch rules", K::Number, A::NextMatch, "600",
-         "Seconds a deathmatch lasts, 0 = no limit. Co-op ignores it."},
-        {"damage-scale", "Damage multiplier", "Deathmatch rules", K::Decimal, A::NextMatch, "3",
-         "Multiplier on the damage of accepted hits (0.1 to 100)."},
-        {"respawn-ms", "Respawn delay (ms)", "Deathmatch rules", K::Number, A::NextMatch, "3000",
-         "Milliseconds before a fallen player comes back (500 to 60000)."},
-        {"max-hit-range", "Melee reach check", "Deathmatch rules", K::Decimal, A::NextMatch, "900",
+        {"frag-limit", "Kills to win", "Match rules", K::Number, A::Now, "20",
+         "Kills that win a deathmatch, 0 = no limit. A change applies at once (lowered below the leader's score, it "
+         "ends the match). Co-op ignores it."},
+        {"time-limit", "Match length (seconds)", "Match rules", K::Number, A::Now, "600",
+         "Seconds a deathmatch lasts, 0 = no limit. A change applies at once, counted from the match start. Co-op "
+         "ignores it."},
+        {"damage-scale", "Damage multiplier", "Match rules", K::Decimal, A::Now, "3",
+         "Multiplier on the damage of accepted hits (0.1 to 100). A change applies at once."},
+        {"respawn-ms", "Respawn delay (ms)", "Match rules", K::Number, A::Now, "3000",
+         "Milliseconds before a fallen player comes back (500 to 60000). A change applies at once."},
+        {"friendly-fire", "Friendly fire", "Match rules", K::Switch, A::Now, "no",
+         "Team deathmatch: team mates can hurt each other (yes / no). A change applies at once."},
+        {"max-hit-range", "Melee reach check", "Match rules", K::Decimal, A::Now, "900",
          "The farthest two players may be apart for a sword hit to count, in game units (0 or less = no check)."},
-        {"ready-start", "Start when all are ready", "Starting a match", K::Switch, A::NextMatch, "yes",
+        {"allowed-characters", "Allowed characters", "Match rules", K::CharacterList, A::Now, "",
+         "Co-op: the characters players may pick in the lobby, comma separated (names or ids; characters lists them). "
+         "Empty = all. Rynn is always allowed: a player on another character plays as Rynn and is told why."},
+        {"required-mods", "Required mod packs", "Match rules", K::ModList, A::Now, "",
+         "Mod pack ids every player must have turned on, comma separated (mods lists the packs in the mods folder). "
+         "A player without one is refused with a message naming it. A co-op campaign's pack is always required."},
+        {"ready-start", "Start when all are ready", "Starting a match", K::Switch, A::Now, "yes",
          "Start the match once every connected player pressed Ready (yes / no)."},
-        {"auto-start", "Start at this many players", "Starting a match", K::Number, A::NextMatch, "2",
+        {"auto-start", "Start at this many players", "Starting a match", K::Number, A::Now, "2",
          "Start the match once this many players are connected, after the lobby countdown (0 = never)."},
-        {"lobby-countdown", "Lobby countdown (seconds)", "Starting a match", K::Number, A::NextMatch, "5",
+        {"lobby-countdown", "Lobby countdown (seconds)", "Starting a match", K::Number, A::Now, "5",
          "Countdown of the automatic start above, 0 to 60 seconds."},
-        {"start-countdown", "Start countdown (seconds)", "Starting a match", K::Number, A::NextMatch, "5",
+        {"start-countdown", "Start countdown (seconds)", "Starting a match", K::Number, A::Now, "5",
          "Countdown once a match is starting, 0 to 60 seconds."},
-        {"results-sec", "Results screen (seconds)", "Starting a match", K::Number, A::NextMatch, "15",
+        {"results-sec", "Results screen (seconds)", "Starting a match", K::Number, A::Now, "15",
          "How long the results screen stays up before the lobby returns, 1 to 600 seconds."},
-        {"host-kick", "Longest player may kick", "Starting a match", K::Switch, A::NextMatch, "no",
+        {"host-kick", "Longest player may kick", "Starting a match", K::Switch, A::Now, "no",
          "Let the player connected the longest kick others and choose Back to lobby, Next map or Rematch on the "
          "results screen (yes / no)."},
+        {"keep-running", "Keep the match running", "Starting a match", K::Switch, A::Now, "no",
+         "The match keeps running when the last player leaves, and after the results the next match starts on its "
+         "own (on the next map of the rotation), with or without players (yes / no)."},
+        {"start-empty", "Start a match at server start", "Starting a match", K::Switch, A::Restart, "no",
+         "Start the first match as soon as the server starts, with nobody connected; players who join later drop into "
+         "the running match (yes / no). Use with keep-running for a server that is always in a match."},
+        {"server-saves", "Keep co-op saves on the server", "Co-op saves", K::Switch, A::Now, "yes",
+         "Co-op: the world owner's saves are sent to the server and kept in the saves folder, so the party can start "
+         "a later match from one (saves) (yes / no)."},
+        {"saves-folder", "Saves folder", "Co-op saves", K::Folder, A::Now, "saves",
+         "Where the server keeps co-op saves (one folder per campaign)."},
+        {"saves-max", "Saves kept per campaign", "Co-op saves", K::Number, A::Now, "50",
+         "How many saves the server keeps per campaign, 1 to 1000; the oldest go first."},
         {"log", "Log file", "Admin", K::File, A::Now, "",
          "Also write everything the server log shows to this file (empty = no file)."},
         {"status-sec", "Player table every (seconds)", "Admin", K::Number, A::Now, "0",
@@ -127,10 +157,14 @@ const std::vector<SettingInfo>& serverSettings() {
          "server's own folder."},
         {"tick-rate", "Server ticks per second", "Admin", K::Number, A::Restart, "30",
          "How often the server updates the match, 1 to 240 (30 is plenty)."},
-        {"profile-hash", "Required disc profile", "Admin", K::Text, A::NextMatch, "",
+        {"profile-hash", "Required disc profile", "Admin", K::Text, A::Now, "",
          "Only accept players whose game was built from this disc profile (hex; empty = accept any)."},
-        {"mods", "Mod packs shown", "Admin", K::Text, A::NextMatch, "",
-         "Mod pack names shown in server lists, comma separated, so players know what to install."},
+        {"mods-folder", "Mods folder", "Admin", K::Folder, A::Now, "mods",
+         "The folder with the mod packs (zip files or folders) the server lists for required-mods and campaign. Only "
+         "each pack's manifest is read."},
+        {"mods", "Mod packs shown", "Admin", K::Text, A::Now, "",
+         "Mod pack names shown in server lists, comma separated, so players know what to install (empty = the "
+         "required mod packs)."},
     };
     return kSettings;
 }
@@ -301,7 +335,7 @@ std::string ServerSettings::saveText(const std::string& original) const {
 }
 
 bool ServerSettings::build(net::DedicatedServerConfig& cfg, const ReadFile& readFile, std::vector<std::string>& notes,
-                           std::string& error) const {
+                           std::string& error, const ScanMods& scanMods) const {
     cfg = net::defaultDedicatedServerConfig();
     for (const SettingInfo& s : serverSettings()) {
         if (std::string(s.key) == "maps") {
@@ -327,6 +361,8 @@ bool ServerSettings::build(net::DedicatedServerConfig& cfg, const ReadFile& read
         }
         extra.push_back(std::move(m));
     }
+    if (scanMods)
+        cfg.modPacks = scanMods(cfg.modsFolder);
     return net::finalizeServerConfig(cfg, extra, notes, error);
 }
 

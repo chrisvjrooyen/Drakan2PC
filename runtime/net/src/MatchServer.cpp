@@ -1,6 +1,7 @@
 #include "net/MatchServer.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 
@@ -172,7 +173,7 @@ void MatchServer::tick(uint64_t nowMs) {
                     break;
             }
             if (startPending_) {
-                if (players_.empty())
+                if (players_.empty() && !emptyStart_)
                     startPending_ = false;
                 else if (now_ - startPendingAtMs_ >= options_.startCountdownMs) {
                     startPending_ = false;
@@ -194,13 +195,19 @@ void MatchServer::tick(uint64_t nowMs) {
             }
             break;
         case MatchPhase::Loading: {
-            const bool allLoaded = !players_.empty() && std::all_of(players_.begin(), players_.end(),
-                                                                    [](const auto& kv) { return kv.second.loaded; });
+            pumpLaunchSave();
+            if (players_.empty()) { // an empty match (startMatchEvenEmpty, keepRunning): nobody to wait for
+                beginPlaying();
+                break;
+            }
+            const bool allLoaded =
+                std::all_of(players_.begin(), players_.end(), [](const auto& kv) { return kv.second.loaded; });
             if (allLoaded || now_ - phaseStartMs_ >= options_.loadTimeoutMs)
                 beginPlaying();
             break;
         }
         case MatchPhase::Playing: {
+            pumpLaunchSave();
             for (auto& kv : players_) {
                 ServerPlayer& p = kv.second;
                 if (!p.alive && p.respawnAtMs != 0 && now_ >= p.respawnAtMs)
@@ -233,8 +240,13 @@ void MatchServer::tick(uint64_t nowMs) {
         case MatchPhase::Results:
             if (now_ - phaseStartMs_ >= options_.resultsDurationMs) {
                 const bool applied = leaveResults(false);
-                if (options_.autoRotateArena && (applied || advanceMap()))
+                if (options_.keepRunning) { // the next match starts on its own, on the next map of the rotation
+                    if (!applied)
+                        advanceMap();
+                    startMatchEvenEmpty(now_);
+                } else if (options_.autoRotateArena && (applied || advanceMap())) {
                     startMatch(now_);
+                }
             }
             break;
     }
@@ -332,6 +344,18 @@ void MatchServer::handleMessage(const TransportEvent& ev, Peer& state) {
             break;
         case MsgType::Vitals:
             onVitals(p, data);
+            break;
+        case MsgType::SaveChunk:
+            if (!onSaveChunk(p, data)) {
+                const PeerId peer = p.peer;
+                log("player " + std::to_string(p.id) + " '" + p.name + "' dropped: bad save upload");
+                Reject r;
+                r.reason = RejectReason::Kicked;
+                r.message = "Removed: bad save upload";
+                sendTo(peer, encode(r), Channel::Reliable);
+                removePlayer(peer); // p is gone from here on
+                state.closeAtMs = now_ + options_.rejectLingerMs;
+            }
             break;
         default:
             break; // server-to-client types from a client are ignored
@@ -465,6 +489,23 @@ void MatchServer::onHello(PeerId peer, Peer& state, const std::vector<uint8_t>& 
         reject(peer, state, RejectReason::BadName, "invalid player name");
         return;
     }
+    if (!options_.requiredMods.empty()) {
+        std::string missing;
+        for (const std::string& want : options_.requiredMods) {
+            const bool have = std::any_of(h.mods.begin(), h.mods.end(), [&](const std::string& m) {
+                return m.size() == want.size() && std::equal(m.begin(), m.end(), want.begin(), [](char a, char b) {
+                           return std::tolower(static_cast<unsigned char>(a)) ==
+                                  std::tolower(static_cast<unsigned char>(b));
+                       });
+            });
+            if (!have)
+                missing += (missing.empty() ? "" : ", ") + want;
+        }
+        if (!missing.empty()) {
+            reject(peer, state, RejectReason::MissingMods, "Missing mod packs: " + missing);
+            return;
+        }
+    }
     if (players_.size() >= options_.config.maxPlayers) {
         reject(peer, state, RejectReason::ServerFull, "server full");
         return;
@@ -597,7 +638,9 @@ void MatchServer::removePlayer(PeerId peer) {
         } else
             broadcast(encode(CoopAuthority{}), Channel::Reliable);
     }
-    if (players_.empty() && phase_ != MatchPhase::Lobby) {
+    if (players_.empty() && phase_ != MatchPhase::Lobby && options_.keepRunning) {
+        log("last player left, the match keeps running");
+    } else if (players_.empty() && phase_ != MatchPhase::Lobby) {
         log("last player left, back to lobby");
         setPhase(MatchPhase::Lobby);
     } else {
@@ -658,9 +701,20 @@ void MatchServer::resetMatch() {
     }
 }
 
+bool MatchServer::startMatchEvenEmpty(uint64_t nowMs) {
+    now_ = nowMs;
+    if (phase_ != MatchPhase::Lobby)
+        return false;
+    if (players_.empty()) {
+        emptyStart_ = true;
+        log("starting the match with nobody connected");
+    }
+    return startMatch(nowMs);
+}
+
 bool MatchServer::startMatch(uint64_t nowMs) {
     now_ = nowMs;
-    if (phase_ != MatchPhase::Lobby || players_.empty())
+    if (phase_ != MatchPhase::Lobby || (players_.empty() && !emptyStart_))
         return false;
     if (options_.startCountdownMs > 0) {
         if (!startPending_) {
@@ -770,8 +824,36 @@ void MatchServer::onSetCharacter(ServerPlayer& p, const std::vector<uint8_t>& da
     SetCharacter c;
     if (!decode(data, c) || phase_ != MatchPhase::Lobby || !allowLobbyMessage(p))
         return;
+    if (c.character != p.character)
+        p.characterWarned = false;
     p.character = c.character;
+    enforceCharacter(p);
     lastStatusMs_ = 0; // everybody sees it at the next tick
+}
+
+bool MatchServer::characterAllowed(uint16_t character) const {
+    const auto& list = options_.config.allowedCharacters;
+    return character == 0 || list.empty() || std::find(list.begin(), list.end(), character) != list.end();
+}
+
+void MatchServer::tellPlayer(const ServerPlayer& p, const std::string& text) {
+    Chat c;
+    c.player = 0; // a system line, to this player only
+    c.text = text.substr(0, kMaxChatLength);
+    sendTo(p.peer, encode(c), Channel::Reliable);
+}
+
+// A character the server does not allow becomes Rynn for everybody (the lobby pick and the relayed PlayerState); the
+// player is told once per pick.
+void MatchServer::enforceCharacter(ServerPlayer& p) {
+    if (characterAllowed(p.character))
+        return;
+    p.character = 0;
+    if (!p.characterWarned) {
+        p.characterWarned = true;
+        tellPlayer(p, "That character is not allowed on this server: you play as Rynn");
+        log("player " + std::to_string(p.id) + " picked a character the server does not allow: Rynn instead");
+    }
 }
 
 void MatchServer::onKick(ServerPlayer& p, const std::vector<uint8_t>& data) {
@@ -783,11 +865,21 @@ void MatchServer::onKick(ServerPlayer& p, const std::vector<uint8_t>& data) {
 
 void MatchServer::beginLoading() {
     startPending_ = false;
-    if (phase_ != MatchPhase::Lobby || players_.empty())
+    const bool empty = emptyStart_ || options_.keepRunning;
+    emptyStart_ = false;
+    if (phase_ != MatchPhase::Lobby || (players_.empty() && !empty))
         return;
     fixTeams();
     resetMatch();
     outcome_ = MatchOutcome{};
+    launchSavePending_ = false;
+    if (options_.config.mode == MatchMode::Coop && !launchSave_.empty()) {
+        // The match starts from the save: its level is the match's level, the world owner gets the save.
+        options_.config.level = launchSaveLevel_;
+        launchSavePending_ = true;
+        launchSaveTo_ = kNoPlayer;
+        launchSaveSent_ = 0;
+    }
     MatchConfigMsg c;
     c.config = options_.config;
     broadcast(encode(c), Channel::Reliable);
@@ -958,6 +1050,13 @@ void MatchServer::onPlayerState(ServerPlayer& p, const std::vector<uint8_t>& dat
     s.player = p.id;
     if (!s.mounted)
         s.breath = 0; // only a rider's dragon breathes
+    if (!characterAllowed(s.character)) {
+        if (s.character != p.character)
+            p.characterWarned = false;
+        p.character = s.character;
+        enforceCharacter(p);
+        s.character = 0; // relayed as Rynn
+    }
     p.state = s;
     p.stateAtMs = now_;
     p.hasState = true;
@@ -1147,7 +1246,7 @@ size_t MatchServer::sidesLeft() const {
 
 void MatchServer::checkLastStanding() {
     const ModeDef* mode = activeMode();
-    if (!mode || mode->lives == 0 || phase_ != MatchPhase::Playing || !livesArmed_)
+    if (!mode || mode->lives == 0 || phase_ != MatchPhase::Playing || !livesArmed_ || players_.empty())
         return;
     if (sidesLeft() <= 1) {
         log("last one standing");
@@ -1621,7 +1720,11 @@ ServerInfo MatchServer::info() const {
     i.players = static_cast<uint8_t>(std::min<size_t>(players_.size(), options_.config.maxPlayers));
     i.maxPlayers = options_.config.maxPlayers;
     i.passwordProtected = !options_.password.empty();
-    i.mods = options_.mods.substr(0, kMaxModsLength);
+    std::string mods = options_.mods;
+    if (mods.empty())
+        for (const std::string& m : options_.requiredMods)
+            mods += (mods.empty() ? "" : ", ") + m;
+    i.mods = mods.substr(0, kMaxModsLength);
     return i;
 }
 
@@ -1979,6 +2082,149 @@ bool MatchServer::resultsChoice(ResultsChoice choice) {
             break;
     }
     startMatch(now_);
+    return true;
+}
+
+// Dedicated server admin: the settings a running match takes at once (MatchServer.h). The rest waits for the lobby.
+bool MatchServer::applyLive(const ServerOptions& next) {
+    MatchConfigData c = options_.config;
+    c.fragLimit = next.config.fragLimit;
+    c.timeLimitSec = next.config.timeLimitSec;
+    c.maxPlayers = std::max<uint8_t>(next.config.maxPlayers, static_cast<uint8_t>(players_.size()));
+    c.respawnDelayMs = next.config.respawnDelayMs;
+    c.serverName = next.config.serverName;
+    c.friendlyFire = next.config.friendlyFire;
+    c.allowedCharacters = next.config.allowedCharacters;
+    if (!configValid(c) || c.allowedCharacters.size() > kMaxAllowedCharacters ||
+        next.requiredMods.size() > kMaxHelloMods)
+        return false;
+    options_.password = next.password;
+    options_.profileHash = next.profileHash;
+    options_.mods = next.mods;
+    options_.requiredMods = next.requiredMods;
+    options_.damageScale = next.damageScale;
+    options_.maxHitRange = next.maxHitRange;
+    options_.hostKick = next.hostKick;
+    options_.startWhenAllReady = next.startWhenAllReady;
+    options_.autoStartPlayers = next.autoStartPlayers;
+    options_.lobbyCountdownMs = next.lobbyCountdownMs;
+    options_.startCountdownMs = next.startCountdownMs;
+    options_.resultsDurationMs = next.resultsDurationMs;
+    options_.keepRunning = next.keepRunning;
+    options_.serverSaves = next.serverSaves;
+    if (options_.config.mode != MatchMode::Coop)
+        options_.rotation = next.rotation;
+    const bool changed = encode(MatchConfigMsg{c}) != encode(MatchConfigMsg{options_.config});
+    options_.config = c;
+    if (changed) {
+        MatchConfigMsg m;
+        m.config = c;
+        broadcast(encode(m), Channel::Reliable);
+    }
+    for (auto& kv : players_)
+        enforceCharacter(kv.second);
+    lastStatusMs_ = 0;
+    if (phase_ == MatchPhase::Playing)
+        checkMatchEnd(); // a lowered frag limit someone already reached; the time limit is checked every tick
+    return true;
+}
+
+void MatchServer::setLaunchSave(std::vector<uint8_t> data, const std::string& level, const std::string& label) {
+    if (data.size() > kMaxSaveBytes)
+        data.clear();
+    launchSave_ = std::move(data);
+    launchSaveLevel_ = launchSave_.empty() ? std::string() : level.substr(0, kMaxLevelLength);
+    launchSaveLabel_ = launchSave_.empty() ? std::string() : label.substr(0, kMaxSaveLabelLength);
+    if (launchSave_.empty())
+        launchSavePending_ = false;
+}
+
+// The save the match starts from goes to the world owner in slices, at most kLaunchSaveBytesPerTick a tick so the
+// reliable backlog never fills. A new world owner (the first left) gets it from the start.
+void MatchServer::pumpLaunchSave() {
+    constexpr size_t kLaunchSaveBytesPerTick = 16 * 1024;
+    if (!launchSavePending_ || coopAuthority_ == kNoPlayer || launchSave_.empty())
+        return;
+    const auto it = players_.find(coopAuthority_);
+    if (it == players_.end())
+        return;
+    if (launchSaveTo_ != coopAuthority_) {
+        launchSaveTo_ = coopAuthority_;
+        launchSaveSent_ = 0;
+        log("sending the save to start from to player " + std::to_string(coopAuthority_));
+    }
+    size_t budget = kLaunchSaveBytesPerTick;
+    while (budget > 0 && launchSaveSent_ < launchSave_.size()) {
+        SaveChunk c;
+        c.total = static_cast<uint32_t>(launchSave_.size());
+        c.offset = static_cast<uint32_t>(launchSaveSent_);
+        c.level = launchSaveLevel_;
+        c.label = launchSaveLabel_;
+        const size_t n = std::min(kMaxSaveChunk, launchSave_.size() - launchSaveSent_);
+        c.data.assign(launchSave_.begin() + static_cast<std::ptrdiff_t>(launchSaveSent_),
+                      launchSave_.begin() + static_cast<std::ptrdiff_t>(launchSaveSent_ + n));
+        sendTo(it->second.peer, encode(c), Channel::Reliable);
+        launchSaveSent_ += n;
+        budget -= std::min(budget, n);
+    }
+    if (launchSaveSent_ >= launchSave_.size()) {
+        launchSavePending_ = false;
+        log("the save to start from reached player " + std::to_string(coopAuthority_));
+    }
+}
+
+// A slice of the world owner's save upload. True = fine (or quietly dropped), false = abuse: drop the player.
+bool MatchServer::onSaveChunk(ServerPlayer& p, const std::vector<uint8_t>& data) {
+    SaveChunk c;
+    if (!decode(data, c)) {
+        ++stats_.savesRefused;
+        return false; // a v18 client never sends a malformed slice
+    }
+    const auto dropUpload = [&]() {
+        p.saveData.clear();
+        p.saveData.shrink_to_fit();
+        p.saveTotal = 0;
+    };
+    if (!options_.serverSaves || options_.config.mode != MatchMode::Coop || p.id != coopAuthority_ ||
+        phase_ != MatchPhase::Playing) {
+        ++stats_.savesRefused; // a race with a migration or a setting change, not abuse
+        dropUpload();
+        return true;
+    }
+    if (c.offset == 0) {
+        dropUpload();
+        if (!spendToken(p.saveTokens, p.saveAtMs, now_, static_cast<float>(options_.saveBurst),
+                        options_.saveRetryMs ? 1000.0f / static_cast<float>(options_.saveRetryMs) : 1.0f)) {
+            ++stats_.savesRefused;
+            if (allowPlayerLog(p))
+                log("player " + std::to_string(p.id) + " save refused: too many saves in a short time");
+            return true;
+        }
+        p.saveTotal = c.total;
+        p.saveLevel = c.level;
+        p.saveLabel = c.label;
+    } else if (p.saveTotal == 0) {
+        ++stats_.savesRefused; // the rest of a refused upload
+        return true;
+    } else if (c.total != p.saveTotal || c.offset != p.saveData.size()) {
+        dropUpload();
+        return false; // slices out of order or a changed size: the reliable channel never does that
+    }
+    p.saveData.insert(p.saveData.end(), c.data.begin(), c.data.end());
+    if (p.saveData.size() < p.saveTotal)
+        return true;
+    UploadedSave up;
+    up.player = p.id;
+    up.playerName = p.name;
+    up.level = p.saveLevel;
+    up.label = p.saveLabel;
+    up.data = std::move(p.saveData);
+    dropUpload();
+    ++stats_.savesUploaded;
+    log("player " + std::to_string(p.id) + " uploaded a save (" + std::to_string(up.data.size()) + " bytes, '" +
+        up.level + "')");
+    if (onSaveUploaded)
+        onSaveUploaded(up);
     return true;
 }
 

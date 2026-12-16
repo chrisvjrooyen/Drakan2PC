@@ -40,13 +40,14 @@ PlayerState sampleState() {
 // `olderSize`: the length (type byte included) an older peer wrote when the message later gained trailing optional
 // fields; those prefixes are accepted on purpose (default: none).
 template <class T>
-void expectTruncationsFail(const T& msg, size_t olderSize = SIZE_MAX, size_t olderSize2 = SIZE_MAX) {
+void expectTruncationsFail(const T& msg, size_t olderSize = SIZE_MAX, size_t olderSize2 = SIZE_MAX,
+                           size_t olderSize3 = SIZE_MAX) {
     const auto bytes = encode(msg);
     T out;
     CHECK(decode(bytes, out));
     for (size_t n = 0; n < bytes.size(); ++n) {
         T t;
-        if (n == olderSize || n == olderSize2)
+        if (n == olderSize || n == olderSize2 || n == olderSize3)
             CHECK(decode(bytes.data(), n, t));
         else
             CHECK(!decode(bytes.data(), n, t)); // every proper prefix is rejected
@@ -227,11 +228,12 @@ int main() {
     }
 
     // Truncation and trailing garbage.
-    expectTruncationsFail(Hello{});
+    expectTruncationsFail(Hello{}, encode(Hello{}).size() - 1); // a v17 Hello (no mod list) parses
     Welcome legacyWelcome;
     legacyWelcome.player = 1;
     const auto welcomeSize = encode(legacyWelcome).size();
-    expectTruncationsFail(legacyWelcome, welcomeSize - 4, welcomeSize - 2); // optional modeId and team rules
+    // optional modeId, team rules and (v18) allowed characters + campaign (3 bytes when empty)
+    expectTruncationsFail(legacyWelcome, welcomeSize - 7, welcomeSize - 5, welcomeSize - 3);
     expectTruncationsFail(Reject{});
     expectTruncationsFail(sampleState());
     expectTruncationsFail(Hit{});
@@ -378,7 +380,7 @@ int main() {
 
     // v6: co-op messages round trip, strict lengths and ranges.
     {
-        static_assert(kProtocolVersion == 17);
+        static_assert(kProtocolVersion == 18);
         CoopAuthority a;
         a.player = 2;
         CoopAuthority ao;
@@ -472,7 +474,7 @@ int main() {
         MsgType t;
         const auto lb = encode(LevelChange{});
         CHECK(peekType(lb.data(), lb.size(), t) && t == MsgType::LevelChange);
-        const uint8_t beyond[] = {33}; // one past MapVoteState (32)
+        const uint8_t beyond[] = {34}; // one past SaveChunk (33)
         CHECK(!peekType(beyond, 1, t));
 
         // The co-op mode travels in MatchConfig and ServerInfo.
@@ -492,6 +494,95 @@ int main() {
         si.mode = MatchMode::Coop;
         ServerInfo sio;
         CHECK(decode(encode(si), sio) && sio.mode == MatchMode::Coop);
+    }
+
+    // v18: allowed characters and campaign in MatchConfig, mod pack ids in Hello, SaveChunk, MissingMods.
+    {
+        MatchConfigMsg m, mo;
+        m.config.mode = MatchMode::Coop;
+        m.config.level = "Level 9A - Test";
+        m.config.allowedCharacters = {0x0e88, 0x16bf};
+        m.config.campaign = "ootf";
+        CHECK(decode(encode(m), mo) && mo.config.allowedCharacters == m.config.allowedCharacters &&
+              mo.config.campaign == "ootf");
+        m.config.campaign = "bad\x1b[2J";
+        CHECK(!decode(encode(m), mo)); // control characters in the campaign id
+        m.config.campaign = "ootf";
+        std::vector<uint8_t> raw = encode(m);
+        // too many characters claimed
+        MatchConfigMsg big = m;
+        big.config.allowedCharacters.assign(kMaxAllowedCharacters, 1);
+        raw = encode(big);
+        CHECK(decode(raw, mo));
+        const size_t countAt = raw.size() - 2 - big.config.campaign.size() - 2 * kMaxAllowedCharacters - 1;
+        CHECK(raw[countAt] == kMaxAllowedCharacters);
+        raw[countAt] = kMaxAllowedCharacters + 1;
+        CHECK(!decode(raw, mo));
+
+        Hello h, ho;
+        h.name = "Rynn";
+        h.mods = {"ootf", "hd-textures"};
+        CHECK(decode(encode(h), ho) && ho.mods == h.mods);
+        Hello v17;
+        v17.name = "Old";
+        const std::vector<uint8_t> hb = encode(v17);
+        // A v17 Hello (no mod list) still parses, so the server can answer with the version message.
+        CHECK(decode(hb.data(), hb.size() - 1, ho) && ho.mods.empty());
+        h.mods = {"bad\nname"};
+        CHECK(!decode(encode(h), ho));
+        h.mods = {""};
+        CHECK(!decode(encode(h), ho));
+        h.mods.assign(kMaxHelloMods, "x");
+        raw = encode(h);
+        CHECK(decode(raw, ho));
+        raw[raw.size() - 1 - 3 * kMaxHelloMods] = kMaxHelloMods + 1;
+        CHECK(!decode(raw, ho));
+
+        SaveChunk c, co;
+        c.total = 3000;
+        c.offset = 1024;
+        c.level = "Level 3B - Crystal Mine";
+        c.label = "Crystal Mine 12:03";
+        c.data.assign(1024, 0xab);
+        CHECK(decode(encode(c), co) && co.total == 3000 && co.offset == 1024 && co.data == c.data &&
+              co.level == c.level && co.label == c.label);
+        expectTruncationsFail(c);
+        SaveChunk bad = c;
+        bad.offset = 2000; // past the total
+        CHECK(!decode(encode(bad), co));
+        bad = c;
+        bad.offset = 0xFFFFFF00u; // offset + size wraps a 32-bit sum
+        bad.total = 0xFFFFFFFFu;
+        CHECK(!decode(encode(bad), co));
+        bad = c;
+        bad.total = kMaxSaveBytes + 1;
+        CHECK(!decode(encode(bad), co));
+        bad = c;
+        bad.total = 0;
+        bad.offset = 0;
+        CHECK(!decode(encode(bad), co));
+        bad = c;
+        bad.data.clear();
+        CHECK(!decode(encode(bad), co));
+        bad = c;
+        bad.label = "a\x07"
+                    "b";
+        CHECK(!decode(encode(bad), co));
+        // a claimed length past kMaxSaveChunk is refused before anything is read
+        raw = encode(c);
+        const size_t lenAt = raw.size() - c.data.size() - 2;
+        raw[lenAt] = 0x01;
+        raw[lenAt + 1] = 0x04; // 1025
+        CHECK(!decode(raw, co));
+        CHECK(encode(c).size() <= 1280);
+
+        Reject r, ro;
+        r.reason = RejectReason::MissingMods;
+        r.message = "Missing mod packs: ootf";
+        CHECK(decode(encode(r), ro) && ro.reason == RejectReason::MissingMods);
+        raw = encode(r);
+        raw[1] = static_cast<uint8_t>(RejectReason::MissingMods) + 1;
+        CHECK(!decode(raw, ro));
     }
 
     // Reader never reads out of bounds.

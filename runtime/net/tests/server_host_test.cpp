@@ -4,8 +4,10 @@
 // buttons, server stop / start). The window posts these same command lines, so this covers it too.
 #include "TestUtil.h"
 
+#include "SaveStore.h"
 #include "ServerHost.h"
 #include "ServerSettings.h"
+#include "net/CoopCharacters.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -293,17 +295,32 @@ void liveCommands() {
     b.sendLoadDone();
     rig.run(300);
     CHECK(rig.host.matchServer()->phase() == MatchPhase::Playing);
+    // Live settings apply at once and reach the clients; the password is never echoed.
     rig.host.post("set frag-limit 9");
     rig.run(50);
-    CHECK(rig.log().find("when the current match is over") != std::string::npos);
-    CHECK(rig.host.matchServer()->config().fragLimit == 7 && rig.host.snapshot().changesWaiting);
+    CHECK(rig.log().find("in effect now") != std::string::npos);
+    CHECK(rig.host.matchServer()->config().fragLimit == 9 && b.config().fragLimit == 9);
+    rig.host.post("set password hunter2");
+    rig.run(50);
+    out = rig.log();
+    CHECK(out.find("password set") != std::string::npos && out.find("hunter2") == std::string::npos);
+    CHECK(rig.host.matchServer()->info().passwordProtected && a.connected() && b.connected());
+    CHECK(commandForLog("set password hunter2").find("hunter2") == std::string::npos);
+    rig.host.post("set password \"\"");
+    rig.run(50);
+    CHECK(rig.log().find("password cleared") != std::string::npos && !rig.host.matchServer()->info().passwordProtected);
+    // Next match settings wait.
+    rig.host.post("mode dm");
+    rig.run(50);
+    CHECK(rig.log().find("after the current match") != std::string::npos);
+    CHECK(rig.host.matchServer()->config().mode == MatchMode::TeamDeathmatch && rig.host.snapshot().changesWaiting);
     rig.host.post("end");
     rig.run(200);
     CHECK(rig.host.matchServer()->phase() == MatchPhase::Results);
     rig.host.post("lobby");
     rig.run(200);
     CHECK(rig.host.matchServer()->phase() == MatchPhase::Lobby);
-    CHECK(rig.host.matchServer()->config().fragLimit == 9 && !rig.host.snapshot().changesWaiting);
+    CHECK(rig.host.matchServer()->config().mode == MatchMode::Deathmatch && !rig.host.snapshot().changesWaiting);
 
     // Results: rematch starts again.
     rig.host.post("restart");
@@ -373,6 +390,172 @@ void liveCommands() {
     CHECK(rig.log().find("server restart") != std::string::npos && rig.host.snapshot().restartNeeded);
 }
 
+// The match control commands: an empty start, rotation, characters, mods / campaigns from a mods folder, saves.
+void matchControl() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "drakan_server_control_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir / "mods" / "test-campaign");
+    std::ofstream(dir / "mods" / "test-campaign" / "mod.toml")
+        << "format = 1\nid = \"test-camp\"\nname = \"Test Campaign\"\nversion = \"1.2\"\n"
+           "levels = [\"Level 9A - Green Vale\", \"Level 9B - Old Keep\"]\n"
+           "campaign = \"vale\"\ncampaign_name = \"The Vale\"\ncampaign_start = \"Level 9A - Green Vale\"\n"
+           "campaign_description = \"A short test campaign\"\n[target]\nprofile = \"pal\"\n";
+    fs::create_directories(dir / "mods" / "broken");
+    std::ofstream(dir / "mods" / "broken" / "mod.toml") << "this is = = not toml [\n";
+    const std::string mods = (dir / "mods").string(), saves = (dir / "saves").string();
+
+    LiveRig rig;
+    std::string error;
+    CHECK(rig.host.settings().set("port", "47800", error));
+    CHECK(rig.host.settings().set("auto-start", "0", error));
+    CHECK(rig.host.settings().set("ready-start", "no", error));
+    CHECK(rig.host.settings().set("start-countdown", "0", error));
+    CHECK(rig.host.settings().set("time-limit", "0", error));
+    CHECK(rig.host.settings().set("mods-folder", mods, error));
+    CHECK(rig.host.settings().set("saves-folder", saves, error));
+    CHECK(rig.host.settings().set("start-empty", "yes", error));
+    CHECK(rig.host.startServer());
+    rig.run(200);
+    // start-empty: in a match with nobody connected.
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Playing && rig.host.matchServer()->players().empty());
+    rig.host.post("end");
+    rig.run(100);
+    rig.host.post("lobby");
+    rig.run(100);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Lobby);
+    rig.host.post("start");
+    rig.run(100);
+    CHECK(rig.log().find("runs empty") != std::string::npos);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Playing);
+
+    // rotation
+    rig.host.post("rotation add Surdana Meadow");
+    rig.host.post("rotation add city-skeleton-square");
+    rig.run(50);
+    std::string out = rig.log();
+    CHECK(rig.host.snapshot().rotation.size() == 2 && rig.host.snapshot().rotation[0] == "Surdana Meadow");
+    CHECK(rig.host.matchServer()->options().rotation.size() == 2); // live
+    rig.host.post("rotation move \"Surdana Meadow\" 2");
+    rig.run(50);
+    CHECK(rig.host.snapshot().rotation[1] == "Surdana Meadow");
+    bool err = false;
+    rig.host.post("rotation add Nowhere Land");
+    rig.run(50);
+    newLog(rig.host, rig.seq, &err);
+    CHECK(err);
+    rig.host.post("maps");
+    rig.run(50);
+    out = rig.log();
+    CHECK(out.find(" * Surdana Meadow") != std::string::npos && out.find("spawns") != std::string::npos);
+    rig.host.post("rotation clear");
+    rig.run(50);
+    CHECK(rig.host.snapshot().rotation.empty());
+
+    // characters
+    rig.host.post("characters deny Monk Boss");
+    rig.run(50);
+    bool monkBoss = true;
+    for (const auto& c : rig.host.snapshot().characters)
+        if (c.name == "Monk Boss")
+            monkBoss = c.allowed;
+    CHECK(!monkBoss && rig.host.matchServer()->config().allowedCharacters.size() == coopCharacters().size() - 2);
+    rig.host.post("characters all");
+    rig.run(50);
+    CHECK(rig.host.matchServer()->config().allowedCharacters.empty());
+    rig.host.post("characters");
+    rig.run(50);
+    CHECK(rig.log().find("Northmen Archer") != std::string::npos);
+
+    // mods and campaigns
+    rig.host.post("mods");
+    rig.run(50);
+    out = rig.log();
+    CHECK(out.find("test-camp") != std::string::npos && out.find("cannot be read") != std::string::npos);
+    rig.host.post("mods require test-camp");
+    rig.run(50);
+    CHECK(rig.host.matchServer()->options().requiredMods.size() == 1);
+    MatchClient& noMods = rig.add("NoMods");
+    rig.run(300);
+    CHECK(noMods.rejected() && noMods.rejectInfo().reason == RejectReason::MissingMods);
+    rig.host.post("mods optional test-camp");
+    rig.run(50);
+    CHECK(rig.host.matchServer()->options().requiredMods.empty());
+    rig.host.post("campaigns");
+    rig.run(50);
+    CHECK(rig.log().find("The Vale") != std::string::npos);
+    rig.host.post("set campaign vale");
+    rig.host.post("mode coop 9B");
+    rig.run(50);
+    CHECK(rig.host.settings().get("campaign") == "vale");
+    rig.host.post("end");
+    rig.run(100);
+    rig.host.post("lobby");
+    rig.run(100);
+    CHECK(rig.host.matchServer()->config().mode == MatchMode::Coop);
+    CHECK(rig.host.matchServer()->config().campaign == "vale");
+    CHECK(rig.host.matchServer()->config().level == "Level 9B - Old Keep");
+    CHECK(rig.host.matchServer()->options().requiredMods.size() == 1); // the campaign's pack
+    rig.host.post("levels");
+    rig.run(50);
+    CHECK(rig.log().find("Level 9A - Green Vale") != std::string::npos);
+    err = false;
+    rig.host.post("level 3B"); // not a level of this campaign
+    rig.run(50);
+    newLog(rig.host, rig.seq, &err);
+    CHECK(err);
+
+    // saves: one stored as an upload would be, then listed, launched, renamed, deleted, imported.
+    {
+        SaveStore store(saves);
+        std::string name;
+        CHECK(store.store("vale", "Level 9B - Old Keep", "Old Keep", "Alpha", std::vector<uint8_t>(3000, 9), 50, name,
+                          error));
+        CHECK(validSaveName(name));
+        CHECK(!validSaveName("../evil") && !validSaveName("a/b") && !validSaveName("") && !validSaveName("   "));
+        rig.host.post("saves");
+        rig.run(50);
+        out = rig.log();
+        CHECK(out.find(name) != std::string::npos && out.find("Level 9B - Old Keep") != std::string::npos);
+        rig.host.post("saves launch \"" + name + "\"");
+        rig.run(50);
+        CHECK(rig.log().find("starts from the save") != std::string::npos && rig.host.matchServer()->hasLaunchSave());
+        CHECK(rig.host.snapshot().launchSave == name);
+        rig.host.post("saves rename \"" + name + "\" Before the keep");
+        rig.run(50);
+        CHECK(rig.host.snapshot().launchSave == "Before the keep");
+        err = false;
+        rig.host.post("saves rename \"Before the keep\" ../../outside");
+        rig.run(50);
+        newLog(rig.host, rig.seq, &err);
+        CHECK(err && !fs::exists(dir / "outside.dsave"));
+        // export by copying the file, then import it back under its own name
+        fs::copy_file(dir / "saves" / "vale" / "Before the keep.dsave", dir / "Exported save.dsave");
+        rig.host.post("saves import \"" + (dir / "Exported save.dsave").string() + "\"");
+        rig.run(50);
+        CHECK(fs::exists(dir / "saves" / "vale" / "Exported save.dsave"));
+        // something that is not a save is refused
+        std::ofstream(dir / "junk.dsave") << "MZ not a save";
+        err = false;
+        rig.host.post("saves import \"" + (dir / "junk.dsave").string() + "\"");
+        rig.run(50);
+        newLog(rig.host, rig.seq, &err);
+        CHECK(err);
+        rig.host.post("saves delete Before the keep");
+        rig.run(50);
+        CHECK(!fs::exists(dir / "saves" / "vale" / "Before the keep.dsave") && rig.host.snapshot().launchSave.empty());
+        CHECK(!rig.host.matchServer()->hasLaunchSave());
+        // keep only `saves-max`
+        for (int i = 0; i < 4; ++i)
+            CHECK(store.store("vale", "Level 9A - Green Vale", "x", "", std::vector<uint8_t>(10, 1), 3, name, error));
+        CHECK(store.list("vale", error).size() == 3);
+    }
+    rig.host.post("server stop");
+    rig.run(100);
+    fs::remove_all(dir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -382,6 +565,7 @@ int main() {
     saveKeepsComments();
     docsCoverEverything();
     liveCommands();
+    matchControl();
     std::puts("server_host_test: ok");
     return 0;
 }

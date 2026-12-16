@@ -159,6 +159,24 @@ std::vector<std::vector<uint8_t>> samples() {
     mv.candidates = {"a", "b"};
     mv.tally = {1, 0};
     s.push_back(encode(mv));
+    Hello hm;
+    hm.name = "Modder";
+    hm.mods = {"ootf", "pack-two"};
+    s.push_back(encode(hm));
+    MatchConfigMsg mc;
+    mc.config.allowedCharacters = {0x0e88, 0x16bf};
+    mc.config.campaign = "ootf";
+    s.push_back(encode(mc));
+    SaveChunk sc;
+    sc.total = 2000;
+    sc.offset = 0;
+    sc.level = "Level 1A - Surdana";
+    sc.label = "Surdana";
+    sc.data.assign(1024, 0x5a);
+    s.push_back(encode(sc));
+    sc.offset = 1024;
+    sc.data.assign(976, 0x5b);
+    s.push_back(encode(sc));
     return s;
 }
 
@@ -201,6 +219,7 @@ void decodeAll(const std::vector<uint8_t>& b) {
     decodeAny<ResultsAction>(b);
     decodeAny<MapVote>(b);
     decodeAny<MapVoteState>(b);
+    decodeAny<SaveChunk>(b);
 }
 
 std::vector<uint8_t> mutate(std::vector<uint8_t> b, std::mt19937& rng) {
@@ -471,6 +490,135 @@ void logFlood() {
     CHECK(lines <= 25);
 }
 
+// v18 save uploads: only the co-op world owner, within the size and count budget; slices out of order drop the sender.
+void saveUploads() {
+    ServerOptions o;
+    o.config.mode = MatchMode::Coop;
+    o.config.level = "Level 1A - Surdana";
+    o.serverSaves = true;
+    o.saveBurst = 2;
+    o.saveRetryMs = 10000;
+    Rig rig(o);
+    std::vector<UploadedSave> got;
+    rig.server->onSaveUploaded = [&](const UploadedSave& u) { got.push_back(u); };
+    MatchClient& owner = rig.addClient("Owner");
+    rig.run(100);
+    MatchClient& guest = rig.addClient("Guest");
+    rig.run(100);
+    CHECK(rig.server->coopAuthority() == owner.playerId());
+    CHECK(rig.server->startMatch(rig.now));
+    rig.run(100);
+    owner.sendLoadDone();
+    guest.sendLoadDone();
+    rig.run(200);
+    CHECK(rig.server->phase() == MatchPhase::Playing);
+    std::vector<uint8_t> blob(5000);
+    for (size_t i = 0; i < blob.size(); ++i)
+        blob[i] = static_cast<uint8_t>(i * 7);
+    // A guest is not the world owner: refused, but not dropped (a migration race looks the same).
+    CHECK(guest.uploadSave("Level 1A - Surdana", "x", blob));
+    rig.run(200);
+    CHECK(got.empty() && rig.server->stats().savesRefused >= 5 && guest.connected());
+    CHECK(owner.uploadSave("Level 1A - Surdana", "Surdana 12:00", blob));
+    rig.run(200);
+    CHECK(got.size() == 1 && got[0].data == blob && got[0].level == "Level 1A - Surdana" &&
+          got[0].player == owner.playerId());
+    // The budget: two saves, then one more every saveRetryMs.
+    for (int i = 0; i < 3; ++i) {
+        CHECK(owner.uploadSave("Level 1A - Surdana", "again", blob));
+        rig.run(100);
+    }
+    CHECK(got.size() == 2 && owner.connected());
+    rig.run(10000);
+    CHECK(owner.uploadSave("Level 1A - Surdana", "later", blob));
+    rig.run(200);
+    CHECK(got.size() == 3);
+    // Too large is refused by the client and could not even be described on the wire.
+    CHECK(!owner.uploadSave("L", "big", std::vector<uint8_t>(kMaxSaveBytes + 1, 1)));
+
+    // Server saves off: dropped quietly.
+    {
+        ServerOptions off = o;
+        off.serverSaves = false;
+        Rig r2(off);
+        size_t n = 0;
+        r2.server->onSaveUploaded = [&](const UploadedSave&) { ++n; };
+        MatchClient& a = r2.addClient("A");
+        r2.run(100);
+        CHECK(r2.server->startMatch(r2.now));
+        r2.run(100);
+        a.sendLoadDone();
+        r2.run(200);
+        CHECK(a.uploadSave("L", "x", blob));
+        r2.run(200);
+        CHECK(n == 0 && a.connected() && r2.server->stats().savesRefused > 0);
+    }
+
+    // A raw world owner sending slices out of order is removed.
+    {
+        Rig r3(o);
+        RawPeer raw(r3);
+        run(r3, {&raw}, 50);
+        hello(raw, "Raw");
+        run(r3, {&raw}, 100);
+        CHECK(r3.server->players().size() == 1);
+        CHECK(r3.server->startMatch(r3.now));
+        run(r3, {&raw}, 100);
+        raw.send(encode(LoadDone{}));
+        run(r3, {&raw}, 200);
+        CHECK(r3.server->phase() == MatchPhase::Playing);
+        SaveChunk c;
+        c.total = 3000;
+        c.offset = 0;
+        c.data.assign(1000, 1);
+        raw.send(encode(c));
+        c.offset = 2000; // skips 1000..1999
+        raw.send(encode(c));
+        run(r3, {&raw}, 100);
+        CHECK(raw.rejected && r3.server->players().empty());
+    }
+    // A malformed slice (a claimed length past the data) is abuse too.
+    {
+        Rig r4(o);
+        RawPeer raw(r4);
+        run(r4, {&raw}, 50);
+        hello(raw, "Raw");
+        run(r4, {&raw}, 100);
+        CHECK(r4.server->startMatch(r4.now));
+        run(r4, {&raw}, 100);
+        raw.send(encode(LoadDone{}));
+        run(r4, {&raw}, 200);
+        SaveChunk c;
+        c.total = 100;
+        c.data.assign(100, 1);
+        std::vector<uint8_t> b = encode(c);
+        b.resize(b.size() - 10);
+        raw.send(b);
+        run(r4, {&raw}, 100);
+        CHECK(raw.rejected && r4.server->players().empty());
+    }
+}
+
+// v18 required mod packs: a Hello without one is refused naming it; the ids compare without case.
+void requiredMods() {
+    ServerOptions o;
+    o.requiredMods = {"ootf", "big-pack"};
+    Rig rig(o);
+    MatchClient& none = rig.addClient("None");
+    rig.run(200);
+    CHECK(none.rejected() && none.rejectInfo().reason == RejectReason::MissingMods);
+    CHECK(none.rejectInfo().message.find("ootf") != std::string::npos &&
+          none.rejectInfo().message.find("big-pack") != std::string::npos);
+    ClientOptions co;
+    co.name = "Has";
+    co.mods = {"OOTF", "Big-Pack", "extra"};
+    rig.clientTransports.push_back(rig.net.createTransport());
+    rig.clients.push_back(std::make_unique<MatchClient>(*rig.clientTransports.back(), co));
+    CHECK(rig.clients.back()->connect("127.0.0.1", kPort, rig.now));
+    rig.run(200);
+    CHECK(rig.clients.back()->connected());
+}
+
 #if DRAKAN_NET_HAVE_UDP
 #ifdef _WIN32
 using Sock = SOCKET;
@@ -563,6 +711,8 @@ int main() {
     voteFlood();
     coopRelayFlood();
     logFlood();
+    saveUploads();
+    requiredMods();
 #if DRAKAN_NET_HAVE_UDP
     cookieHandshake();
 #endif

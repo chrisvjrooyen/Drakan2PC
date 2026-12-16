@@ -1,8 +1,11 @@
 #include "ServerHost.h"
 
+#include "ModFolder.h"
+
 #include "common/Path.h"
 #include "net/ArenaMaps.h"
 #include "net/CampaignLevels.h"
+#include "net/CoopCharacters.h"
 #include "net/GameModes.h"
 #ifdef DRAKAN_NET_HAVE_UDP
 #include "net/UdpTransport.h"
@@ -160,9 +163,10 @@ const std::vector<CommandInfo>& serverCommands() {
          "kick 3 too much lag"},
         {"say", "", "say <text>", "a message to every player", "Sends a chat line from the server to every player.",
          "say Next match starts in five minutes"},
-        {"start", "", "start", "start the match now",
+        {"start", "", "start", "start the match now, with or without players",
          "Starts the match from the lobby (with the start countdown), without waiting for Ready or for more "
-         "players.",
+         "players, also with nobody connected: the match loads and runs empty and players who join later drop "
+         "into it.",
          "start"},
         {"end", "", "end", "end the current match", "Ends the running match; the results screen shows as usual.",
          "end"},
@@ -186,16 +190,47 @@ const std::vector<CommandInfo>& serverCommands() {
          "Co-op: a campaign level (1A, Surdana, \"Level 3B - ...\"; see levels). Deathmatch: a multiplayer map name "
          "or id (see maps). Applies in the lobby like mode.",
          "level 2A"},
-        {"levels", "", "levels", "list the campaign levels for co-op", "The codes and names level accepts in co-op.",
+        {"levels", "", "levels", "list the levels of the co-op campaign",
+         "The codes and names level accepts in co-op, for the chosen campaign (the disc's or a campaign pack's).",
          "levels"},
         {"maps", "", "maps", "list the multiplayer maps",
-         "Every multiplayer map the server knows (built in and from map packs) with the game types it fits.", "maps"},
+         "Every multiplayer map the server knows (built in and from map packs): players, spawn points, pickups, "
+         "air or ground rules, the game types it fits, and whether it is in the map rotation.",
+         "maps"},
+        {"rotation", "", "rotation [add|remove|move|clear] [map] [position]", "show or edit the map rotation",
+         "Without a word: the maps that may be played, in order. add <map> puts a map at the end, remove <map> takes "
+         "it out, move <map> <position> moves it (1 = first), clear allows every map again. The same as set "
+         "map-rotation; it applies at once (the next map, the map vote and nextmap use it).",
+         "rotation add Hill of Fire (ground)"},
+        {"characters", "", "characters [allow|deny|all] [character]", "show or choose the allowed co-op characters",
+         "Without a word: every co-op character with yes / no for allowed. allow <character> and deny <character> "
+         "change one (a name or id), all allows every character again. The same as set allowed-characters; it "
+         "applies at once: a player on a character that is no longer allowed plays as Rynn and is told why.",
+         "characters deny Monk Boss"},
+        {"mods", "", "mods [require|optional|rescan] [pack id]", "list the mod packs and choose the required ones",
+         "Without a word: the mod packs in the mods folder (id, name, version, campaign, required). require <id> "
+         "makes a pack required to join, optional <id> makes it optional again, rescan reads the folder again. The "
+         "same as set required-mods; it applies at once to new joins.",
+         "mods require ootf"},
+        {"campaigns", "", "campaigns", "list the co-op campaigns",
+         "The disc's campaign and every campaign pack in the mods folder, with its id for set campaign and its start "
+         "level.",
+         "campaigns"},
+        {"saves", "", "saves [launch|fresh|delete|rename|import] [name] [new name or file]",
+         "list, launch and manage the co-op saves the server keeps",
+         "Without a word: the saves of the chosen campaign, newest first (name, level, date, players). launch <name> "
+         "makes the next co-op match start from that save (the world owner's game gets it when the match loads), "
+         "fresh starts from the level again, delete <name> removes one, rename <name> <new name> renames one, "
+         "import <file> copies a .dsave file into the saves folder.",
+         "saves launch \"2026-12-16 20-15-03 3B\""},
         {"modes", "", "modes", "list the custom game modes", "Every custom game mode mode accepts, with its goal.",
          "modes"},
         {"set", "", "set <setting> <value>", "change a setting",
-         "Changes any server.ini setting (see get for the list). The reply says when it takes effect: now, at the "
-         "next match, or when the server is started again (port, bind, tick-rate). An empty value (set password "
-         "\"\") goes back to the default. Use save to keep the change in server.ini.",
+         "Changes any server.ini setting (see get for the list). The reply says when it takes effect: now (also "
+         "during a match: limits, password, slots, allowed characters, required mods, the map rotation), at the "
+         "next match (game type, level, campaign, game mode), or when the server is started again (port, bind, "
+         "tick-rate, start-empty). An empty value (set password \"\") goes back to the default. Use save to keep "
+         "the change in server.ini.",
          "set max-players 6"},
         {"get", "settings", "get [setting]", "show the settings",
          "Without a word: every setting with its value and when a change takes effect. With a setting: its value "
@@ -230,6 +265,14 @@ const CommandInfo* findCommand(const std::string& word) {
                 return &c;
     }
     return nullptr;
+}
+
+std::string commandForLog(const std::string& line) {
+    const std::vector<std::string> a = splitCommandLine(line);
+    if (a.size() >= 2 && lower(a[0]) == "set")
+        if (const SettingInfo* s = findSetting(a[1]); s && s->kind == SettingKind::Secret)
+            return "set " + std::string(s->key) + " (hidden)";
+    return line;
 }
 
 std::vector<std::string> splitCommandLine(const std::string& line) {
@@ -345,7 +388,7 @@ bool ServerHost::loadSettingsFile(const std::string& path, std::vector<std::stri
 bool ServerHost::buildConfig(const ServerSettings& s, DedicatedServerConfig& cfg, std::vector<std::string>* notes,
                              std::string& error) const {
     std::vector<std::string> n;
-    const bool ok = s.build(cfg, readFile, n, error);
+    const bool ok = s.build(cfg, readFile, n, error, [this](const std::string& folder) { return packsFor(folder); });
     if (notes)
         *notes = std::move(n);
     return ok;
@@ -369,9 +412,25 @@ void ServerHost::openLogFile() {
         std::fprintf(logFile_, "---- DrakanServer started %s\n", wallClock().c_str());
 }
 
+const std::vector<ServerModPack>& ServerHost::packsFor(const std::string& folder) const {
+    if (!modsCacheValid_ || folder != modsFolderCached_) {
+        modsCache_ = scanModFolder(folder);
+        modsFolderCached_ = folder;
+        modsCacheValid_ = true;
+    }
+    return modsCache_;
+}
+
+std::string ServerHost::chosenCampaign() const {
+    if (server_ && server_->config().mode == MatchMode::Coop)
+        return server_->config().campaign;
+    const std::string c = settings_.get("campaign");
+    return isDiscCampaign(c) ? std::string() : c;
+}
+
 void ServerHost::refreshCatalog() {
+    modsCacheValid_ = false; // the folder is read again
     HostSnapshot c;
-    c.campaignLevels = campaignLevels();
     ArenaCatalog maps;
     ModeCatalog modes;
     maps.add(builtinArenaText(), "built-in");
@@ -390,16 +449,77 @@ void ServerHost::refreshCatalog() {
         m.id = a.id;
         m.name = a.name;
         m.description = a.description;
+        m.level = a.level;
+        m.game = a.game;
+        m.rules = a.ootfRules == OotfArenaRules::Air                 ? "air"
+                  : a.ootfRules == OotfArenaRules::Ground            ? "ground"
+                  : a.ootfRules == OotfArenaRules::MasterOfTheDragon ? "master of the dragon"
+                                                                     : "";
         m.dm = a.deathmatch;
         m.tdm = a.teamDeathmatch;
         m.maxPlayers = a.maxPlayers;
+        m.spawns = static_cast<unsigned>(a.spawns.size());
+        m.pickups = static_cast<unsigned>(a.pickups.size());
         for (const ModeDef& mode : modes.modes())
             if (modeFitsArena(mode, a))
                 m.modes.push_back(mode.id);
         c.maps.push_back(std::move(m));
     }
+    // Campaigns: the disc's, then every campaign pack of the mods folder.
+    HostSnapshot::CampaignChoice disc;
+    disc.name = "Drakan: The Ancients' Gates";
+    disc.description = "The disc's own campaign";
+    disc.start = defaultCoopLevel();
+    disc.levels = campaignLevels();
+    c.campaigns.push_back(disc);
+    const std::vector<std::string> required = [&] {
+        DedicatedServerConfig cfg = defaultDedicatedServerConfig();
+        std::string e;
+        applyServerSetting(cfg, "required-mods", settings_.get("required-mods"), e);
+        return cfg.options.requiredMods;
+    }();
+    const std::string campaign = lower(settings_.get("campaign"));
+    for (const ServerModPack& p : packsFor(settings_.get("mods-folder"))) {
+        HostSnapshot::ModChoice m;
+        m.file = p.file;
+        m.id = p.id;
+        m.name = p.name;
+        m.version = p.version;
+        m.description = p.description;
+        m.campaign = p.campaign;
+        m.error = p.error;
+        for (const std::string& r : required)
+            m.required = m.required || (!p.id.empty() && lower(r) == lower(p.id));
+        m.required = m.required || (!p.campaign.empty() && lower(p.campaign) == campaign);
+        c.modPacks.push_back(std::move(m));
+        if (!p.campaign.empty() && p.error.empty()) {
+            HostSnapshot::CampaignChoice k;
+            k.id = p.campaign;
+            k.name = p.campaignName.empty() ? p.campaign : p.campaignName;
+            k.description = p.campaignDescription;
+            k.start = !p.campaignStart.empty() ? p.campaignStart : (p.levels.empty() ? "" : p.levels.front());
+            k.modId = p.id;
+            k.levels = p.levels;
+            c.campaigns.push_back(std::move(k));
+        }
+    }
+    c.campaignLevels = campaignLevels();
+    for (const HostSnapshot::CampaignChoice& k : c.campaigns)
+        if (!k.id.empty() && lower(k.id) == campaign)
+            c.campaignLevels = k.levels;
+    {
+        std::lock_guard<std::mutex> l(snapMutex_);
+        c.saves = catalog_.saves;
+        catalog_ = std::move(c);
+    }
+    refreshSaves();
+}
+
+void ServerHost::refreshSaves() {
+    std::string error;
+    std::vector<SaveInfo> saves = saveStore().list(chosenCampaign(), error);
     std::lock_guard<std::mutex> l(snapMutex_);
-    catalog_ = std::move(c);
+    catalog_.saves = std::move(saves);
 }
 
 bool ServerHost::startServer() {
@@ -469,9 +589,22 @@ bool ServerHost::startServer() {
         std::snprintf(ts, sizeof ts, "[%8.3f] ", static_cast<double>(serverMs()) / 1000.0);
         log(LogLine::Info, ts + line);
     };
+    server_->onSaveUploaded = [this](const UploadedSave& up) { storeUpload(up); };
     active_ = cfg;
     runningSettings_ = settings_;
+    appliedSettings_ = settings_;
     changesWaiting_ = false;
+    if (!launchSaveName_.empty()) {
+        std::vector<uint8_t> data;
+        SaveInfo info;
+        std::string e;
+        if (saveStore().read(chosenCampaign(), launchSaveName_, data, info, e))
+            server_->setLaunchSave(std::move(data), info.level, info.label);
+        else {
+            fail("the save to start from is gone: " + e);
+            launchSaveName_.clear();
+        }
+    }
     lastCountdownSec_ = -1;
     lastCountdownKind_ = CountdownKind::None;
     lastStatusPrintMs_ = 0;
@@ -493,8 +626,29 @@ bool ServerHost::startServer() {
             list += (list.empty() ? "" : ", ") + a;
         log(LogLine::Info, "drakan_server: players join at " + list);
     }
+    if (cfg.startEmpty) {
+        log(LogLine::Info, "drakan_server: start-empty: the match starts now");
+        server_->startMatchEvenEmpty(serverMs());
+    }
+    refreshSaves();
     updateSnapshot();
     return true;
+}
+
+void ServerHost::storeUpload(const UploadedSave& up) {
+    if (!server_ || !active_.options.serverSaves)
+        return;
+    std::string players;
+    for (const auto& kv : server_->players())
+        players += (players.empty() ? "" : ", ") + kv.second.name;
+    std::string name, error;
+    if (saveStore().store(server_->config().campaign, up.level, up.label, players, up.data, active_.savesMax, name,
+                          error)) {
+        log(LogLine::Info, "drakan_server: kept the co-op save '" + name + "' (" + up.level + ")");
+        refreshSaves();
+    } else {
+        fail("could not keep the co-op save: " + error);
+    }
 }
 
 size_t ServerHost::stopServer() {
@@ -607,7 +761,7 @@ void ServerHost::pollCommandFile() {
         line = trim(line);
         if (line.empty() || line[0] == '#')
             continue;
-        log(LogLine::Info, "(command file) " + line);
+        log(LogLine::Info, "(command file) " + commandForLog(line));
         execute(line);
     }
 }
@@ -632,6 +786,8 @@ void ServerHost::applyWaitingSettings() {
     cfg.bindAddress = active_.bindAddress;
     cfg.tickRate = active_.tickRate;
     active_ = cfg;
+    appliedSettings_ = settings_;
+    refreshSaves(); // the campaign may have changed
     reply(std::string("the new settings are in effect: ") + modeText(cfg.options.config.mode) + " on '" +
           cfg.options.config.level + "'");
 }
@@ -654,10 +810,11 @@ bool ServerHost::changeSettings(const std::vector<std::pair<std::string, std::st
         return false;
     }
     settings_ = std::move(trial);
+    bool live = false;
     for (const auto& [key, value] : changes) {
         const SettingInfo* info = findSetting(key);
         const std::string k = info->key;
-        if (k == "maps")
+        if (k == "maps" || k == "mods-folder" || k == "campaign" || k == "required-mods" || k == "saves-folder")
             refreshCatalog();
         std::string when;
         switch (info->apply) {
@@ -667,6 +824,11 @@ bool ServerHost::changeSettings(const std::vector<std::pair<std::string, std::st
                 active_.statusSec = cfg.statusSec;
                 active_.commandFile = cfg.commandFile;
                 active_.logFile = cfg.logFile;
+                active_.modsFolder = cfg.modsFolder;
+                active_.savesFolder = cfg.savesFolder;
+                active_.savesMax = cfg.savesMax;
+                live = live || (k != "log" && k != "status-sec" && k != "command-file" && k != "mods-folder" &&
+                                k != "saves-folder" && k != "saves-max");
                 when = "in effect now";
                 break;
             case SettingApply::NextMatch:
@@ -684,13 +846,43 @@ bool ServerHost::changeSettings(const std::vector<std::pair<std::string, std::st
                 break;
         }
         if (!quiet) {
-            const std::string shown =
-                info->kind == SettingKind::Secret && !value.empty() ? "(hidden)" : settings_.get(k);
-            reply(k + " = " + shown + ": " + when);
+            // The password is never shown or logged: only whether one is set.
+            if (info->kind == SettingKind::Secret)
+                reply(k + (value.empty() ? " cleared" : " set") + ": " + when +
+                      (k == "password" && server_ ? " (players already in stay)" : ""));
+            else
+                reply(k + " = " + settings_.get(k) + ": " + when);
         }
     }
+    if (live)
+        applyLiveSettings();
     applyWaitingSettings();
     return true;
+}
+
+// The settings a running match takes at once: built from the current values, with the next-match ones (mode, level,
+// campaign, ...) as the match runs them, so a waiting game type does not bring its limits in early.
+void ServerHost::applyLiveSettings() {
+    if (!server_)
+        return;
+    ServerSettings view = settings_;
+    std::string error;
+    for (const SettingInfo& s : serverSettings())
+        if (s.apply == SettingApply::NextMatch)
+            view.set(s.key, appliedSettings_.get(s.key), error);
+    DedicatedServerConfig cfg;
+    if (!buildConfig(view, cfg, nullptr, error) && !buildConfig(settings_, cfg, nullptr, error)) {
+        fail("not applied: " + error);
+        return;
+    }
+    if (!server_->applyLive(cfg.options)) {
+        fail("the change could not be applied to the running match");
+        return;
+    }
+    active_.options.rotation = server_->options().rotation;
+    active_.options.password = cfg.options.password;
+    active_.options.serverSaves = cfg.options.serverSaves;
+    active_.options.keepRunning = cfg.options.keepRunning;
 }
 
 PlayerId ServerHost::findPlayer(const std::string& text, std::string& error) const {
@@ -776,6 +968,11 @@ std::string ServerHost::statusText() const {
             o << ", " << (kind == CountdownKind::MatchStart ? "match starts in " : "next match in ")
               << (ms + 999) / 1000 << " s";
         o << "\n";
+        if (c.mode == MatchMode::Coop)
+            o << "campaign " << (c.campaign.empty() ? std::string("of the disc") : "'" + c.campaign + "'")
+              << (launchSaveName_.empty() ? "" : ", next match starts from the save '" + launchSaveName_ + "'") << "\n";
+        if (active_.options.keepRunning)
+            o << "keep-running: the match goes on without players and the next one starts on its own\n";
     }
     if (changesWaiting_)
         o << "settings: changes wait for the lobby (they apply when the current match is over)\n";
@@ -823,6 +1020,32 @@ void ServerHost::updateSnapshot() {
     s.campaignLevels = catalog_.campaignLevels;
     s.maps = catalog_.maps;
     s.modes = catalog_.modes;
+    s.campaigns = catalog_.campaigns;
+    s.modPacks = catalog_.modPacks;
+    s.saves = catalog_.saves;
+    s.launchSave = launchSaveName_;
+    {
+        std::error_code ec;
+        s.workDir = common::utf8FromPath(std::filesystem::current_path(ec));
+    }
+    {
+        DedicatedServerConfig cfg = defaultDedicatedServerConfig();
+        std::string e;
+        applyServerSetting(cfg, "allowed-characters", settings_.get("allowed-characters"), e);
+        const std::vector<uint16_t>& allowed = cfg.options.config.allowedCharacters;
+        for (const CoopCharacter& ch : coopCharacters())
+            s.characters.push_back(
+                {ch.id, ch.name,
+                 ch.id == 0 || allowed.empty() || std::find(allowed.begin(), allowed.end(), ch.id) != allowed.end()});
+        applyServerSetting(cfg, "map-rotation", settings_.get("map-rotation"), e);
+        for (const std::string& r : cfg.mapRotation) {
+            std::string name = r;
+            for (const auto& m : s.maps)
+                if (lower(m.name) == lower(r) || lower(m.id) == lower(r))
+                    name = m.name;
+            s.rotation.push_back(name);
+        }
+    }
     s.listening = server_ != nullptr;
     s.listenError = listenError_;
     s.configPath = configPath_;
@@ -843,6 +1066,7 @@ void ServerHost::updateSnapshot() {
         s.modeText = modeText(c.mode);
         s.modeId = c.modeId;
         s.level = c.level;
+        s.campaign = c.campaign;
         s.playerCount = server_->players().size();
         s.maxPlayers = c.maxPlayers;
         uint32_t ms = 0;
@@ -925,8 +1149,10 @@ void ServerHost::execute(const std::string& rawLine) {
         }
     } else if (name == "start") {
         if (needServer())
-            server_->startMatch(serverMs()) ? reply("starting")
-                                            : fail("cannot start (not in the lobby, or nobody connected)");
+            server_->startMatchEvenEmpty(serverMs())
+                ? reply(server_->players().empty() ? "starting (nobody is connected: the match runs empty)"
+                                                   : "starting")
+                : fail(std::string("cannot start: a match is already on (") + phaseText(server_->phase()) + ")");
     } else if (name == "end") {
         if (needServer()) {
             const MatchPhase p = server_->phase();
@@ -967,14 +1193,22 @@ void ServerHost::execute(const std::string& rawLine) {
         } else if (p == MatchPhase::Results) {
             cmdResults(ResultsChoice::Rematch, "rematch");
         } else {
-            server_->startMatch(serverMs()) ? reply("starting") : fail("cannot start (nobody connected)");
+            server_->startMatchEvenEmpty(serverMs()) ? reply("starting") : fail("cannot start");
         }
     } else if (name == "mode") {
         cmdMode(a);
     } else if (name == "level") {
         cmdLevel(a);
-    } else if (name == "levels" || name == "maps" || name == "modes") {
+    } else if (name == "levels" || name == "maps" || name == "modes" || name == "campaigns") {
         cmdList(name);
+    } else if (name == "rotation") {
+        cmdRotation(a);
+    } else if (name == "characters") {
+        cmdCharacters(a);
+    } else if (name == "mods") {
+        cmdMods(a);
+    } else if (name == "saves") {
+        cmdSaves(a);
     } else if (name == "set") {
         if (a.size() < 2) {
             fail("usage: " + std::string(c->usage) + " (get lists the settings)");
@@ -1108,6 +1342,8 @@ void ServerHost::cmdLevel(const std::vector<std::string>& a) {
 }
 
 void ServerHost::cmdList(const std::string& what) {
+    if (what == "campaigns")
+        refreshCatalog(); // a pack copied in since
     HostSnapshot c;
     {
         std::lock_guard<std::mutex> l(snapMutex_);
@@ -1115,22 +1351,49 @@ void ServerHost::cmdList(const std::string& what) {
     }
     std::string out;
     if (what == "levels") {
-        out = "campaign levels (co-op; `level 1A` or `level Surdana`):\n";
+        std::string name = "the disc's campaign";
+        for (const auto& k : c.campaigns)
+            if (!k.id.empty() && lower(k.id) == lower(settings_.get("campaign")))
+                name = k.name;
+        out = "levels of " + name + " (co-op; `level 1A` or `level Surdana`):\n";
         for (const std::string& l : c.campaignLevels)
             out += "  " + l + "\n";
     } else if (what == "maps") {
-        out = "multiplayer maps (`level <name or id>`):\n";
+        out = "multiplayer maps (`level <name or id>`; * = in the map rotation):\n";
+        const std::vector<std::string> rotation = [&] {
+            DedicatedServerConfig cfg = defaultDedicatedServerConfig();
+            std::string e;
+            applyServerSetting(cfg, "map-rotation", settings_.get("map-rotation"), e);
+            return cfg.mapRotation;
+        }();
         for (const auto& m : c.maps) {
             std::string fits = m.dm ? "dm" : "";
             if (m.tdm)
                 fits += fits.empty() ? "tdm" : " tdm";
             for (const std::string& id : m.modes)
                 fits += " " + id;
-            char line[300];
-            std::snprintf(line, sizeof line, "  %-28s %-24s up to %2u players: %s\n", m.name.c_str(), m.id.c_str(),
-                          m.maxPlayers, fits.c_str());
+            bool inRotation = rotation.empty();
+            for (const std::string& r : rotation)
+                inRotation = inRotation || lower(r) == lower(m.name) || lower(r) == lower(m.id);
+            char line[400];
+            std::snprintf(line, sizeof line, "%s %-28s %-24s %2u players, %2u spawns, %2u pickups%s%s: %s\n",
+                          inRotation ? " *" : "  ", m.name.c_str(), m.id.c_str(), m.maxPlayers, m.spawns, m.pickups,
+                          m.rules.empty() ? "" : ", ", m.rules.c_str(), fits.c_str());
             out += line;
         }
+    } else if (what == "campaigns") {
+        out = "co-op campaigns (`set campaign <id>`, then `mode coop [level]`):\n";
+        for (const auto& k : c.campaigns) {
+            char line[400];
+            std::snprintf(line, sizeof line, "  %-16s %-34s starts at '%s'%s%s\n",
+                          k.id.empty() ? "(disc)" : k.id.c_str(), k.name.c_str(), k.start.c_str(),
+                          k.modId.empty() ? "" : ", mod pack ", k.modId.c_str());
+            out += line;
+            if (!k.description.empty())
+                out += "      " + k.description + "\n";
+        }
+        if (c.campaigns.size() == 1)
+            out += "  (no campaign packs in the mods folder '" + settings_.get("mods-folder") + "')\n";
     } else {
         out = "game modes (`mode <id>`; coop, dm and tdm are always there):\n";
         for (const auto& m : c.modes) {
@@ -1140,6 +1403,307 @@ void ServerHost::cmdList(const std::string& what) {
         }
     }
     reply(out);
+}
+
+namespace {
+
+std::string joinList(const std::vector<std::string>& v) {
+    std::string out;
+    for (const std::string& s : v)
+        out += (out.empty() ? "" : ", ") + s;
+    return out;
+}
+
+std::string restWords(const std::vector<std::string>& a, size_t from) {
+    std::string out;
+    for (size_t i = from; i < a.size(); ++i)
+        out += (out.empty() ? "" : " ") + a[i];
+    return out;
+}
+
+} // namespace
+
+void ServerHost::cmdRotation(const std::vector<std::string>& a) {
+    DedicatedServerConfig cfg = defaultDedicatedServerConfig();
+    std::string error;
+    applyServerSetting(cfg, "map-rotation", settings_.get("map-rotation"), error);
+    std::vector<std::string> list = cfg.mapRotation;
+    HostSnapshot c;
+    {
+        std::lock_guard<std::mutex> l(snapMutex_);
+        c = catalog_;
+    }
+    const auto mapName = [&](const std::string& text) -> std::string {
+        for (const auto& m : c.maps)
+            if (lower(m.name) == lower(text) || lower(m.id) == lower(text))
+                return m.name;
+        return {};
+    };
+    const std::string what = a.size() >= 2 ? lower(a[1]) : "";
+    if (what.empty() || what == "list") {
+        if (list.empty()) {
+            reply("map rotation: every map that fits the game type (`rotation add <map>` limits it)");
+            return;
+        }
+        std::string out = "map rotation (played in this order):\n";
+        for (size_t i = 0; i < list.size(); ++i)
+            out += "  " + std::to_string(i + 1) + ". " + list[i] + "\n";
+        reply(out);
+        return;
+    }
+    if (what == "clear") {
+        changeSetting("map-rotation", "");
+        return;
+    }
+    if (what != "add" && what != "remove" && what != "move") {
+        fail("usage: rotation [add|remove|move|clear] [map] [position]");
+        return;
+    }
+    std::string mapText = restWords(a, 2);
+    size_t position = 0;
+    if (what == "move" && a.size() >= 4) {
+        char* end = nullptr;
+        const unsigned long p = std::strtoul(a.back().c_str(), &end, 10);
+        if (end != a.back().c_str() && *end == '\0') {
+            position = p;
+            mapText = restWords(std::vector<std::string>(a.begin(), a.end() - 1), 2);
+        }
+    }
+    const std::string name = mapName(mapText);
+    if (name.empty()) {
+        fail("no multiplayer map '" + mapText + "' (maps lists them)");
+        return;
+    }
+    const auto it = std::find_if(list.begin(), list.end(), [&](const std::string& s) { return mapName(s) == name; });
+    if (what == "add") {
+        if (it != list.end()) {
+            fail(name + " is already in the rotation");
+            return;
+        }
+        list.push_back(name);
+    } else if (what == "remove") {
+        if (it == list.end()) {
+            fail(name + " is not in the rotation");
+            return;
+        }
+        list.erase(it);
+        if (list.empty()) {
+            fail("the rotation needs a map; `rotation clear` allows every map");
+            return;
+        }
+        // The level setting must stay in the rotation: it moves on to the first map left.
+        if (mapName(settings_.get("level")) == name) {
+            changeSettings({{"map-rotation", joinList(list)}, {"level", list.front()}});
+            return;
+        }
+    } else {
+        if (it == list.end() || position < 1 || position > list.size()) {
+            fail("usage: rotation move <map in the rotation> <position 1.." + std::to_string(list.size()) + ">");
+            return;
+        }
+        list.erase(it);
+        list.insert(list.begin() + static_cast<std::ptrdiff_t>(position - 1), name);
+    }
+    changeSetting("map-rotation", joinList(list));
+}
+
+void ServerHost::cmdCharacters(const std::vector<std::string>& a) {
+    DedicatedServerConfig cfg = defaultDedicatedServerConfig();
+    std::string error;
+    applyServerSetting(cfg, "allowed-characters", settings_.get("allowed-characters"), error);
+    std::vector<uint16_t> allowed = cfg.options.config.allowedCharacters;
+    const auto isAllowed = [&](uint16_t id) {
+        return id == 0 || allowed.empty() || std::find(allowed.begin(), allowed.end(), id) != allowed.end();
+    };
+    const std::string what = a.size() >= 2 ? lower(a[1]) : "";
+    if (what.empty() || what == "list") {
+        std::string out = "co-op characters (characters allow|deny <name>; Rynn is always allowed):\n";
+        for (const CoopCharacter& ch : coopCharacters()) {
+            char line[120];
+            std::snprintf(line, sizeof line, "  %04x  %-20s %s\n", ch.id, ch.name, isAllowed(ch.id) ? "yes" : "no");
+            out += line;
+        }
+        reply(out);
+        return;
+    }
+    if (what == "all") {
+        changeSetting("allowed-characters", "");
+        return;
+    }
+    if (what != "allow" && what != "deny") {
+        fail("usage: characters [allow|deny|all] [character]");
+        return;
+    }
+    uint16_t id = 0;
+    const std::string who = restWords(a, 2);
+    if (!findCoopCharacter(who, id)) {
+        fail("no character '" + who + "' (characters lists them)");
+        return;
+    }
+    if (id == 0) {
+        fail("Rynn is always allowed");
+        return;
+    }
+    if (allowed.empty())
+        for (const CoopCharacter& ch : coopCharacters())
+            if (ch.id != 0)
+                allowed.push_back(ch.id);
+    allowed.erase(std::remove(allowed.begin(), allowed.end(), id), allowed.end());
+    if (what == "allow")
+        allowed.push_back(id);
+    std::vector<std::string> names;
+    bool all = true;
+    for (const CoopCharacter& ch : coopCharacters())
+        if (ch.id != 0) {
+            if (std::find(allowed.begin(), allowed.end(), ch.id) != allowed.end())
+                names.push_back(ch.name);
+            else
+                all = false;
+        }
+    if (names.empty())
+        names.push_back("Rynn"); // only Rynn
+    changeSetting("allowed-characters", all ? std::string() : joinList(names));
+}
+
+void ServerHost::cmdMods(const std::vector<std::string>& a) {
+    const std::string what = a.size() >= 2 ? lower(a[1]) : "";
+    if (what.empty() || what == "list" || what == "rescan") {
+        refreshCatalog();
+        HostSnapshot c;
+        {
+            std::lock_guard<std::mutex> l(snapMutex_);
+            c = catalog_;
+        }
+        std::string out = "mod packs in '" + settings_.get("mods-folder") + "' (mods require|optional <id>):\n";
+        for (const auto& m : c.modPacks) {
+            char line[400];
+            if (!m.error.empty())
+                std::snprintf(line, sizeof line, "  %-24s cannot be read: %s\n", m.file.c_str(), m.error.c_str());
+            else
+                std::snprintf(line, sizeof line, "  %-20s %-30s %-8s %s%s%s\n", m.id.c_str(), m.name.c_str(),
+                              m.version.c_str(), m.required ? "required" : "optional",
+                              m.campaign.empty() ? "" : ", campaign ", m.campaign.c_str());
+            out += line;
+        }
+        if (c.modPacks.empty())
+            out += "  (none)\n";
+        reply(out);
+        return;
+    }
+    if (what != "require" && what != "optional") {
+        fail("usage: mods [require|optional|rescan] [pack id]");
+        return;
+    }
+    if (a.size() < 3) {
+        fail("usage: mods " + what + " <pack id>");
+        return;
+    }
+    DedicatedServerConfig cfg = defaultDedicatedServerConfig();
+    std::string error;
+    applyServerSetting(cfg, "required-mods", settings_.get("required-mods"), error);
+    std::vector<std::string> list = cfg.options.requiredMods;
+    const std::string id = a[2];
+    const auto it = std::find_if(list.begin(), list.end(), [&](const std::string& s) { return lower(s) == lower(id); });
+    if (what == "require") {
+        if (it != list.end()) {
+            fail(id + " is already required");
+            return;
+        }
+        list.push_back(id);
+    } else {
+        if (it == list.end()) {
+            fail(id + " is not in required-mods");
+            return;
+        }
+        list.erase(it);
+    }
+    changeSetting("required-mods", joinList(list));
+}
+
+void ServerHost::cmdSaves(const std::vector<std::string>& a) {
+    const std::string what = a.size() >= 2 ? lower(a[1]) : "";
+    const std::string campaign = chosenCampaign();
+    const SaveStore store = saveStore();
+    std::string error;
+    if (what.empty() || what == "list") {
+        refreshSaves();
+        const std::vector<SaveInfo> saves = store.list(campaign, error);
+        std::string out = "co-op saves of " + campaignFolder(campaign) + " in '" + settings_.get("saves-folder") +
+                          "' (newest first" + (launchSaveName_.empty() ? "" : "; > = the next match starts from it") +
+                          "):\n";
+        for (const SaveInfo& s : saves) {
+            char line[512];
+            std::snprintf(line, sizeof line, "%s %-32s %-30s %s  %s\n", s.name == launchSaveName_ ? ">" : " ",
+                          s.name.c_str(), s.level.c_str(), s.date.c_str(), s.players.c_str());
+            out += line;
+        }
+        if (saves.empty())
+            out += std::string("  (none yet") +
+                   (settings_.get("server-saves") == "yes" ? "; the world owner's saves arrive here" : "") + ")\n";
+        reply(out);
+        return;
+    }
+    if (what == "fresh") {
+        launchSaveName_.clear();
+        if (server_)
+            server_->setLaunchSave({}, "", "");
+        reply("the next co-op match starts from its level");
+        return;
+    }
+    if (a.size() < 3) {
+        fail("usage: saves " + what + " <name>");
+        return;
+    }
+    if (what == "launch") {
+        std::vector<uint8_t> data;
+        SaveInfo info;
+        if (!store.read(campaign, restWords(a, 2), data, info, error)) {
+            fail(error);
+            return;
+        }
+        launchSaveName_ = info.name;
+        if (server_)
+            server_->setLaunchSave(std::move(data), info.level, info.label);
+        const bool coop = settings_.get("mode") == "coop" || settings_.get("mode") == "co-op";
+        reply("the next co-op match starts from the save '" + info.name + "' (" + info.level + ")" +
+              (coop ? "" : "; set the game type to co-op (mode coop) to play it") +
+              (server_ && server_->phase() != MatchPhase::Lobby ? "; it applies when this match is over" : ""));
+    } else if (what == "delete") {
+        const std::string name = restWords(a, 2);
+        if (!store.remove(campaign, name, error)) {
+            fail(error);
+            return;
+        }
+        if (name == launchSaveName_)
+            cmdSaves({"saves", "fresh"});
+        reply("deleted the save '" + name + "'");
+    } else if (what == "rename") {
+        const std::string to = restWords(a, 3);
+        if (!store.rename(campaign, a[2], to, error)) {
+            fail(error);
+            return;
+        }
+        if (a[2] == launchSaveName_)
+            launchSaveName_ = to;
+        reply("renamed the save '" + a[2] + "' to '" + to + "'");
+    } else if (what == "import") {
+        std::string name;
+        unsigned keep = 50;
+        {
+            DedicatedServerConfig cfg = defaultDedicatedServerConfig();
+            applyServerSetting(cfg, "saves-max", settings_.get("saves-max"), error);
+            keep = cfg.savesMax;
+        }
+        if (!store.import(campaign, restWords(a, 2), keep, name, error)) {
+            fail(error);
+            return;
+        }
+        reply("imported the save as '" + name + "'");
+    } else {
+        fail("usage: saves [launch|fresh|delete|rename|import] [name] [new name or file]");
+        return;
+    }
+    refreshSaves();
 }
 
 void ServerHost::cmdGet(const std::vector<std::string>& a) {
@@ -1242,6 +1806,7 @@ void ServerHost::cmdLoad(const std::vector<std::string>& a) {
             next = true;
     if (server_ && next)
         changesWaiting_ = true;
+    applyLiveSettings();
     reply("settings loaded from " + path +
           (server_ && next ? (server_->phase() == MatchPhase::Lobby ? "" : "; match settings apply after this match")
                            : ""));

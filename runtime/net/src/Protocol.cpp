@@ -139,6 +139,11 @@ void MatchConfigData::write(ByteWriter& w) const {
     w.str(modeId);
     w.u8(teams);
     w.u8(friendlyFire ? 1 : 0);
+    const size_t n = std::min(allowedCharacters.size(), kMaxAllowedCharacters);
+    w.u8(static_cast<uint8_t>(n));
+    for (size_t i = 0; i < n; ++i)
+        w.u16(allowedCharacters[i]);
+    w.str(campaign.substr(0, kMaxCampaignIdLength));
 }
 bool MatchConfigData::read(ByteReader& r) {
     readEnum(r, mode, 2);
@@ -157,6 +162,18 @@ bool MatchConfigData::read(ByteReader& r) {
             r.fail();
         friendlyFire = friendly == 1;
     }
+    allowedCharacters.clear();
+    campaign.clear();
+    if (!r.atEnd()) { // v18
+        const uint8_t n = r.u8();
+        if (n > kMaxAllowedCharacters)
+            r.fail();
+        for (uint8_t i = 0; i < n && r.ok(); ++i)
+            allowedCharacters.push_back(r.u16());
+        campaign = r.str(kMaxCampaignIdLength);
+        if (isControlText(campaign))
+            r.fail();
+    }
     if (maxPlayers < 1 || maxPlayers > kMaxPlayers || startHealth == 0)
         r.fail();
     return r.ok();
@@ -167,12 +184,28 @@ void Hello::write(ByteWriter& w) const {
     w.u64(profileHash);
     w.str(name);
     w.str(password);
+    const size_t n = std::min(mods.size(), kMaxHelloMods);
+    w.u8(static_cast<uint8_t>(n));
+    for (size_t i = 0; i < n; ++i)
+        w.str(mods[i].substr(0, kMaxModIdLength));
 }
 bool Hello::read(ByteReader& r) {
     protocolVersion = r.u16();
     profileHash = r.u64();
     name = r.str(kMaxNameLength);
     password = r.str(kMaxPasswordLength);
+    mods.clear();
+    if (r.atEnd()) // a v17 game stops here; its version is refused by the server with a clear message
+        return r.ok();
+    const uint8_t n = r.u8(); // v18
+    if (n > kMaxHelloMods)
+        r.fail();
+    for (uint8_t i = 0; i < n && r.ok(); ++i) {
+        std::string m = r.str(kMaxModIdLength);
+        if (m.empty() || isControlText(m))
+            r.fail();
+        mods.push_back(std::move(m));
+    }
     return r.ok();
 }
 
@@ -200,7 +233,7 @@ void Reject::write(ByteWriter& w) const {
     w.str(message);
 }
 bool Reject::read(ByteReader& r) {
-    readEnum(r, reason, static_cast<uint8_t>(RejectReason::CoopRouteUnavailable));
+    readEnum(r, reason, static_cast<uint8_t>(RejectReason::MissingMods));
     serverVersion = r.u16();
     message = r.str(kMaxRejectMessageLength);
     return r.ok();
@@ -470,7 +503,7 @@ bool PlayerLeave::read(ByteReader& r) {
 bool peekType(const uint8_t* data, size_t size, MsgType& out) {
     if (size == 0)
         return false;
-    if (data[0] < static_cast<uint8_t>(MsgType::Hello) || data[0] > static_cast<uint8_t>(MsgType::MapVoteState))
+    if (data[0] < static_cast<uint8_t>(MsgType::Hello) || data[0] > static_cast<uint8_t>(MsgType::SaveChunk))
         return false;
     out = static_cast<MsgType>(data[0]);
     return true;
@@ -827,6 +860,35 @@ bool MapVoteState::read(ByteReader& r) {
     winner = r.u8();
     if (winner != kNoVote && winner >= n)
         r.fail();
+    return r.ok();
+}
+
+void SaveChunk::write(ByteWriter& w) const {
+    w.u32(total);
+    w.u32(offset);
+    w.str(level.substr(0, kMaxLevelLength));
+    w.str(label.substr(0, kMaxSaveLabelLength));
+    const size_t n = std::min(data.size(), kMaxSaveChunk);
+    w.u16(static_cast<uint16_t>(n));
+    for (size_t i = 0; i < n; ++i)
+        w.u8(data[i]);
+}
+bool SaveChunk::read(ByteReader& r) {
+    total = r.u32();
+    offset = r.u32();
+    level = r.str(kMaxLevelLength);
+    label = r.str(kMaxSaveLabelLength);
+    const uint16_t n = r.u16();
+    // Every bound before anything is allocated; 64-bit sums so offset + n cannot wrap.
+    if (total == 0 || total > kMaxSaveBytes || n == 0 || n > kMaxSaveChunk ||
+        static_cast<uint64_t>(offset) + n > total || isControlText(level) || isControlText(label))
+        r.fail();
+    data.clear();
+    if (r.ok()) {
+        data.reserve(n);
+        for (uint16_t i = 0; i < n && r.ok(); ++i)
+            data.push_back(r.u8());
+    }
     return r.ok();
 }
 

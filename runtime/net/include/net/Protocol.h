@@ -11,7 +11,9 @@
 
 namespace drakan::net {
 
-constexpr uint16_t kProtocolVersion = 17; // v17: UDP connection cookie (Connect / Challenge / ConnectResponse,
+constexpr uint16_t kProtocolVersion = 18; // v18: MatchConfig.allowedCharacters / campaign, Hello.mods, Reject
+                                          //      MissingMods, SaveChunk (server kept co-op saves);
+                                          // v17: UDP connection cookie (Connect / Challenge / ConnectResponse,
                                           //      UdpTransport.h), stricter player id checks in the decoders;
                                           // v16: PlayerState.breath (a mounted sender's held breath);
                                           // v15: configurable team counts and friendly fire;
@@ -40,7 +42,14 @@ constexpr size_t kMaxLevelLength = 64;
 constexpr size_t kMaxRejectMessageLength = 96;
 constexpr size_t kMaxPasswordLength = 24;
 constexpr size_t kMaxServerNameLength = 32;
-constexpr size_t kMaxModsLength = 96;    // ServerInfo.mods: comma separated mod pack names
+constexpr size_t kMaxModsLength = 96;        // ServerInfo.mods: comma separated mod pack names
+constexpr size_t kMaxAllowedCharacters = 32; // v18: MatchConfig.allowedCharacters entries
+constexpr size_t kMaxHelloMods = 32;         // v18: Hello.mods entries
+constexpr size_t kMaxModIdLength = 64;       // v18: one Hello.mods entry (a mod pack id)
+constexpr size_t kMaxCampaignIdLength = 32;  // v18: MatchConfig.campaign
+constexpr size_t kMaxSaveChunk = 1024;       // v18: SaveChunk.data bytes
+constexpr size_t kMaxSaveBytes = 4u << 20;   // v18: one save (SaveChunk.total)
+constexpr size_t kMaxSaveLabelLength = 48;   // v18: SaveChunk.label
 constexpr uint16_t kDefaultPort = 47800; // LAN discovery probes kDefaultPort .. kDefaultPort + kDiscoveryPortCount - 1
 constexpr uint16_t kDiscoveryPortCount = 10;
 
@@ -58,7 +67,8 @@ enum class RejectReason : uint8_t {
     BadName = 3,
     BadPassword = 4,
     Kicked = 5, // sent to a joined player the host removed
-    CoopRouteUnavailable = 6
+    CoopRouteUnavailable = 6,
+    MissingMods = 7, // v18: the server requires mod packs the player does not have (the message names them)
 };
 
 enum class MsgType : uint8_t {
@@ -98,6 +108,7 @@ enum class MsgType : uint8_t {
     MapVote = 31, // C>S, reliable, Results phase: the sender's vote for the next map (index into the candidates)
     MapVoteState = 32, // S>C, reliable: the candidates, their tallies and (once decided) the winner
     Vitals = 29,       // C>S one entry (own health), S>C every player's, unreliable (co-op party HUD; no version bump)
+    SaveChunk = 33, // v18, reliable: a slice of a co-op save (C>S the world owner's upload, S>C the save to start from)
 };
 
 class ByteWriter {
@@ -151,6 +162,11 @@ struct MatchConfigData {
     std::string modeId;
     uint8_t teams = 2; // ignored unless mode is TeamDeathmatch
     bool friendlyFire = false;
+    // v18: the co-op characters players may pick (drakan_coop_character ids, CoopCharacters.h); empty = every one. Rynn
+    // (0) is always allowed: a pick outside the list is replaced by her.
+    std::vector<uint16_t> allowedCharacters;
+    // v18: the campaign a co-op match plays: a mod pack's `campaign` id ("ootf", a custom one); empty = the disc's.
+    std::string campaign;
     void write(ByteWriter& w) const;
     bool read(ByteReader& r);
 };
@@ -161,6 +177,9 @@ struct Hello {
     uint64_t profileHash = 0; // disc profile hash; 0 = unknown
     std::string name;
     std::string password; // v5, empty when the server has none
+    // v18: the ids of the mod packs the player's game has loaded (at most kMaxHelloMods, each <= kMaxModIdLength). A
+    // server that requires packs refuses a player that lacks one (RejectReason::MissingMods).
+    std::vector<std::string> mods;
     void write(ByteWriter& w) const;
     bool read(ByteReader& r);
 };
@@ -593,6 +612,23 @@ struct MapVoteState {
     std::vector<std::string> candidates; // map names (ArenaDef::name), at most kMaxVoteCandidates; empty = no vote
     std::vector<uint8_t> tally;          // votes per candidate
     uint8_t winner = kNoVote;            // set once the vote is decided
+    void write(ByteWriter& w) const;
+    bool read(ByteReader& r);
+};
+
+// v18, reliable, both directions: one slice of a co-op save, an opaque blob the game packs from its memory card save
+// folder (the server never looks inside). C>S: the world owner uploads the save it just made (the server stores it
+// under its own saves folder, ServerOptions::serverSaves). S>C: the save the match starts from, sent to the world owner
+// when the match loads. Slices come in order: offset 0 starts a transfer (dropping one in progress), offset +
+// data.size() == total ends it. `level` and `label` (the game's description of the save) are only read from the first
+// slice.
+struct SaveChunk {
+    static constexpr MsgType kType = MsgType::SaveChunk;
+    uint32_t total = 0;        // 1..kMaxSaveBytes
+    uint32_t offset = 0;       // < total
+    std::string level;         // the level the save is in (<= kMaxLevelLength)
+    std::string label;         // <= kMaxSaveLabelLength
+    std::vector<uint8_t> data; // 1..kMaxSaveChunk bytes, offset + size <= total
     void write(ByteWriter& w) const;
     bool read(ByteReader& r);
 };

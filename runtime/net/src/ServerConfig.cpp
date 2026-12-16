@@ -2,6 +2,7 @@
 
 #include "net/ArenaMaps.h"
 #include "net/CampaignLevels.h"
+#include "net/CoopCharacters.h"
 #include "net/GameModes.h"
 
 #include <algorithm>
@@ -63,6 +64,32 @@ bool parseBool(const std::string& s, bool& out) {
     return false;
 }
 
+std::vector<std::string> splitList(const std::string& text) {
+    std::vector<std::string> out;
+    std::string item;
+    std::istringstream in(text);
+    while (std::getline(in, item, ','))
+        if (const std::string t = trim(item); !t.empty())
+            out.push_back(t);
+    return out;
+}
+
+std::string lower(std::string s) {
+    for (char& c : s)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+// A mod pack id or campaign id as a setting may name it: 1..64 of letters, digits, '.', '_', '-'.
+bool validPackId(const std::string& s) {
+    if (s.empty() || s.size() > kMaxModIdLength)
+        return false;
+    for (const char c : s)
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '_' && c != '-')
+            return false;
+    return true;
+}
+
 const char* modeText(MatchMode m) {
     return m == MatchMode::Coop ? "co-op" : m == MatchMode::TeamDeathmatch ? "team deathmatch" : "deathmatch";
 }
@@ -74,6 +101,7 @@ DedicatedServerConfig defaultDedicatedServerConfig() {
     applyDrakanPvpTuning(cfg.options);
     cfg.options.autoStartPlayers = 2;
     cfg.options.startWhenAllReady = true; // nobody can press Start Match on a dedicated server
+    cfg.options.serverSaves = true;       // the dedicated server keeps the co-op saves
     return cfg;
 }
 
@@ -96,11 +124,13 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
     if (value.empty()) {
         // server.ini lists every key; an empty value keeps the default.
         static const char* const kKnown[] = {
-            "port",         "bind",         "name",       "password",      "max-players", "mode",
-            "level",        "maps",         "frag-limit", "time-limit",    "auto-start",  "tick-rate",
-            "profile-hash", "damage-scale", "respawn-ms", "max-hit-range", "game-mode",   "start-countdown",
-            "results-sec",  "status-sec",   "log",        "mods",          "ready-start", "lobby-countdown",
-            "host-kick",    "command-file"};
+            "port",          "bind",         "name",         "password",      "max-players",  "mode",
+            "level",         "maps",         "frag-limit",   "time-limit",    "auto-start",   "tick-rate",
+            "profile-hash",  "damage-scale", "respawn-ms",   "max-hit-range", "game-mode",    "start-countdown",
+            "results-sec",   "status-sec",   "log",          "mods",          "ready-start",  "lobby-countdown",
+            "host-kick",     "command-file", "keep-running", "start-empty",   "map-rotation", "allowed-characters",
+            "required-mods", "mods-folder",  "campaign",     "server-saves",  "saves-folder", "saves-max",
+            "friendly-fire"};
         for (const char* k : kKnown)
             if (key == k)
                 return true;
@@ -205,6 +235,55 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
         if (value.size() > kMaxModsLength)
             return bad("at most " + std::to_string(kMaxModsLength) + " characters");
         opt.mods = value;
+    } else if (key == "keep-running") {
+        if (!parseBool(value, opt.keepRunning))
+            return bad("yes or no");
+    } else if (key == "start-empty") {
+        if (!parseBool(value, cfg.startEmpty))
+            return bad("yes or no");
+    } else if (key == "server-saves") {
+        if (!parseBool(value, opt.serverSaves))
+            return bad("yes or no");
+    } else if (key == "friendly-fire") {
+        if (!parseBool(value, opt.config.friendlyFire))
+            return bad("yes or no");
+    } else if (key == "map-rotation") {
+        cfg.mapRotation = splitList(value);
+        if (cfg.mapRotation.size() > 256)
+            return bad("at most 256 maps");
+    } else if (key == "allowed-characters") {
+        opt.config.allowedCharacters.clear();
+        for (const std::string& n : splitList(value)) {
+            uint16_t id = 0;
+            if (!findCoopCharacter(n, id))
+                return bad("no character '" + n + "'; `characters` lists them");
+            if (std::find(opt.config.allowedCharacters.begin(), opt.config.allowedCharacters.end(), id) ==
+                opt.config.allowedCharacters.end())
+                opt.config.allowedCharacters.push_back(id);
+        }
+        if (opt.config.allowedCharacters.size() > kMaxAllowedCharacters)
+            return bad("too many characters");
+    } else if (key == "required-mods") {
+        opt.requiredMods.clear();
+        for (const std::string& n : splitList(value)) {
+            if (!validPackId(n))
+                return bad("a mod pack id is letters, digits, '.', '_' and '-'");
+            opt.requiredMods.push_back(n);
+        }
+        if (opt.requiredMods.size() > kMaxHelloMods)
+            return bad("at most " + std::to_string(kMaxHelloMods) + " packs");
+    } else if (key == "campaign") {
+        if (!isDiscCampaign(value) && !validPackId(value))
+            return bad("a campaign id is letters, digits, '.', '_' and '-'");
+        opt.config.campaign = isDiscCampaign(value) ? std::string() : value.substr(0, kMaxCampaignIdLength);
+    } else if (key == "mods-folder") {
+        cfg.modsFolder = value;
+    } else if (key == "saves-folder") {
+        cfg.savesFolder = value;
+    } else if (key == "saves-max") {
+        if (!parseUint(value, 1000, v) || v < 1)
+            return bad("1..1000");
+        cfg.savesMax = static_cast<unsigned>(v);
     } else {
         error = "unknown setting '" + key + "'";
         return false;
@@ -247,6 +326,11 @@ bool applyServerConfigText(DedicatedServerConfig& cfg, const std::string& text, 
     return errors.size() == before;
 }
 
+bool isDiscCampaign(const std::string& id) {
+    const std::string l = lower(trim(id));
+    return l.empty() || l == "d2" || l == "drakan" || l == "disc";
+}
+
 bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefinitions>& extraMaps,
                           std::vector<std::string>& notes, std::string& error) {
     ServerOptions& opt = cfg.options;
@@ -286,6 +370,62 @@ bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefin
                         " teams, " + std::to_string(mode->objectives.size()) + " objectives");
     }
 
+    if (coop && !opt.config.campaign.empty()) {
+        // A mod pack's campaign: its levels, from its start level; every player needs the pack.
+        const ServerModPack* pack = nullptr;
+        for (const ServerModPack& p : cfg.modPacks)
+            if (!p.campaign.empty() && lower(p.campaign) == lower(opt.config.campaign))
+                pack = &p;
+        if (!pack) {
+            error = "no campaign '" + opt.config.campaign + "' in the mods folder (`campaigns` lists them)";
+            return false;
+        }
+        opt.config.campaign = pack->campaign;
+        opt.rotation.clear();
+        opt.hasArena = false;
+        const std::string given = opt.config.level;
+        std::string level;
+        if (given.empty()) {
+            level = !pack->campaignStart.empty() ? pack->campaignStart
+                                                 : (pack->levels.empty() ? std::string() : pack->levels.front());
+        } else {
+            int matches = 0;
+            for (const std::string& l : pack->levels) {
+                const std::string ll = lower(l);
+                const std::string want = lower(trim(given));
+                // the full title, or its code / place as in "Level 9X - Name"
+                const size_t dash = ll.find(" - ");
+                const bool code = ll.rfind("level ", 0) == 0 && dash != std::string::npos &&
+                                  (ll.substr(6, dash - 6) == want || ll.substr(dash + 3) == want);
+                if (ll == want) {
+                    level = l;
+                    matches = 1;
+                    break;
+                }
+                if (code) {
+                    level = l;
+                    ++matches;
+                }
+            }
+            if (matches != 1) {
+                error = "'" + given + "' is not a level of the campaign '" + pack->campaign + "' (`levels` lists them)";
+                return false;
+            }
+        }
+        if (level.empty() || level.size() > kMaxLevelLength) {
+            error = "the campaign '" + pack->campaign + "' names no start level";
+            return false;
+        }
+        opt.config.level = level;
+        if (std::none_of(opt.requiredMods.begin(), opt.requiredMods.end(),
+                         [&](const std::string& m) { return lower(m) == lower(pack->id); }) &&
+            opt.requiredMods.size() < kMaxHelloMods)
+            opt.requiredMods.push_back(pack->id); // the campaign's pack is needed to play it
+        notes.push_back("co-op campaign '" + (pack->campaignName.empty() ? pack->campaign : pack->campaignName) +
+                        "' from '" + level + "' (mod pack " + pack->id + ")");
+        return true;
+    }
+
     if (coop) {
         // The campaign together: no arena, no rotation ("Next map" replays the level), a level every client has.
         opt.rotation.clear();
@@ -306,14 +446,38 @@ bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefin
         return true;
     }
 
-    opt.rotation = maps.arenas(); // "Next map" on the results screen walks through the whole list
+    // "Next map" on the results screen and the vote walk through the rotation: the admin's map-rotation (only those
+    // maps may be played) or the whole list.
+    opt.rotation.clear();
+    if (cfg.mapRotation.empty()) {
+        opt.rotation = maps.arenas();
+    } else {
+        for (const std::string& n : cfg.mapRotation) {
+            const ArenaDef* a = maps.find(n);
+            if (!a) {
+                error = "map-rotation: no multiplayer map '" + n + "' (`maps` lists them)";
+                return false;
+            }
+            if (std::none_of(opt.rotation.begin(), opt.rotation.end(),
+                             [&](const ArenaDef& r) { return r.id == a->id; }))
+                opt.rotation.push_back(*a);
+        }
+    }
     const auto fits = [&](const ArenaDef& a) {
         return mode ? modeFitsArena(*mode, a)
                     : (opt.config.mode == MatchMode::TeamDeathmatch ? a.teamDeathmatch : a.deathmatch);
     };
     const ArenaDef* arena = nullptr;
+    if (!cfg.mapRotation.empty() && !opt.config.level.empty()) {
+        const ArenaDef* want = maps.find(opt.config.level);
+        if (want && std::none_of(opt.rotation.begin(), opt.rotation.end(),
+                                 [&](const ArenaDef& r) { return r.id == want->id; })) {
+            error = "map '" + want->name + "' is not in map-rotation (add it with `rotation add`)";
+            return false;
+        }
+    }
     if (opt.config.level.empty()) {
-        for (const ArenaDef& a : maps.arenas())
+        for (const ArenaDef& a : opt.rotation)
             if (fits(a)) {
                 arena = &a;
                 break;

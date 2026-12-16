@@ -136,10 +136,21 @@ void usage() {
         "  --tick-rate HZ    server ticks per second (default 30)\n"
         "  --profile-hash H  require this disc profile hash (hex, default accept any)\n"
         "  --mods LIST       mod pack names shown in server lists (comma separated)\n"
+        "  --campaign ID     co-op: a campaign pack's id (default the disc's campaign)\n"
+        "  --map-rotation LIST  the maps that may be played, in order (comma separated)\n"
+        "  --friendly-fire yes|no  team mates can hurt each other (team deathmatch)\n"
+        "  --allowed-characters LIST  co-op characters players may pick (default all)\n"
+        "  --required-mods LIST  mod pack ids every player must have\n"
+        "  --mods-folder DIR the mod packs folder (default mods)\n"
+        "  --keep-running yes|no  keep the match running without players, start the next one on its own\n"
+        "  --start-empty yes|no   start the first match at server start, with nobody connected\n"
+        "  --server-saves yes|no  keep the co-op world owner's saves (default yes)\n"
+        "  --saves-folder DIR where the co-op saves are kept (default saves)\n"
+        "  --saves-max N     saves kept per campaign (default 50)\n"
         "  --help            this text\n"
         "Console commands (type `help` in the console, or `help <command>`): status, players, kick, say, start,\n"
-        "end, nextmap, rematch, lobby, restart, mode, level, levels, maps, modes, set, get, save, load, server,\n"
-        "quit. README.txt describes every command and setting.");
+        "end, nextmap, rematch, lobby, restart, mode, level, levels, maps, modes, rotation, characters, mods,\n"
+        "campaigns, saves, set, get, save, load, server, quit. README.txt describes every command and setting.");
 }
 
 std::filesystem::path defaultConfigPath(const char* argv0) {
