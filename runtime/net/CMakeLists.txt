@@ -188,5 +188,10 @@ if(DRAKAN_BUILD_RUNTIME_TESTS)
             DRAKAN_SERVER_INI="${CMAKE_CURRENT_LIST_DIR}/server/server.ini"
             DRAKAN_SERVER_README="${CMAKE_CURRENT_LIST_DIR}/server/README.txt")
         add_test(NAME net_server_host_test COMMAND net_server_host_test)
+        # Long-running hostile input against every decoder, the server, the client, the UDP layer, mod pack zips and
+        # the text and save files the server reads; ctest runs it for two seconds (`--seconds N --seed S` for more).
+        add_executable(net_fuzz_test tests/fuzz_test.cpp)
+        target_link_libraries(net_fuzz_test PRIVATE drakan_server_host drakan::hle drakan::options)
+        add_test(NAME net_fuzz_test COMMAND net_fuzz_test --seconds 2)
     endif()
 endif()
