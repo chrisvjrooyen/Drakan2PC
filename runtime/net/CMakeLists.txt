@@ -106,6 +106,11 @@ if(DRAKAN_BUILD_RUNTIME_TESTS)
     target_link_libraries(net_loopback_e2e_test PRIVATE drakan_net drakan::options)
     add_test(NAME net_loopback_e2e_test COMMAND net_loopback_e2e_test)
 
+    # Hostile input: decoder and server fuzzing, rate limits, the password budget, the UDP cookie handshake.
+    add_executable(net_security_test tests/security_test.cpp)
+    target_link_libraries(net_security_test PRIVATE drakan_net drakan::options)
+    add_test(NAME net_security_test COMMAND net_security_test)
+
     if(NOT EMSCRIPTEN)
         add_executable(net_udp_smoke_test tests/udp_smoke_test.cpp)
         target_link_libraries(net_udp_smoke_test PRIVATE drakan_net drakan::options)

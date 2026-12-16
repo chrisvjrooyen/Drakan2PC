@@ -48,6 +48,9 @@ public:
     virtual bool poll(TransportEvent& out) = 0;
     // Bound port after listen() (or the local port of a client socket), 0 if none.
     virtual uint16_t localPort() const = 0;
+    // The remote address without its port ("192.168.1.10"), "" when the transport has none (loopback). The server keys
+    // per-address limits on it (wrong password attempts).
+    virtual std::string peerHost(PeerId) const { return {}; }
 
     bool send(PeerId peer, Channel channel, const std::vector<uint8_t>& bytes) {
         return send(peer, channel, bytes.data(), bytes.size());

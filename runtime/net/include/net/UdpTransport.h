@@ -1,7 +1,10 @@
 #pragma once
 // UDP transport (IPv4, non-blocking). Winsock on Windows, BSD sockets elsewhere; none of that leaks into this header.
 // Wire format of one datagram: 'D' 'K' type(u8) then per type:
-//   Connect / ConnectAck / Disconnect: nothing
+//   Connect:    8 zero bytes (v17 padding, so the Challenge that answers it is no larger; an empty v16 Connect is
+//   ignored) Challenge (v17, listen side):         8 byte cookie, a keyed hash of the source address and a 10 s window
+//   ConnectResponse (v17, connecting side): the cookie echoed; only now does the listen side create the peer
+//   ConnectAck / Disconnect: nothing
 //   Unreliable: payload
 //   Reliable:   seq(u32 LE) payload     (per-peer sequence, delivered in order)
 //   Ack:        next expected reliable seq (u32 LE); cumulative, also the keep-alive
@@ -37,6 +40,7 @@ public:
     // Drain one capped receive batch before returning false. Call again on the next tick to pump another batch.
     bool poll(TransportEvent& out) override;
     uint16_t localPort() const override;
+    std::string peerHost(PeerId peer) const override;
 
     // v5 LAN / direct discovery: a Query datagram that reaches a listening transport is answered with the bytes this
     // function returns for the request body (empty = no answer). Call before or after listen().

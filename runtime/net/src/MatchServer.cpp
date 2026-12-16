@@ -9,12 +9,28 @@ namespace drakan::net {
 namespace {
 
 bool validName(const std::string& n) {
-    if (n.empty() || n.size() > kMaxNameLength)
+    return !n.empty() && n.size() <= kMaxNameLength && !isControlText(n); // names reach the server console and log
+}
+
+// Token bucket shared by the per-player limits: `tokens` < 0 means untouched (a full bucket).
+bool spendToken(float& tokens, uint64_t& atMs, uint64_t now, float burst, float perSec) {
+    if (tokens < 0.0f)
+        tokens = burst;
+    else if (now > atMs)
+        tokens = std::min(burst, tokens + static_cast<float>(now - atMs) * perSec / 1000.0f);
+    atMs = now;
+    if (tokens < 1.0f)
         return false;
-    for (unsigned char c : n)
-        if (c < 0x20 || c == 0x7f)
-            return false;
+    tokens -= 1.0f;
     return true;
+}
+
+// Compares every byte whatever the first difference (no timing hint about how much of a guess was right).
+bool sameSecret(const std::string& a, const std::string& b) {
+    unsigned diff = a.size() == b.size() ? 0u : 1u;
+    for (size_t i = 0; i < b.size(); ++i)
+        diff |= static_cast<unsigned char>(i < a.size() ? a[i] : 0) ^ static_cast<unsigned char>(b[i]);
+    return diff == 0;
 }
 
 const char* phaseName(MatchPhase p) {
@@ -63,6 +79,42 @@ void MatchServer::broadcast(const std::vector<uint8_t>& bytes, Channel ch) {
     for (const auto& kv : peers_)
         if (kv.second.player != kNoPlayer)
             transport_.send(kv.first, ch, bytes);
+}
+
+bool MatchServer::allowCoopRelay(ServerPlayer& p) {
+    return spendToken(p.coopTokens, p.coopAtMs, now_, static_cast<float>(options_.coopRelayBurst),
+                      options_.coopRelayPerSec);
+}
+
+bool MatchServer::allowPlayerLog(ServerPlayer& p) {
+    return spendToken(p.logTokens, p.logAtMs, now_, 20.0f, 1.0f);
+}
+
+std::string MatchServer::passwordRejection(PeerId peer, const std::string& given) {
+    if (options_.password.empty())
+        return {};
+    const std::string host = transport_.peerHost(peer);
+    const auto burst = static_cast<float>(options_.passwordAttempts);
+    const float perSec = options_.passwordRetryMs ? 1000.0f / static_cast<float>(options_.passwordRetryMs) : burst;
+    auto it = passwordBudget_.find(host);
+    if (it == passwordBudget_.end()) {
+        if (passwordBudget_.size() >= 4096) // forget the addresses whose budget is whole again
+            for (auto b = passwordBudget_.begin(); b != passwordBudget_.end();)
+                b = b->second.tokens + static_cast<float>(now_ - b->second.atMs) * perSec / 1000.0f >= burst
+                        ? passwordBudget_.erase(b)
+                        : std::next(b);
+        it = passwordBudget_.emplace(host, AttemptBudget{burst, now_}).first;
+    }
+    AttemptBudget& b = it->second;
+    if (now_ > b.atMs)
+        b.tokens = std::min(burst, b.tokens + static_cast<float>(now_ - b.atMs) * perSec / 1000.0f);
+    b.atMs = now_;
+    if (b.tokens < 1.0f)
+        return "too many wrong passwords, try again in a few seconds";
+    if (sameSecret(given, options_.password))
+        return {};
+    b.tokens -= 1.0f;
+    return "wrong password";
 }
 
 bool MatchServer::allowLobbyMessage(ServerPlayer& p) {
@@ -405,8 +457,8 @@ void MatchServer::onHello(PeerId peer, Peer& state, const std::vector<uint8_t>& 
         reject(peer, state, RejectReason::ProfileMismatch, "disc profile mismatch");
         return;
     }
-    if (!options_.password.empty() && h.password != options_.password) {
-        reject(peer, state, RejectReason::BadPassword, "wrong password");
+    if (const std::string why = passwordRejection(peer, h.password); !why.empty()) {
+        reject(peer, state, RejectReason::BadPassword, why);
         return;
     }
     if (!validName(h.name)) {
@@ -896,9 +948,10 @@ void MatchServer::onPlayerState(ServerPlayer& p, const std::vector<uint8_t>& dat
             ++stats_.statesRejected;
             if (p.rejectStreak < kResyncStreak)
                 return;
-            log("player " + std::to_string(p.id) + " resynced to " + std::to_string(static_cast<int>(s.pos[0])) + " " +
-                std::to_string(static_cast<int>(s.pos[2])) + " after " + std::to_string(p.rejectStreak) +
-                " rejected states (stale last position)");
+            if (allowPlayerLog(p))
+                log("player " + std::to_string(p.id) + " resynced to " + std::to_string(static_cast<int>(s.pos[0])) +
+                    " " + std::to_string(static_cast<int>(s.pos[2])) + " after " + std::to_string(p.rejectStreak) +
+                    " rejected states (stale last position)");
         }
         p.rejectStreak = 0;
     }
@@ -983,7 +1036,9 @@ void MatchServer::onHit(ServerPlayer& attacker, const std::vector<uint8_t>& data
     if (const char* why = hitRejection(attacker, h, &dist, &range)) {
         ++stats_.hitsRejected;
         const std::string reason = why;
-        if (reason == "out of range") // always logged, with the numbers: the range limits are tuned from these
+        if (!allowPlayerLog(attacker))
+            return;                   // a client sending claims in a loop must not fill the log
+        if (reason == "out of range") // logged with the numbers: the range limits are tuned from these
             log("hit rejected: " + reason + " (" + std::to_string(static_cast<int>(dist)) + " > " +
                 std::to_string(static_cast<int>(range)) + ")");
         else if (stats_.hitsRejected <= kLoggedHitRejections)
@@ -1234,8 +1289,8 @@ void MatchServer::sendVoteState(uint8_t winner) {
 
 void MatchServer::onMapVote(ServerPlayer& p, const std::vector<uint8_t>& data) {
     MapVote v;
-    if (!decode(data, v) || phase_ != MatchPhase::Results || voteCands_.empty())
-        return;
+    if (!decode(data, v) || phase_ != MatchPhase::Results || voteCands_.empty() || !allowLobbyMessage(p))
+        return; // every vote is rebroadcast reliably: budgeted like chat
     if (v.choice == kNoVote)
         votes_.erase(p.id);
     else if (v.choice < voteCands_.size())
@@ -1408,10 +1463,7 @@ void MatchServer::onChat(ServerPlayer& p, const std::vector<uint8_t>& data) {
     Chat c;
     if (!decode(data, c))
         return;
-    std::string clean;
-    for (unsigned char ch : c.text)
-        if (ch >= 0x20 && ch != 0x7f)
-            clean.push_back(static_cast<char>(ch));
+    const std::string clean = cleanText(c.text);
     if (clean.empty() || !allowLobbyMessage(p))
         return;
     c.player = p.id;
@@ -1455,7 +1507,7 @@ void MatchServer::assignCoopAuthority() {
 void MatchServer::onCoopCreatures(ServerPlayer& p, const std::vector<uint8_t>& data) {
     CoopCreatures c;
     if (options_.config.mode != MatchMode::Coop || phase_ != MatchPhase::Playing || p.id != coopAuthority_ ||
-        !decode(data, c)) {
+        !decode(data, c) || !allowCoopRelay(p)) {
         ++stats_.coopRejected;
         return;
     }
@@ -1465,7 +1517,8 @@ void MatchServer::onCoopCreatures(ServerPlayer& p, const std::vector<uint8_t>& d
 
 void MatchServer::onCoopEvent(ServerPlayer& p, const std::vector<uint8_t>& data) {
     CoopEvent e;
-    if (options_.config.mode != MatchMode::Coop || phase_ != MatchPhase::Playing || !decode(data, e)) {
+    if (options_.config.mode != MatchMode::Coop || phase_ != MatchPhase::Playing || !decode(data, e) ||
+        !allowCoopRelay(p)) {
         ++stats_.coopRejected;
         return;
     }
@@ -1785,12 +1838,14 @@ void MatchServer::onPickupClaim(ServerPlayer& p, const std::vector<uint8_t>& dat
     if (c.index >= pickupBackAtMs_.size())
         return;
     if (!p.alive) {
-        log("pickup " + std::to_string(c.index) + " claim refused: player " + std::to_string(p.id) + " is dead");
+        if (allowPlayerLog(p))
+            log("pickup " + std::to_string(c.index) + " claim refused: player " + std::to_string(p.id) + " is dead");
         return;
     }
     const ArenaPickup& def = options_.arena.pickups[c.index];
     if (pickupBackAtMs_[c.index] != 0) {
-        log("pickup " + std::to_string(c.index) + " claim refused: already taken");
+        if (allowPlayerLog(p))
+            log("pickup " + std::to_string(c.index) + " claim refused: already taken");
         return; // the claimer took it in its own world already: nothing to undo, both copies are gone
     }
     const ArenaReward* reward = def.rewards.empty() ? nullptr : &def.rewards[pickupRewards_[c.index]];
@@ -1828,12 +1883,13 @@ void MatchServer::onPickupClaim(ServerPlayer& p, const std::vector<uint8_t>& dat
             inReach = rx * rx + rz * rz <= r2;
         }
         if (!inReach) {
-            log("pickup " + std::to_string(c.index) + " claim refused: player " + std::to_string(p.id) +
-                " is too far (distance " + std::to_string(static_cast<int>(std::sqrt(dx * dx + dz * dz))) +
-                ", player at " + std::to_string(static_cast<int>(p.state.pos[0])) + " " +
-                std::to_string(static_cast<int>(p.state.pos[2])) + ", pickup at " +
-                std::to_string(static_cast<int>(def.pos[0])) + " " + std::to_string(static_cast<int>(def.pos[2])) +
-                ")");
+            if (allowPlayerLog(p))
+                log("pickup " + std::to_string(c.index) + " claim refused: player " + std::to_string(p.id) +
+                    " is too far (distance " + std::to_string(static_cast<int>(std::sqrt(dx * dx + dz * dz))) +
+                    ", player at " + std::to_string(static_cast<int>(p.state.pos[0])) + " " +
+                    std::to_string(static_cast<int>(p.state.pos[2])) + ", pickup at " +
+                    std::to_string(static_cast<int>(def.pos[0])) + " " + std::to_string(static_cast<int>(def.pos[2])) +
+                    ")");
             return;
         }
     }

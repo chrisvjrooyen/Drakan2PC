@@ -11,7 +11,9 @@
 
 namespace drakan::net {
 
-constexpr uint16_t kProtocolVersion = 16; // v16: PlayerState.breath (a mounted sender's held breath);
+constexpr uint16_t kProtocolVersion = 17; // v17: UDP connection cookie (Connect / Challenge / ConnectResponse,
+                                          //      UdpTransport.h), stricter player id checks in the decoders;
+                                          // v16: PlayerState.breath (a mounted sender's held breath);
                                           // v15: configurable team counts and friendly fire;
                                           // v14: replay campaign exits for late co-op joiners;
                                           // v13: rider and dragon hit targets;
@@ -594,6 +596,14 @@ struct MapVoteState {
     void write(ByteWriter& w) const;
     bool read(ByteReader& r);
 };
+
+// Text received from the network is shown in menus, the HUD and the server console: these drop C0 control bytes, DEL
+// and the UTF-8 encoded C1 controls (U+0080..U+009F, which some terminals obey as escape sequences).
+bool isControlText(const std::string& s); // true when s holds any byte cleanText() would drop
+std::string cleanText(const std::string& s);
+
+// Largest believable world coordinate (Ravenshold lies at x = 1.3e6): a position beyond it is refused.
+constexpr float kMaxWorldCoord = 4.0e6f;
 
 // Wire message = 1 type byte + body.
 template <class T>

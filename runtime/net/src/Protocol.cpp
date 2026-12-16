@@ -77,6 +77,24 @@ std::string ByteReader::str(size_t maxLen) {
 }
 
 namespace {
+// Length of the control sequence at s[i] that cleanText() drops (0 = keep the byte).
+size_t controlAt(const std::string& s, size_t i) {
+    const auto c = static_cast<unsigned char>(s[i]);
+    if (c < 0x20 || c == 0x7f)
+        return 1;
+    if (c == 0xc2 && i + 1 < s.size()) {
+        const auto d = static_cast<unsigned char>(s[i + 1]);
+        if (d >= 0x80 && d <= 0x9f)
+            return 2;
+    }
+    return 0;
+}
+
+// Player ids on the wire: 1..kMaxPlayers, 0 where the field allows "none" (the server, the environment).
+bool playerOk(uint8_t id, bool allowNone) {
+    return id <= kMaxPlayers && (allowNone || id != kNoPlayer);
+}
+
 template <class E>
 void readEnum(ByteReader& r, E& out, uint8_t maxValue) {
     const uint8_t v = r.u8();
@@ -87,6 +105,27 @@ void readEnum(ByteReader& r, E& out, uint8_t maxValue) {
     out = static_cast<E>(v);
 }
 } // namespace
+
+bool isControlText(const std::string& s) {
+    for (size_t i = 0; i < s.size(); ++i)
+        if (controlAt(s, i))
+            return true;
+    return false;
+}
+
+std::string cleanText(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        const size_t skip = controlAt(s, i);
+        if (skip) {
+            i += skip;
+            continue;
+        }
+        out.push_back(s[i++]);
+    }
+    return out;
+}
 
 void MatchConfigData::write(ByteWriter& w) const {
     w.u8(static_cast<uint8_t>(mode));
@@ -254,6 +293,8 @@ bool PlayerState::read(ByteReader& r) {
     pitch = static_cast<float>(static_cast<int16_t>(r.u16())) / 10000.0f;
     roll = static_cast<float>(static_cast<int16_t>(r.u16())) / 10000.0f;
     clipHi = r.u16();
+    if (!playerOk(player, true))
+        r.fail();
     return r.ok();
 }
 
@@ -318,6 +359,8 @@ bool Hit::read(ByteReader& r) {
     if (target > 1)
         r.fail();
     dragon = target == 1;
+    if (!playerOk(attacker, true) || !playerOk(victim, true))
+        r.fail();
     return r.ok();
 }
 
@@ -330,6 +373,8 @@ bool Death::read(ByteReader& r) {
     victim = r.u8();
     killer = r.u8();
     weapon = r.u8();
+    if (!playerOk(victim, false) || !playerOk(killer, true))
+        r.fail();
     return r.ok();
 }
 
@@ -342,6 +387,8 @@ bool Respawn::read(ByteReader& r) {
     player = r.u8();
     spawnIndex = r.u8();
     health = r.u16();
+    if (!playerOk(player, true))
+        r.fail();
     return r.ok();
 }
 
@@ -352,6 +399,8 @@ void Chat::write(ByteWriter& w) const {
 bool Chat::read(ByteReader& r) {
     player = r.u8();
     text = r.str(kMaxChatLength);
+    if (!playerOk(player, true))
+        r.fail();
     return r.ok();
 }
 
@@ -369,6 +418,8 @@ void Score::write(ByteWriter& w) const {
 }
 bool Score::read(ByteReader& r) {
     player = r.u8();
+    if (!playerOk(player, true))
+        r.fail();
     kills = r.u16();
     deaths = r.u16();
     teamKills[0] = r.u16();
@@ -401,7 +452,7 @@ bool PlayerJoin::read(ByteReader& r) {
     player = r.u8();
     team = r.u8();
     name = r.str(kMaxNameLength);
-    if (team != kNoTeam && team >= kMaxTeams)
+    if ((team != kNoTeam && team >= kMaxTeams) || !playerOk(player, false))
         r.fail();
     return r.ok();
 }
@@ -411,6 +462,8 @@ void PlayerLeave::write(ByteWriter& w) const {
 }
 bool PlayerLeave::read(ByteReader& r) {
     player = r.u8();
+    if (!playerOk(player, false))
+        r.fail();
     return r.ok();
 }
 
@@ -431,7 +484,7 @@ bool Ready::read(ByteReader& r) {
     player = r.u8();
     const uint8_t v = r.u8();
     ready = v == 1;
-    if (v > 1)
+    if (v > 1 || !playerOk(player, true))
         r.fail();
     return r.ok();
 }
@@ -715,6 +768,8 @@ bool Vitals::read(ByteReader& r) {
         v.maxHp = r.u16();
         v.dragonHp = r.u16();
         v.dragonMaxHp = r.u16();
+        if (!playerOk(v.player, true))
+            r.fail();
         entries.push_back(v);
     }
     return r.ok();

@@ -234,7 +234,7 @@ int main() {
         CHECK(browser.poll().empty());
     }
 
-    // Half-open peers are capped per source IP: of five Connects from 127.0.0.1 that have not been followed by any
+    // Half-open peers are capped per source IP: of five handshakes from 127.0.0.1 that have not been followed by any
     // other packet only four get a peer; once those confirm (their first keep-alive) the fifth gets in on a retry.
     {
         UdpTransport st;
@@ -251,9 +251,15 @@ int main() {
                 if (ev.type == TransportEventType::Connected)
                     ++connected;
         };
+        // The clients are pumped (they answer the cookie challenge) but send nothing else within 300 ms (their first
+        // keep-alive is due after a second), so their peers stay half open.
         waitFor(
             [&] {
                 pumpServer();
+                TransportEvent ev;
+                for (auto& c : cs)
+                    while (c->poll(ev)) {
+                    }
                 return false;
             },
             300);

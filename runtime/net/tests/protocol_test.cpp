@@ -235,12 +235,14 @@ int main() {
     expectTruncationsFail(Reject{});
     expectTruncationsFail(sampleState());
     expectTruncationsFail(Hit{});
-    expectTruncationsFail(Death{});
+    expectTruncationsFail(Death{2, 1, 0});
     expectTruncationsFail(Respawn{});
     expectTruncationsFail(Chat{});
     expectTruncationsFail(Score{}, 10, 30); // score / teamScore (the v8 body is 9 bytes) and lives are optional
-    expectTruncationsFail(PlayerJoin{});
-    expectTruncationsFail(PlayerLeave{});
+    PlayerJoin someone;
+    someone.player = 1;
+    expectTruncationsFail(someone);
+    expectTruncationsFail(PlayerLeave{1});
     expectTruncationsFail(PhaseChange{}, 6, 7); // byHost and endReason are optional (older bodies: 5, 6 bytes)
 
     // Wrong type byte, empty, unknown types.
@@ -376,7 +378,7 @@ int main() {
 
     // v6: co-op messages round trip, strict lengths and ranges.
     {
-        static_assert(kProtocolVersion == 16);
+        static_assert(kProtocolVersion == 17);
         CoopAuthority a;
         a.player = 2;
         CoopAuthority ao;

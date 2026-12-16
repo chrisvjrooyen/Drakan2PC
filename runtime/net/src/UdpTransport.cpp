@@ -83,7 +83,9 @@ enum PacketType : uint8_t {
     kReliable = 5,
     kAck = 6,
     kQuery = 7,
-    kQueryReply = 8
+    kQueryReply = 8,
+    kChallenge = 9,       // v17, listen side: the cookie for this source address (answers a Connect)
+    kConnectResponse = 10 // v17, connecting side: the cookie echoed; the listen side creates the peer only now
 };
 
 constexpr int64_t kConnectRetryMs = 250;
@@ -95,6 +97,13 @@ constexpr size_t kWindow = 128;
 constexpr size_t kMaxBacklog = 2048;
 constexpr size_t kMaxBacklogBytes = 512 * 1024; // Per peer, excluding the fixed reliable send window.
 constexpr size_t kHeaderSize = 3;               // kMagic0, kMagic1, PacketType
+// v17 handshake: Connect carries kCookieSize bytes of padding so the stateless Challenge that answers it is never
+// larger (no amplification); the Challenge holds a keyed hash of the source address and a time window, which the client
+// echoes in ConnectResponse. Only an address that can receive our packets learns its cookie, so a spoofed source never
+// becomes a peer (no Connected event, no player slot, no snapshots sent to a victim). An empty Connect (a v16 client)
+// is ignored.
+constexpr size_t kCookieSize = 8;
+constexpr int64_t kCookieWindowMs = 10000; // a cookie is good for this window and the next one
 // recvfrom buffer: a larger datagram is dropped (Windows: WSAEMSGSIZE) or truncated (POSIX), so every protocol
 // message must stay below it (a full 16-player Snapshot is about 1.2 KB).
 constexpr size_t kSequenceSize = sizeof(uint32_t);
@@ -105,6 +114,7 @@ constexpr size_t kMaxDatagramsPerPoll = 512;
 // from it (an Ack keep-alive or the Hello): a spoofed source never gets that far, so half-open peers are capped (in
 // total and per source IP) and dropped after kHalfOpenTimeoutMs. kMaxPeers bounds everything else.
 constexpr size_t kMaxPeers = 256;
+constexpr size_t kMaxPeersPerIp = 32; // a LAN party behind one NAT address still fits
 constexpr size_t kMaxHalfOpen = 64;
 constexpr size_t kMaxHalfOpenPerIp = 4;
 constexpr int64_t kHalfOpenTimeoutMs = kConnectTimeoutMs + kKeepAliveMs;
@@ -113,6 +123,9 @@ constexpr int64_t kHalfOpenTimeoutMs = kConnectTimeoutMs + kKeepAliveMs;
 constexpr double kQueryBurst = 8.0;
 constexpr double kQueryPerSec = 2.0;
 constexpr size_t kMaxQuerySources = 4096;
+// And all sources together (spoofed queries from many addresses): bounds what the server reflects in total.
+constexpr double kQueryGlobalBurst = 64.0;
+constexpr double kQueryGlobalPerSec = 32.0;
 // ServerBrowser: answers are accepted only for a token still outstanding; unicast tokens are spent on the first answer,
 // broadcast ones stay open for this long (every LAN server answers the same token).
 constexpr int64_t kQueryTokenLifetimeMs = 5000;
@@ -132,6 +145,40 @@ uint32_t getU32(const uint8_t* p) {
     return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
 }
 
+// SipHash-2-4 of two 64-bit words under a 128-bit key: the connection cookie. Keyed, so a client that sees its own
+// cookies cannot work out the key or another address's cookie.
+uint64_t sipHash(const uint64_t key[2], uint64_t m0, uint64_t m1) {
+    const auto rotl = [](uint64_t x, int b) { return (x << b) | (x >> (64 - b)); };
+    uint64_t v0 = 0x736f6d6570736575ull ^ key[0], v1 = 0x646f72616e646f6dull ^ key[1];
+    uint64_t v2 = 0x6c7967656e657261ull ^ key[0], v3 = 0x7465646279746573ull ^ key[1];
+    const auto round = [&] {
+        v0 += v1;
+        v1 = rotl(v1, 13);
+        v1 ^= v0;
+        v0 = rotl(v0, 32);
+        v2 += v3;
+        v3 = rotl(v3, 16);
+        v3 ^= v2;
+        v0 += v3;
+        v3 = rotl(v3, 21);
+        v3 ^= v0;
+        v2 += v1;
+        v1 = rotl(v1, 17);
+        v1 ^= v2;
+        v2 = rotl(v2, 32);
+    };
+    for (uint64_t m : {m0, m1, uint64_t(16) << 56}) { // the last block carries the message length (16 bytes)
+        v3 ^= m;
+        round();
+        round();
+        v0 ^= m;
+    }
+    v2 ^= 0xff;
+    for (int i = 0; i < 4; ++i)
+        round();
+    return v0 ^ v1 ^ v2 ^ v3;
+}
+
 } // namespace
 
 struct UdpTransport::Impl {
@@ -144,7 +191,9 @@ struct UdpTransport::Impl {
         PeerId id = kInvalidPeer;
         sockaddr_in addr{};
         bool connected = false;
-        bool confirmed = true; // listen side: false until a packet other than Connect arrives (see kMaxHalfOpen)
+        bool confirmed = true; // listen side: false until a packet other than the handshake arrives (see kMaxHalfOpen)
+        uint64_t cookie = 0;   // connecting side: the server's Challenge (0 = none yet, keep sending Connect)
+        bool haveCookie = false;
         int64_t connectStart = 0;
         int64_t lastRecv = 0;
         int64_t lastSend = 0;
@@ -172,9 +221,33 @@ struct UdpTransport::Impl {
         int64_t at = 0;
     };
     std::unordered_map<uint32_t, QueryBucket> queryBuckets; // source IPv4 -> reply budget
+    QueryBucket queryGlobal{kQueryGlobalBurst, 0};
     int64_t nextQueryPrune = 0;
+    uint64_t cookieKey[2] = {0, 0};
 
-    Impl() { started = socketsStartup(); }
+    Impl() {
+        started = socketsStartup();
+        std::random_device rd;
+        for (uint64_t& k : cookieKey)
+            k = (uint64_t(rd()) << 32) ^ rd();
+    }
+
+    uint64_t cookieFor(const sockaddr_in& a, int64_t window) const {
+        return sipHash(cookieKey, key(a), static_cast<uint64_t>(window));
+    }
+    bool cookieValid(const sockaddr_in& a, const uint8_t* body) const {
+        uint64_t got = 0;
+        for (size_t i = 0; i < kCookieSize; ++i)
+            got |= uint64_t(body[i]) << (8 * i);
+        const int64_t window = nowMs() / kCookieWindowMs;
+        return got == cookieFor(a, window) || got == cookieFor(a, window - 1);
+    }
+    void sendCookiePacket(const sockaddr_in& to, uint8_t type, uint64_t cookie) {
+        std::array<uint8_t, kHeaderSize + kCookieSize> pkt{kMagic0, kMagic1, type};
+        for (size_t i = 0; i < kCookieSize; ++i)
+            pkt[kHeaderSize + i] = static_cast<uint8_t>(cookie >> (8 * i));
+        rawSend(to, pkt);
+    }
     ~Impl() {
         // Tell the remote side we are gone.
         for (auto& kv : peers)
@@ -230,8 +303,15 @@ struct UdpTransport::Impl {
     static std::vector<uint8_t> header(uint8_t type) { return {kMagic0, kMagic1, type}; }
 
     void sendControl(Peer& p, uint8_t type) {
-        const std::array<uint8_t, kHeaderSize> pkt{kMagic0, kMagic1, type};
-        rawSend(p.addr, pkt);
+        if (type == kConnect) {
+            std::array<uint8_t, kHeaderSize + kCookieSize> pkt{kMagic0, kMagic1, kConnect}; // padded, see kCookieSize
+            rawSend(p.addr, pkt);
+        } else if (type == kConnectResponse) {
+            sendCookiePacket(p.addr, kConnectResponse, p.cookie);
+        } else {
+            const std::array<uint8_t, kHeaderSize> pkt{kMagic0, kMagic1, type};
+            rawSend(p.addr, pkt);
+        }
         p.lastSend = nowMs();
     }
 
@@ -310,9 +390,14 @@ struct UdpTransport::Impl {
         QueryBucket& b = it->second;
         b.tokens = std::min(kQueryBurst, b.tokens + static_cast<double>(now - b.at) * kQueryPerSec / 1000.0);
         b.at = now;
-        if (b.tokens < 1.0)
+        QueryBucket& g = queryGlobal;
+        g.tokens =
+            std::min(kQueryGlobalBurst, g.tokens + static_cast<double>(now - g.at) * kQueryGlobalPerSec / 1000.0);
+        g.at = now;
+        if (b.tokens < 1.0 || g.tokens < 1.0)
             return false;
         b.tokens -= 1.0;
+        g.tokens -= 1.0;
         return true;
     }
 
@@ -320,15 +405,16 @@ struct UdpTransport::Impl {
     bool roomForPeer(const sockaddr_in& from) const {
         if (peers.size() >= kMaxPeers)
             return false;
-        size_t halfOpen = 0, fromIp = 0;
+        size_t halfOpen = 0, halfOpenFromIp = 0, fromIp = 0;
         for (const auto& kv : peers) {
+            const bool sameIp = kv.second.addr.sin_addr.s_addr == from.sin_addr.s_addr;
+            fromIp += sameIp ? 1 : 0;
             if (kv.second.confirmed)
                 continue;
             ++halfOpen;
-            if (kv.second.addr.sin_addr.s_addr == from.sin_addr.s_addr)
-                ++fromIp;
+            halfOpenFromIp += sameIp ? 1 : 0;
         }
-        return halfOpen < kMaxHalfOpen && fromIp < kMaxHalfOpenPerIp;
+        return halfOpen < kMaxHalfOpen && halfOpenFromIp < kMaxHalfOpenPerIp && fromIp < kMaxPeersPerIp;
     }
 
     void handleDatagram(const sockaddr_in& from, const uint8_t* d, size_t n) {
@@ -352,10 +438,22 @@ struct UdpTransport::Impl {
         Peer* p = known == byAddr.end() ? nullptr : &peers.at(known->second);
 
         if (type == kConnect) {
-            if (!listening || bodyLen != 0)
+            if (!listening || bodyLen != kCookieSize)
+                return; // an empty Connect is a v16 client: it cannot answer the challenge
+            if (p) {    // our ConnectAck was lost
+                p->lastRecv = nowMs();
+                sendControl(*p, kConnectAck);
+                return;
+            }
+            // Stateless: nothing is kept for an address until it echoes its cookie.
+            sendCookiePacket(from, kChallenge, cookieFor(from, nowMs() / kCookieWindowMs));
+            return;
+        }
+        if (type == kConnectResponse) {
+            if (!listening || bodyLen != kCookieSize)
                 return;
             if (!p) {
-                if (!roomForPeer(from))
+                if (!cookieValid(from, body) || !roomForPeer(from))
                     return;
                 p = newPeer(from, true);
                 p->confirmed = false;
@@ -368,6 +466,15 @@ struct UdpTransport::Impl {
         if (!p)
             return;
         switch (type) {
+            case kChallenge:
+                if (p->connected || bodyLen != kCookieSize)
+                    return;
+                p->cookie = 0;
+                for (size_t i = 0; i < kCookieSize; ++i)
+                    p->cookie |= uint64_t(body[i]) << (8 * i);
+                p->haveCookie = true;
+                sendControl(*p, kConnectResponse);
+                break;
             case kConnectAck:
                 if (p->connected || bodyLen != 0)
                     return;
@@ -457,6 +564,9 @@ struct UdpTransport::Impl {
                 if (now - p.connectStart > kConnectTimeoutMs) {
                     dead.push_back(p.id);
                 } else if (now - p.lastSend >= kConnectRetryMs) {
+                    // With a cookie, also ask again: a forged Challenge must not wedge the handshake.
+                    if (p.haveCookie)
+                        sendControl(p, kConnectResponse);
                     sendControl(p, kConnect);
                 }
                 continue;
@@ -596,6 +706,15 @@ uint16_t UdpTransport::localPort() const {
     return impl_->port;
 }
 
+std::string UdpTransport::peerHost(PeerId peer) const {
+    const auto it = impl_->peers.find(peer);
+    if (it == impl_->peers.end())
+        return {};
+    char ip[INET_ADDRSTRLEN] = {};
+    inet_ntop(AF_INET, &it->second.addr.sin_addr, ip, sizeof(ip));
+    return ip;
+}
+
 // ------------------------------------------------------------------------------------------------ ServerBrowser
 
 struct ServerBrowser::Impl {
@@ -731,6 +850,9 @@ const std::vector<ServerEntry>& ServerBrowser::poll() {
         e.host = ip;
         e.port = ntohs(from.sin_port);
         e.info = info;
+        e.info.name = cleanText(e.info.name); // any LAN host can answer a broadcast: its text is drawn in the list
+        e.info.level = cleanText(e.info.level);
+        e.info.mods = cleanText(e.info.mods);
         e.lastSeenMs = nowMs();
         e.pingMs = static_cast<uint32_t>(std::max<int64_t>(0, static_cast<int64_t>(e.lastSeenMs) - queriedAt));
         // One entry per server: the same host:port, or the same serverId (answers over several local addresses; the

@@ -78,6 +78,14 @@ struct ServerOptions {
     // excess is dropped.
     uint32_t lobbyMsgBurst = 8;
     float lobbyMsgPerSec = 2.0f;
+    // Co-op relays (CoopEvent and CoopCreatures, forwarded to every other player) get their own bucket: a level's
+    // catch-up sends a few hundred events at once, a flood would fill the other players' reliable backlogs.
+    uint32_t coopRelayBurst = 1024;
+    float coopRelayPerSec = 256.0f;
+    // Wrong passwords: this many attempts per remote address (Transport::peerHost), then one more per
+    // passwordRetryMs; a join from an address over its budget is refused without looking at the password.
+    uint32_t passwordAttempts = 5;
+    uint32_t passwordRetryMs = 5000;
 };
 
 // Arena potion effects: index into ServerPlayer::powerUntilMs and bit of PlayerState::arenaPower.
@@ -127,6 +135,10 @@ struct ServerPlayer {
     float lobbyMsgTokens = -1.0f;    // Chat / Ready / Character budget (< 0: untouched, a full bucket)
     uint64_t lobbyMsgAtMs = 0;
     uint64_t nextCoopSyncMs = 0; // earliest next catch-up request from this guest
+    float coopTokens = -1.0f;    // co-op relay budget (ServerOptions::coopRelayBurst; < 0: a full bucket)
+    uint64_t coopAtMs = 0;
+    float logTokens = -1.0f; // log lines about this player's refused claims (a flood must not flood the log)
+    uint64_t logAtMs = 0;
 };
 
 struct ServerStats {
@@ -266,6 +278,10 @@ private:
     void broadcast(const std::vector<uint8_t>& bytes, Channel ch);
     // Spends one token of p's chat / lobby message bucket (ServerOptions::lobbyMsgBurst); false = drop the message.
     bool allowLobbyMessage(ServerPlayer& p);
+    bool allowCoopRelay(ServerPlayer& p);
+    bool allowPlayerLog(ServerPlayer& p);
+    // The password check of a Hello (constant time, with the per-address attempt budget). Empty = accepted.
+    std::string passwordRejection(PeerId peer, const std::string& given);
 
     Transport& transport_;
     ServerOptions options_;
@@ -318,8 +334,13 @@ private:
     bool coopRouteComplete_ = true;
     uint32_t joinCounter_ = 0;
     std::unordered_map<PeerId, Peer> peers_;
-    std::vector<ArenaDef> voteCands_;   // the results screen's candidates
-    std::map<PlayerId, uint8_t> votes_; // player -> candidate index
+    struct AttemptBudget {
+        float tokens = 0;
+        uint64_t atMs = 0;
+    };
+    std::unordered_map<std::string, AttemptBudget> passwordBudget_; // remote host -> wrong password budget
+    std::vector<ArenaDef> voteCands_;                               // the results screen's candidates
+    std::map<PlayerId, uint8_t> votes_;                             // player -> candidate index
     std::map<PlayerId, ServerPlayer> players_;
     ServerStats stats_;
     MatchOutcome outcome_;

@@ -22,6 +22,22 @@ float lerpAngle(float a, float b, float t) {
     return a + d * t;
 }
 
+// A server is not trusted with what the game draws: its strings lose control characters (GlyphText turns some into
+// button icons) and positions beyond the world are dropped.
+void cleanConfig(MatchConfigData& c) {
+    c.level = cleanText(c.level);
+    c.serverName = cleanText(c.serverName);
+    c.modeId = cleanText(c.modeId);
+}
+
+template <class Position>
+bool inWorld(const Position& pos) {
+    for (float v : pos)
+        if (std::fabs(v) > kMaxWorldCoord)
+            return false;
+    return true;
+}
+
 } // namespace
 
 MatchClient::MatchClient(Transport& transport, ClientOptions options)
@@ -301,6 +317,7 @@ void MatchClient::handleMessage(const TransportEvent& ev) {
         case MsgType::Reject: { // the host removed us
             Reject r;
             if (decode(ev.data, r)) {
+                r.message = cleanText(r.message);
                 reject_ = r;
                 state_ = ClientState::Rejected;
                 transport_.disconnect(peer_);
@@ -311,6 +328,7 @@ void MatchClient::handleMessage(const TransportEvent& ev) {
         case MsgType::MatchConfig: {
             MatchConfigMsg m;
             if (decode(ev.data, m)) {
+                cleanConfig(m.config);
                 config_ = m.config;
                 events_.push_back(m);
             }
@@ -319,6 +337,8 @@ void MatchClient::handleMessage(const TransportEvent& ev) {
         case MsgType::MapVoteState: {
             MapVoteState s;
             if (decode(ev.data, s) && phase_ == MatchPhase::Results) {
+                for (std::string& c : s.candidates)
+                    c = cleanText(c);
                 mapVote_ = std::move(s);
                 if (myVote_ != kNoVote && myVote_ >= mapVote_.candidates.size())
                     myVote_ = kNoVote;
@@ -341,6 +361,7 @@ void MatchClient::handleMessage(const TransportEvent& ev) {
         case MsgType::PlayerJoin: {
             PlayerJoin j;
             if (decode(ev.data, j)) {
+                j.name = cleanText(j.name);
                 RemotePlayer& r = roster_[j.player];
                 r.id = j.player;
                 r.name = j.name;
@@ -442,8 +463,10 @@ void MatchClient::handleMessage(const TransportEvent& ev) {
         }
         case MsgType::Chat: {
             Chat c;
-            if (decode(ev.data, c))
+            if (decode(ev.data, c)) {
+                c.text = cleanText(c.text);
                 events_.push_back(c);
+            }
             break;
         }
         case MsgType::Score: {
@@ -470,6 +493,7 @@ void MatchClient::handleHandshake(MsgType type, const std::vector<uint8_t>& data
         Welcome w;
         if (!decode(data, w))
             return;
+        cleanConfig(w.config);
         self_ = w.player;
         coopAuthority_ = kNoPlayer;
         phase_ = w.phase;
@@ -480,6 +504,7 @@ void MatchClient::handleHandshake(MsgType type, const std::vector<uint8_t>& data
         Reject r;
         if (!decode(data, r))
             return;
+        r.message = cleanText(r.message);
         reject_ = r;
         state_ = ClientState::Rejected;
         transport_.disconnect(peer_);
@@ -524,7 +549,7 @@ void MatchClient::applySnapshot(const Snapshot& s) {
         clockOffset_ = offset < clockOffset_ ? offset : clockOffset_ + (offset - clockOffset_) / kClockEaseDivisor;
     }
     ++snapshotCount_;
-    if (s.serverTimeMs >= neutralDragonTime_) {
+    if (s.serverTimeMs >= neutralDragonTime_ && (!s.neutralDragon || inWorld(s.neutralDragon->pos))) {
         neutralDragonTime_ = s.serverTimeMs;
         neutralDragon_ = s.neutralDragon;
     }
@@ -537,7 +562,7 @@ void MatchClient::applySnapshot(const Snapshot& s) {
             }
             continue;
         }
-        if (!roster_.count(ps.player))
+        if (!roster_.count(ps.player) || !inWorld(ps.pos))
             continue;
         auto& buf = buffers_[ps.player];
         if (!buf.empty() && s.serverTimeMs <= buf.back().serverTimeMs)

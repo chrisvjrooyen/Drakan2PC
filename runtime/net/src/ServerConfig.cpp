@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <sstream>
 
@@ -87,7 +88,9 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
     ServerOptions& opt = cfg.options;
     unsigned long long v = 0;
     const auto bad = [&](const std::string& why) {
-        error = "bad " + key + " '" + value + "'" + (why.empty() ? std::string() : " (" + why + ")");
+        // The password is never echoed (the error reaches the console and the log file).
+        error = "bad " + key + (key == "password" ? std::string() : " '" + value + "'") +
+                (why.empty() ? std::string() : " (" + why + ")");
         return false;
     };
     if (value.empty()) {
@@ -166,7 +169,7 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
         opt.config.respawnDelayMs = static_cast<uint16_t>(v);
     } else if (key == "max-hit-range") {
         float f = 0;
-        if (!parseFloat(value, f))
+        if (!parseFloat(value, f) || !std::isfinite(f)) // NaN would switch the range check off
             return bad("");
         opt.maxHitRange = f;
     } else if (key == "game-mode") {
