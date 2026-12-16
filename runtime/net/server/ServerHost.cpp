@@ -643,7 +643,7 @@ void ServerHost::storeUpload(const UploadedSave& up) {
         players += (players.empty() ? "" : ", ") + kv.second.name;
     std::string name, error;
     if (saveStore().store(server_->config().campaign, up.level, up.label, players, up.data, active_.savesMax, name,
-                          error)) {
+                          error, launchSaveName_)) {
         log(LogLine::Info, "drakan_server: kept the co-op save '" + name + "' (" + up.level + ")");
         refreshSaves();
     } else {
@@ -743,9 +743,17 @@ void ServerHost::pollCommandFile() {
         commandFileWarning_ = unsafe;
         return;
     }
-    commandFileWarning_.clear();
-    if (!std::filesystem::is_regular_file(p, ec) || std::filesystem::file_size(p, ec) == 0)
+    const uintmax_t size = std::filesystem::is_regular_file(p, ec) ? std::filesystem::file_size(p, ec) : 0;
+    if (ec || size == 0)
         return;
+    constexpr uintmax_t kMaxCommandFileBytes = 64 * 1024; // a few hundred commands; more is not an admin typing
+    if (size > kMaxCommandFileBytes) {
+        if (commandFileWarning_ != "large")
+            fail("command file " + path + " ignored: larger than 64 KB");
+        commandFileWarning_ = "large";
+        return;
+    }
+    commandFileWarning_.clear();
     // Take the file away first (a rename is atomic), so a line written meanwhile lands in a new file.
     std::filesystem::path taken = p;
     taken += ".running";

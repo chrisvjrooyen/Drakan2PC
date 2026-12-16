@@ -32,11 +32,12 @@ public:
 
     // The saves of one campaign, newest first.
     std::vector<SaveInfo> list(const std::string& campaignId, std::string& error) const;
-    // Stores an uploaded save under a new name made from the date and the level; keeps at most `keep` saves of the
-    // campaign (the oldest go). `name` = the new save's name.
+    // Stores an uploaded save under a new name made from the date and the level; keeps at most `keep` of these
+    // automatically named saves of the campaign (the oldest go; saves the admin renamed or imported and `protect`, the
+    // save the next match starts from, always stay). `name` = the new save's name.
     bool store(const std::string& campaignId, const std::string& level, const std::string& label,
                const std::string& players, const std::vector<uint8_t>& data, unsigned keep, std::string& name,
-               std::string& error) const;
+               std::string& error, const std::string& protect = {}) const;
     // The save data and its header.
     bool read(const std::string& campaignId, const std::string& name, std::vector<uint8_t>& data, SaveInfo& info,
               std::string& error) const;
@@ -52,7 +53,7 @@ private:
     std::string folder(const std::string& campaignId, bool create, std::string& error) const;
     bool write(const std::string& dir, const std::string& name, const SaveInfo& info, const std::vector<uint8_t>& data,
                std::string& error) const;
-    void prune(const std::string& campaignId, unsigned keep) const;
+    void prune(const std::string& campaignId, unsigned keep, const std::string& protect) const;
 
     std::string root_;
 };

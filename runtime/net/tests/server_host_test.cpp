@@ -550,10 +550,27 @@ void matchControl() {
         rig.run(50);
         CHECK(!fs::exists(dir / "saves" / "vale" / "Before the keep.dsave") && rig.host.snapshot().launchSave.empty());
         CHECK(!rig.host.matchServer()->hasLaunchSave());
-        // keep only `saves-max`
-        for (int i = 0; i < 4; ++i)
+        // keep only `saves-max` of the uploads; a world owner uploading as often as it may never pushes out a save the
+        // admin named or the one the next match starts from.
+        CHECK(store.store("vale", "Level 9A - Green Vale", "x", "", std::vector<uint8_t>(10, 1), 3, name, error));
+        CHECK(store.rename("vale", name, "Admin keeps this", error));
+        CHECK(store.store("vale", "Level 9A - Green Vale", "x", "", std::vector<uint8_t>(10, 1), 3, name, error));
+        const std::string launch = name;
+        const auto automatic = [&] {
+            size_t n = 0;
+            for (const SaveInfo& s : store.list("vale", error))
+                n += s.name.rfind("20", 0) == 0 ? 1 : 0;
+            return n;
+        };
+        for (int i = 0; i < 6; ++i)
+            CHECK(store.store("vale", "Level 9A - Green Vale", "x", "", std::vector<uint8_t>(10, 1), 3, name, error,
+                              launch));
+        CHECK(automatic() == 4); // three plus the protected one
+        CHECK(fs::exists(dir / "saves" / "vale" / "Admin keeps this.dsave"));
+        CHECK(fs::exists(dir / "saves" / "vale" / (launch + ".dsave")));
+        for (int i = 0; i < 2; ++i)
             CHECK(store.store("vale", "Level 9A - Green Vale", "x", "", std::vector<uint8_t>(10, 1), 3, name, error));
-        CHECK(store.list("vale", error).size() == 3);
+        CHECK(automatic() == 3 && fs::exists(dir / "saves" / "vale" / "Admin keeps this.dsave"));
     }
     rig.host.post("server stop");
     rig.run(100);

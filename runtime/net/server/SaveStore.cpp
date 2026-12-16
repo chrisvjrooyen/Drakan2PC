@@ -8,6 +8,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <regex>
 #include <sstream>
 
 #ifdef _WIN32
@@ -80,6 +81,13 @@ std::string levelTag(const std::string& level) {
         if (std::isalnum(static_cast<unsigned char>(c)) && out.size() < 16)
             out += c;
     return out.empty() ? "save" : out;
+}
+
+// A name store() made for an upload ("2026-12-16 21-04-05 3B", "... 3B 2"). Only these are pruned: a save the admin
+// named (rename, import) is never pushed out by uploads, which a world owner can send as often as the budget allows.
+bool automaticName(const std::string& name) {
+    static const std::regex pattern(R"(\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2} [A-Za-z0-9]{1,16}( \d{1,2})?)");
+    return std::regex_match(name, pattern);
 }
 
 bool parseHeader(const std::string& text, SaveInfo& info, uint64_t& bytes, size_t& headerSize) {
@@ -260,9 +268,10 @@ bool SaveStore::write(const std::string& dir, const std::string& name, const Sav
     return true;
 }
 
-void SaveStore::prune(const std::string& campaignId, unsigned keep) const {
+void SaveStore::prune(const std::string& campaignId, unsigned keep, const std::string& protect) const {
     std::string error;
-    const std::vector<SaveInfo> all = list(campaignId, error);
+    std::vector<SaveInfo> all = list(campaignId, error);
+    std::erase_if(all, [&](const SaveInfo& s) { return !automaticName(s.name) || s.name == protect; });
     const std::string dir = folder(campaignId, false, error);
     if (dir.empty())
         return;
@@ -276,7 +285,7 @@ void SaveStore::prune(const std::string& campaignId, unsigned keep) const {
 
 bool SaveStore::store(const std::string& campaignId, const std::string& level, const std::string& label,
                       const std::string& players, const std::vector<uint8_t>& data, unsigned keep, std::string& name,
-                      std::string& error) const {
+                      std::string& error, const std::string& protect) const {
     if (data.empty() || data.size() > net::kMaxSaveBytes) {
         error = "the save is empty or too large";
         return false;
@@ -302,7 +311,7 @@ bool SaveStore::store(const std::string& campaignId, const std::string& level, c
     info.date = nowText("%Y-%m-%d %H:%M:%S");
     if (!write(dir, name, info, data, error))
         return false;
-    prune(campaignId, keep);
+    prune(campaignId, keep, protect);
     return true;
 }
 
@@ -424,7 +433,7 @@ bool SaveStore::import(const std::string& campaignId, const std::string& file, u
     info.date = nowText("%Y-%m-%d %H:%M:%S"); // newest: the import is never the first to be pruned
     if (!write(dir, name, info, data, error))
         return false;
-    prune(campaignId, keep);
+    prune(campaignId, keep, {});
     return true;
 }
 
