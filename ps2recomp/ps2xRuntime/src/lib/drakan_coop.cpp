@@ -495,11 +495,34 @@ uint32_t registryObject(const uint8_t* rdram, uint32_t ref) {
         return 0;
     return guest::read32(rdram, guest::read32(rdram, ctx + 0x7c) + (ref - 1) * 8);
 }
+// Arokh's breath sends its damage itself: the fireball (0x10008), the flame stream (0x10015) and the burn they leave
+// on a creature (effect 0x10005, FX 0x2874) are the message's sender, not the rider or a held weapon. While the local
+// player rides a dragon these count as his attacks; no other player's breath exists in this world (a partner's breath
+// is drawn with damage-free particles, drakan_arena remoteBreathTick).
+constexpr uint32_t kBreathBallClass = 0x10008u, kBreathStreamClass = 0x10015u, kBurnEffectClass = 0x10005u;
+constexpr uint32_t kFlameBurnFx = 0x2874u;
+uint32_t senderClass(uint8_t* rdram, uint32_t sender, uint32_t* resourceId = nullptr) {
+    world::EntitySnapshot e;
+    if (!guest::isHeapPtr(sender) || !world::readEntity(RdramMemory(rdram), g_globals, engineCtx(rdram), sender, e))
+        return 0;
+    if (resourceId)
+        *resourceId = e.resourceId;
+    return e.classId;
+}
+bool isLocalBreath(uint8_t* rdram, uint32_t me, uint32_t sender) {
+    if (senderClass(rdram, me) != world::kClassDragon)
+        return false;
+    uint32_t id = 0;
+    const uint32_t cls = senderClass(rdram, sender, &id);
+    return cls == kBreathBallClass || cls == kBreathStreamClass ||
+           (cls == kBurnEffectClass && (id & 0xffffu) == kFlameBurnFx);
+}
+
 bool isLocalAttacker(uint8_t* rdram, uint32_t sender) {
     const uint32_t me = controlled(rdram);
     if (!sender || !guest::isHeapPtr(me))
         return false;
-    if (sender == me)
+    if (sender == me || isLocalBreath(rdram, me, sender))
         return true;
     const uint32_t inner = guest::read32(rdram, me + 0xfc);
     const uint32_t data = guest::isHeapPtr(inner) ? guest::read32(rdram, inner + 0x10) : 0;
@@ -1178,7 +1201,8 @@ void hookSend(uint8_t* rdram, R5900Context* c, PS2Runtime* rt) {
         if (g_probe) {
             static uint32_t logged = 0;
             if (logged++ < 80)
-                coopLog("damage msg: sender %08x (me %08x) target %08x dmg %d, target is %s", sender, me, target, dmg,
+                coopLog("damage msg: sender %08x class %x (me %08x) target %08x dmg %d, target is %s", sender,
+                        senderClass(rdram, sender), me, target, dmg,
                         g_keyed.count(target) ? (g_keyed[target].swapped ? "a swapped creature" : "a creature")
                                               : (isGhostHandle(target) ? "a ghost" : "other"));
         }

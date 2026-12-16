@@ -405,6 +405,34 @@ uint32_t findResourceIndex(const uint8_t* rdram, uint32_t resId) {
     return 0xffffffffu;
 }
 
+// A particle effect by FX resource id. The FX number (low 16 bits) is the same in every level, the database byte is
+// not: the converted air arenas hold `Part: BaseFireBlend [2]` as 0x418a5, the Drakan 2 campaign levels as 0x218a5
+// (Ravenshold, 2026-12-16 resource dump). When the exact id is missing, the one particle emitter (class 0x1002b) with
+// that FX number is taken; none or several give 0xffffffff.
+constexpr uint32_t kParticleEmitterClass = 0x1002bu;
+uint32_t findEffectIndex(const uint8_t* rdram, uint32_t resId) {
+    const uint32_t exact = findResourceIndex(rdram, resId);
+    if (exact != 0xffffffffu)
+        return exact;
+    const uint32_t ctx = engineCtx(rdram);
+    const uint32_t res = guest::isHeapPtr(ctx) ? guest::read32(rdram, ctx + 0x320) : 0;
+    const uint32_t table = guest::isHeapPtr(res) ? guest::read32(rdram, res + 8) : 0,
+                   count = guest::isHeapPtr(res) ? guest::read32(rdram, res + 0x10) : 0;
+    if (!guest::isHeapPtr(table) || count > 0x20000u)
+        return 0xffffffffu;
+    uint32_t found = 0xffffffffu;
+    for (uint32_t i = 0; i <= count; ++i) {
+        const uint32_t r = table + i * 0x24u;
+        if ((guest::read32(rdram, r) & 0xffffu) != (resId & 0xffffu) ||
+            guest::read32(rdram, r + 8) != kParticleEmitterClass)
+            continue;
+        if (found != 0xffffffffu)
+            return 0xffffffffu;
+        found = i;
+    }
+    return found;
+}
+
 // The factory takes six arguments and a posted guest call carries four, so the post goes to a host trampoline (the
 // ghost's way): stage 1 puts the transform on the dispatcher thread's stack, loads $a0..$a5 and calls the factory
 // returning to stage 2, which restores the stack and returns to where the post began.
@@ -2773,7 +2801,7 @@ int previewShotState() {
 }
 
 bool spawnEffect(uint8_t* rdram, uint32_t resId, const float pos[3], const float rot[9], unsigned lifeTicks) {
-    const uint32_t idx = findResourceIndex(rdram, resId);
+    const uint32_t idx = findEffectIndex(rdram, resId);
     if (idx == 0xffffffffu || g_spawnQueue.size() > 1)
         return false;
     SpawnReq r;
@@ -2886,10 +2914,26 @@ void install(PS2Runtime& rt) {
 
 namespace {
 
+// Test aid (DRAKAN_ARENA_RESDUMP=1): the level's resource records, in an arena and at a remote rider's first breath.
+void dumpResources(const uint8_t* rdram) {
+    const uint32_t ctx = engineCtx(rdram);
+    const uint32_t res = guest::isHeapPtr(ctx) ? guest::read32(rdram, ctx + 0x320) : 0;
+    const uint32_t table = guest::isHeapPtr(res) ? guest::read32(rdram, res + 8) : 0,
+                   count = guest::isHeapPtr(res) ? guest::read32(rdram, res + 0x10) : 0;
+    std::fprintf(stderr, "[arena] resdump: %u records\n", count);
+    for (uint32_t i = 0; guest::isHeapPtr(table) && i <= count && i < 0x20000u; ++i) {
+        const uint32_t r = table + i * 0x24u;
+        std::fprintf(stderr, "[arena] resdump %u id %x type %u class %x props %x model %x\n", i,
+                     guest::read32(rdram, r), guest::read32(rdram, r + 4), guest::read32(rdram, r + 8),
+                     guest::read32(rdram, r + 0xc), guest::read32(rdram, r + 0x10));
+    }
+}
+
 // A remote rider's breath (drakan_netplay::breathOfGhost, the sender's PlayerState.breath). The breath itself, the
 // engine's fireballs and flame stream in the campaign or the PvP flame (drakan_pvp spawnFlame), exists only in the
 // rider's own world, so each receiver draws the PvP flame at the mouth of the rider's dragon body: `Part:
-// BaseFireBlend [2]` and `Part: FireWisp [2]` puffs, one every kRemoteFlameTicks updates, 700 to 2050 units ahead.
+// BaseFireBlend [2]` and `Part: FireWisp [2]` puffs, one every kRemoteFlameTicks updates, 700 to 2050 units ahead
+// (findEffectIndex: the campaign levels hold the same particles under another database byte).
 // The puffs are pictures only: the damage stays the rider's (his PvP claims, or his own world's hits in co-op).
 void remoteBreathTick(uint8_t* rdram) {
     std::vector<std::pair<int, uint32_t>> breathing; // dragon ghost id, actor
@@ -2902,12 +2946,21 @@ void remoteBreathTick(uint8_t* rdram) {
                                        [&](const std::pair<int, uint32_t>& b) { return b.first == it->first; });
         it = still ? std::next(it) : g_remoteFlames.erase(it);
     }
-    if (breathing.empty())
+    // The puffs are drawn at the receiving player, not where they are spawned (2026-12-16, Ravenshold: the emitters sat
+    // 700 to 2050 units ahead of the partner's dragon, the flames hung on the receiver's own Arokh; the PvP attacker's
+    // own flame only looked right because it is his dragon). Off until a placement that renders at the partner is
+    // found; DRAKAN_REMOTE_BREATH_FX=1 draws them anyway (experiments).
+    static const bool drawPuffs = std::getenv("DRAKAN_REMOTE_BREATH_FX") != nullptr;
+    if (breathing.empty() || !drawPuffs)
         return;
     if (g_breathFx < 0) {
-        g_breathFx = findResourceIndex(rdram, kBreathFx[0]) != 0xffffffffu ? 1 : 0;
-        std::fprintf(stderr, "[arena] remote breath: flame resource %x %s\n", kBreathFx[0],
-                     g_breathFx ? "found, drawn at the partner's dragon" : "not in this level, not drawn");
+        if (std::getenv("DRAKAN_ARENA_RESDUMP"))
+            dumpResources(rdram);
+        const uint32_t idx = findEffectIndex(rdram, kBreathFx[0]);
+        g_breathFx = idx != 0xffffffffu ? 1 : 0;
+        std::fprintf(stderr, "[arena] remote breath: flame resource %x %s (record %d)\n", kBreathFx[0],
+                     g_breathFx ? "found, drawn at the partner's dragon" : "not in this level, not drawn",
+                     static_cast<int>(idx));
     }
     if (!g_breathFx)
         return;
@@ -3026,19 +3079,8 @@ void beforePadMgr(drakan_input::IGuest& guest, uint8_t* rdram) {
     }
     if (g_dumpWanted && since == kSweepTicks + 120 && snapshot(rdram))
         dumpWorld("after");
-    if (std::getenv("DRAKAN_ARENA_RESDUMP") && since == kSweepTicks + 60) { // test aid: the level's resource records
-        const uint32_t ctx = engineCtx(rdram);
-        const uint32_t res = guest::isHeapPtr(ctx) ? guest::read32(rdram, ctx + 0x320) : 0;
-        const uint32_t table = guest::isHeapPtr(res) ? guest::read32(rdram, res + 8) : 0,
-                       count = guest::isHeapPtr(res) ? guest::read32(rdram, res + 0x10) : 0;
-        arenaLog("resdump: %u records", count);
-        for (uint32_t i = 0; guest::isHeapPtr(table) && i <= count && i < 0x20000u; ++i) {
-            const uint32_t r = table + i * 0x24u;
-            arenaLog("resdump %u id %x type %u class %x props %x model %x", i, guest::read32(rdram, r),
-                     guest::read32(rdram, r + 4), guest::read32(rdram, r + 8), guest::read32(rdram, r + 0xc),
-                     guest::read32(rdram, r + 0x10));
-        }
-    }
+    if (std::getenv("DRAKAN_ARENA_RESDUMP") && since == kSweepTicks + 60)
+        dumpResources(rdram);
     if (g_ticks % 3 == 0)
         pickupTick(guest, rdram);
     pumpSpawns(guest, rdram);
