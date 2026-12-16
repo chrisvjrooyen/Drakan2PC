@@ -305,6 +305,10 @@ void liveCommands() {
     out = rig.log();
     CHECK(out.find("password set") != std::string::npos && out.find("hunter2") == std::string::npos);
     CHECK(rig.host.matchServer()->info().passwordProtected && a.connected() && b.connected());
+    rig.host.post("get password");
+    rig.run(20);
+    out = rig.log();
+    CHECK(out.find("password = (set)") != std::string::npos && out.find("hunter2") == std::string::npos);
     CHECK(commandForLog("set password hunter2").find("hunter2") == std::string::npos);
     rig.host.post("set password \"\"");
     rig.run(50);

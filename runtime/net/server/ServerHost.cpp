@@ -234,7 +234,7 @@ const std::vector<CommandInfo>& serverCommands() {
          "set max-players 6"},
         {"get", "settings", "get [setting]", "show the settings",
          "Without a word: every setting with its value and when a change takes effect. With a setting: its value "
-         "and help.",
+         "and help. The password shows only as (set) or (none).",
          "get frag-limit"},
         {"save", "", "save [file]", "write the settings to server.ini",
          "Writes the current settings to the settings file the server read (or the file you name), keeping its "
@@ -1714,15 +1714,18 @@ void ServerHost::cmdGet(const std::vector<std::string>& a) {
             fail("unknown setting '" + a[1] + "' (get lists the settings)");
             return;
         }
-        reply(std::string(s->key) + " = " + settings_.get(s->key) + "  (a change applies " + applyText(s->apply) +
-              ")\n  " + s->help);
+        // The password is never shown or logged (the reply goes to the log file too); server.ini holds it.
+        const std::string v = s->kind != SettingKind::Secret  ? settings_.get(s->key)
+                              : settings_.get(s->key).empty() ? "(none)"
+                                                              : "(set)";
+        reply(std::string(s->key) + " = " + v + "  (a change applies " + applyText(s->apply) + ")\n  " + s->help);
         return;
     }
     std::string out = "settings (set <setting> <value> changes one; help <setting> explains it):\n";
     for (const SettingInfo& s : serverSettings()) {
         std::string v = settings_.get(s.key);
         if (s.kind == SettingKind::Secret && !v.empty())
-            v = "(set; get " + std::string(s.key) + " shows it)";
+            v = "(set)";
         char line[300];
         std::snprintf(line, sizeof line, "  %-16s = %-28s applies %s\n", s.key, v.c_str(), applyText(s.apply));
         out += line;

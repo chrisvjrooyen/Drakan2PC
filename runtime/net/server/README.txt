@@ -119,7 +119,8 @@ Type these in the window's command line or in the console. Words with spaces go 
                                   now (also during a match), next match or restart. An empty value goes back to
                                   the default: set password "" (the password itself is never shown or logged)
                                                                               set max-players 6
-  get [setting]                   show every setting, or one with its help. Also: settings
+  get [setting]                   show every setting, or one with its help (the password shows only as (set)). Also:
+                                  settings
   save [file]                     write the settings to server.ini (or the file named), keeping its comments.
   load [file]                     read server.ini (or the file named) again and apply it like set.
   server <start|stop|restart>     stop tells the players and closes the port (the window or console stays);
