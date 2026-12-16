@@ -3,6 +3,7 @@
 #include "drakan_guest_layout.h"
 #include "drakan_coop.h"
 #include "drakan_combat_guest.h"
+#include "drakan_dragon_breath.h"
 #include "drakan_coop_target.h"
 #include "drakan_dual_wield.h"
 #include "drakan_ghost.h"
@@ -114,8 +115,9 @@ constexpr uint64_t kSendIntervalMs = 100;                                       
 constexpr uint16_t kChestSpewType = drakan::net::kCoopChestSpew; // ObjMsg: w[0] RNG state, w[1] gold carry
 constexpr int32_t kNoBudget = INT32_MIN;                         // the chest has no entry in the gold generator's table
 constexpr int32_t kStateDoorClosed = 0, kStateDoorOpen = 1, kStateChestOpen = 2; // ObjState values
-constexpr uint16_t kMsgTaken = 0x10c1;  // an item's message to itself when it is picked up
-constexpr uint16_t kMsgDamage = 0x10db; // the engine's damage message (type word at +0, damage at +0x10)
+constexpr uint16_t kMsgTaken = 0x10c1;      // an item's message to itself when it is picked up
+constexpr uint16_t kMsgDamage = 0x10db;     // the engine's damage message (type word at +0, damage at +0x10)
+constexpr uint16_t kMsgBurnDamage = 0x10d7; // the burn a flame leaves on what it hit
 
 struct Entry {
     uint32_t key = 0;
@@ -463,7 +465,7 @@ struct Stats {
     uint32_t curOver200 = 0;
     uint32_t deathsSent = 0, deathsRecv = 0, claimsSent = 0, claimsApplied = 0, claimsRejected = 0, hurtSent = 0,
              hurtApplied = 0, goneSent = 0, goneRecv = 0, msgSent = 0, msgRecv = 0, aiSwaps = 0, aiTicks = 0,
-             aiGhostTicks = 0, refiled = 0, hurtSwallowed = 0;
+             aiGhostTicks = 0, refiled = 0, hurtSwallowed = 0, copyHitsDropped = 0;
 } g_st;
 
 uint32_t engineCtx(const uint8_t* rdram) {
@@ -495,12 +497,14 @@ uint32_t registryObject(const uint8_t* rdram, uint32_t ref) {
         return 0;
     return guest::read32(rdram, guest::read32(rdram, ctx + 0x7c) + (ref - 1) * 8);
 }
-// Arokh's breath sends its damage itself: the fireball (0x10008), the flame stream (0x10015) and the burn they leave
-// on a creature (effect 0x10005, FX 0x2874) are the message's sender, not the rider or a held weapon. While the local
-// player rides a dragon these count as his attacks; no other player's breath exists in this world (a partner's breath
-// is drawn with damage-free particles, drakan_arena remoteBreathTick).
+// Arokh's breath sends its damage itself: the fireball (0x10008), the flame stream (0x10015), the flame chunks the
+// stream throws (0x1006a, FX 0x29e5) and the burn they leave on a creature (effect 0x10005, FX 0x2874) are the
+// message's sender, not the rider or a held weapon. While the local player rides a dragon these count as his attacks.
+// A partner's breath is copied into this world from his dragon body (drakan_arena remoteBreathTick); those copies and
+// what they spawn are remote-made and their hits are dropped in hookSend, so they never reach this check.
 constexpr uint32_t kBreathBallClass = 0x10008u, kBreathStreamClass = 0x10015u, kBurnEffectClass = 0x10005u;
-constexpr uint32_t kFlameBurnFx = 0x2874u;
+constexpr uint32_t kFlameChunkClass = 0x1006au;
+constexpr uint32_t kFlameBurnFx = 0x2874u, kFlameChunkFx = 0x29e5u;
 uint32_t senderClass(uint8_t* rdram, uint32_t sender, uint32_t* resourceId = nullptr) {
     world::EntitySnapshot e;
     if (!guest::isHeapPtr(sender) || !world::readEntity(RdramMemory(rdram), g_globals, engineCtx(rdram), sender, e))
@@ -515,6 +519,7 @@ bool isLocalBreath(uint8_t* rdram, uint32_t me, uint32_t sender) {
     uint32_t id = 0;
     const uint32_t cls = senderClass(rdram, sender, &id);
     return cls == kBreathBallClass || cls == kBreathStreamClass ||
+           (cls == kFlameChunkClass && (id & 0xffffu) == kFlameChunkFx) ||
            (cls == kBurnEffectClass && (id & 0xffffu) == kFlameBurnFx);
 }
 
@@ -1187,6 +1192,16 @@ void suppressFor(uint32_t key, uint16_t type, uint64_t ms) {
 // sync; object messages in the replay set give the door / lever sync.
 void hookSend(uint8_t* rdram, R5900Context* c, PS2Runtime* rt) {
     const uint32_t sender = getRegU32(c, 5), target = getRegU32(c, 6), msg = getRegU32(c, 7);
+    if (const uint16_t type = guest::isHeapPtr(msg) ? guest::read16(rdram, msg) : 0;
+        (type == kMsgDamage || type == kMsgBurnDamage) && drakan_dragon_breath::isRemoteMade(sender)) {
+        // A copy of another player's breath (drakan_arena remoteBreathTick) hit something, in co-op or PvP: a picture
+        // only. The breathing player's own world counts that breath (co-op claims and host hits, PvP server hits).
+        if (g_st.copyHitsDropped++ < 5)
+            std::fprintf(stderr, "[coop] remote breath copy %08x hit %08x: dropped\n", sender, target);
+        SET_GPR_U32(c, 2, 1u);
+        c->pc = getRegU32(c, 31);
+        return;
+    }
     if (!g_enabled.load(std::memory_order_relaxed) || !guest::isHeapPtr(msg) || !guest::isHeapPtr(target) ||
         g_levelHash.load() == 0) {
         g_origSend(rdram, c, rt);

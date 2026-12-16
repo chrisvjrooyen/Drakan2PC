@@ -5,6 +5,7 @@
 #include "drakan_guest_layout.h"
 #include "drakan_config.h"
 #include "drakan_coop_character.h"
+#include "drakan_dragon_breath.h"
 #include "drakan_arena_filter.h"
 #include "drakan_arena_power_policy.h"
 #include "drakan_arena_placement.h"
@@ -42,6 +43,7 @@
 #include <unordered_set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace drakan_arena {
@@ -242,15 +244,17 @@ struct LiveEffect {
     uint32_t resIndex = 0;
 };
 std::deque<LiveEffect> g_effects; // effect actors the factory made, killed when their life is over
-// A remote rider's breath flame (remoteBreathTick): the effects it draws and its spawn rhythm.
-constexpr uint32_t kBreathFx[2] = {0x418a5u, 0x418a4u};
-constexpr unsigned kRemoteFlameTicks = 6, kRemoteFlameLife = 40;
+// A remote rider's breath (remoteBreathTick): how often each kind is launched and the level's records for them.
+constexpr unsigned kRemoteFireBallTicks = 40, kRemoteStreamTicks = 20;
 struct RemoteFlame {
-    unsigned calls = 0, last = 0, next = 0;
+    unsigned calls = 0, last = 0, launches = 0;
 };
 std::map<int, RemoteFlame> g_remoteFlames; // by dragon ghost id, while its rider breathes
-int g_breathFx = -1;                       // the level has the flame resources: 1 yes, 0 no, -1 not looked up yet
-unsigned g_effectLife = 40;                // ticks for the in-flight actor, 0 when it expires natively
+struct BreathRecords {
+    bool looked = false;
+    uint32_t fireBall = 0xffffffffu, stream = 0xffffffffu; // resource indices, 0xffffffff when the level has none
+} g_breathRecords;
+unsigned g_effectLife = 40; // ticks for the in-flight actor, 0 when it expires natively
 std::deque<SpawnReq> g_spawnQueue;
 bool g_spawnInFlight = false;
 unsigned g_spawnPostedTick = 0;
@@ -467,6 +471,49 @@ void itemStage2(uint8_t*, R5900Context* c, PS2Runtime*) {
     SET_GPR_U32(c, 29, g_item.savedSp);
     SET_GPR_U32(c, 31, g_item.savedRa);
     c->pc = g_item.savedRa;
+}
+
+// A remote rider's breath through the engine's own launch (0x49e638: out record, resource index, transform,
+// direction, owner, target, speed in $f12), the call the mounted dragon makes at 0x26d680. Six arguments and a float,
+// so like the factory it goes through a host trampoline: stage 1 builds the out record, transform and direction below
+// the dispatcher thread's stack and calls the launch returning to stage 2, which restores the stack.
+constexpr uint32_t kLaunchProjectile = 0x49e638u;
+constexpr uint32_t kLaunchFrame = 0x100;
+struct LaunchFlight {
+    float xform[12] = {};
+    uint32_t res = 0, owner = 0, savedSp = 0, savedRa = 0;
+} g_launch;
+uint32_t g_launchSlot1 = 0, g_launchSlot2 = 0;
+bool g_launchInFlight = false;
+
+void launchStage1(uint8_t* rdram, R5900Context* c, PS2Runtime*) {
+    g_launch.savedSp = getRegU32(c, 29);
+    g_launch.savedRa = getRegU32(c, 31);
+    const uint32_t sp = g_launch.savedSp - kLaunchFrame, out = sp + 0x20, xf = sp + 0x80, dir = sp + 0xc0;
+    std::memset(rdram + (out & PS2_RAM_MASK), 0, 0x60);
+    std::memcpy(rdram + (xf & PS2_RAM_MASK), g_launch.xform, sizeof g_launch.xform);
+    std::memset(rdram + (dir & PS2_RAM_MASK), 0, 16); // no direction: the transform's facing
+    SET_GPR_U32(c, 29, sp);
+    SET_GPR_U32(c, 4, out);
+    SET_GPR_U32(c, 5, g_launch.res);
+    SET_GPR_U32(c, 6, xf);
+    SET_GPR_U32(c, 7, dir);
+    SET_GPR_U32(c, 8, g_launch.owner);
+    SET_GPR_U32(c, 9, 0u); // no target
+    c->f[12] = 0.0f;       // the resource's own speed
+    SET_GPR_U32(c, 31, g_launchSlot2);
+    c->pc = guestAddress(kLaunchProjectile);
+}
+
+void launchStage2(uint8_t*, R5900Context* c, PS2Runtime*) {
+    // The new actor's hits are pictures only, and so are the burns it leaves: those are sent by its owner, the remote
+    // rider's dragon body (2026-12-16, a PvP victim lost HP to 0x10d7 burns from that body).
+    drakan_dragon_breath::noteRemoteMade(getRegU32(c, 2));
+    drakan_dragon_breath::noteRemoteMade(g_launch.owner);
+    g_launchInFlight = false;
+    SET_GPR_U32(c, 29, g_launch.savedSp);
+    SET_GPR_U32(c, 31, g_launch.savedRa);
+    c->pc = g_launch.savedRa;
 }
 
 void queueSpawn(uint32_t resIndex, const float pos[3], int pickup) {
@@ -2497,7 +2544,7 @@ void resetEeState() {
     g_displayTrace.clear();
     g_effects.clear();
     g_remoteFlames.clear();
-    g_breathFx = -1;
+    g_breathRecords = {};
     g_neutralBreath = 0;
     g_quickSpeedUntil = {};
     g_arenaDragon = {};
@@ -2838,6 +2885,16 @@ void install(PS2Runtime& rt) {
         g_origMoveActor = rt.lookupFunction(g_moveActor);
         rt.replaceFunction(g_moveActor, &moveActorWithQuickSpeed);
     }
+    for (uint32_t a = 0x100500u;
+         a < 0x100600u && !(g_launchSlot1 && g_launchSlot2) && rt.hasFunction(guestAddress(kLaunchProjectile));
+         a += 4) {
+        if (rt.hasFunction(a))
+            continue;
+        if (!g_launchSlot1 && rt.registerFunction(a, &launchStage1))
+            g_launchSlot1 = a;
+        else if (g_launchSlot1 && !g_launchSlot2 && rt.registerFunction(a, &launchStage2))
+            g_launchSlot2 = a;
+    }
     for (uint32_t a = 0x100400u; a < 0x100500u && !(g_itemSlot1 && g_itemSlot2); a += 4) {
         if (rt.hasFunction(a))
             continue;
@@ -2882,7 +2939,7 @@ void install(PS2Runtime& rt) {
         g_displayTrace.clear();
         g_effects.clear();
         g_remoteFlames.clear();
-        g_breathFx = -1;
+        g_breathRecords = {};
         g_neutralBreath = 0;
         g_quickSpeedUntil = {};
         g_arenaDragon = {};
@@ -2929,61 +2986,81 @@ void dumpResources(const uint8_t* rdram) {
     }
 }
 
-// A remote rider's breath (drakan_netplay::breathOfGhost, the sender's PlayerState.breath). The breath itself, the
-// engine's fireballs and flame stream in the campaign or the PvP flame (drakan_pvp spawnFlame), exists only in the
-// rider's own world, so each receiver draws the PvP flame at the mouth of the rider's dragon body: `Part:
-// BaseFireBlend [2]` and `Part: FireWisp [2]` puffs, one every kRemoteFlameTicks updates, 700 to 2050 units ahead
-// (findEffectIndex: the campaign levels hold the same particles under another database byte).
-// The puffs are pictures only: the damage stays the rider's (his PvP claims, or his own world's hits in co-op).
-void remoteBreathTick(uint8_t* rdram) {
-    std::vector<std::pair<int, uint32_t>> breathing; // dragon ghost id, actor
+// The level's breath records: FireBall (RESOURES 0x340a, engine class 0x10008) and Flame Breath (0x29e4, 0x10015).
+// The database byte differs per level, so they are matched by their low 16 bits and class.
+void findBreathRecords(uint8_t* rdram) {
+    g_breathRecords.looked = true;
+    const uint32_t ctx = engineCtx(rdram);
+    const uint32_t res = guest::isHeapPtr(ctx) ? guest::read32(rdram, ctx + 0x320) : 0;
+    const uint32_t table = guest::isHeapPtr(res) ? guest::read32(rdram, res + 8) : 0,
+                   count = guest::isHeapPtr(res) ? guest::read32(rdram, res + 0x10) : 0;
+    for (uint32_t i = 0; guest::isHeapPtr(table) && i <= count && i < 0x20000u; ++i) {
+        const uint32_t id = guest::read32(rdram, table + i * 0x24u) & 0xffffu,
+                       cls = guest::read32(rdram, table + i * 0x24u + 8);
+        if (id == 0x340au && cls == 0x10008u)
+            g_breathRecords.fireBall = i;
+        else if (id == 0x29e4u && cls == 0x10015u)
+            g_breathRecords.stream = i;
+    }
+    std::fprintf(stderr, "[arena] remote breath: fireball record %d, flame stream record %d, launch slots %x %x\n",
+                 static_cast<int>(g_breathRecords.fireBall), static_cast<int>(g_breathRecords.stream), g_launchSlot1,
+                 g_launchSlot2);
+}
+
+// A remote rider's breath (drakan_netplay::breathOfGhost, the sender's PlayerState.breath). The breath exists only in
+// the rider's own world, so each receiver launches the same projectile from the rider's dragon body through the
+// engine's own launch (launchStage1): a fireball every kRemoteFireBallTicks updates for the primary breath, the flame
+// stream every kRemoteStreamTicks for the alternate one, owned by that body, from its mouth. (Particle effects spawned
+// through the factory drew at the receiving player instead; 2026-12-16.) The copies are remote-made
+// (drakan_dragon_breath::isRemoteMade): co-op drops their hits, the damage is the rider's from his own world.
+void remoteBreathTick(drakan_input::IGuest& guest, uint8_t* rdram) {
+    std::vector<std::tuple<int, uint32_t, uint8_t>> breathing; // dragon ghost id, actor, breath bits
     drakan_ghost::forEach([&](const drakan_ghost::Info& i) {
-        if (i.handle && drakan_netplay::breathOfGhost(i.id))
-            breathing.emplace_back(i.id, i.handle);
+        if (const uint8_t b = i.handle ? drakan_netplay::breathOfGhost(i.id) : 0)
+            breathing.emplace_back(i.id, i.handle, b);
     });
     for (auto it = g_remoteFlames.begin(); it != g_remoteFlames.end();) {
-        const bool still = std::any_of(breathing.begin(), breathing.end(),
-                                       [&](const std::pair<int, uint32_t>& b) { return b.first == it->first; });
+        const bool still =
+            std::any_of(breathing.begin(), breathing.end(), [&](const auto& b) { return std::get<0>(b) == it->first; });
         it = still ? std::next(it) : g_remoteFlames.erase(it);
     }
-    // The puffs are drawn at the receiving player, not where they are spawned (2026-12-16, Ravenshold: the emitters sat
-    // 700 to 2050 units ahead of the partner's dragon, the flames hung on the receiver's own Arokh; the PvP attacker's
-    // own flame only looked right because it is his dragon). Off until a placement that renders at the partner is
-    // found; DRAKAN_REMOTE_BREATH_FX=1 draws them anyway (experiments).
-    static const bool drawPuffs = std::getenv("DRAKAN_REMOTE_BREATH_FX") != nullptr;
-    if (breathing.empty() || !drawPuffs)
+    if (breathing.empty())
         return;
-    if (g_breathFx < 0) {
-        if (std::getenv("DRAKAN_ARENA_RESDUMP"))
-            dumpResources(rdram);
-        const uint32_t idx = findEffectIndex(rdram, kBreathFx[0]);
-        g_breathFx = idx != 0xffffffffu ? 1 : 0;
-        std::fprintf(stderr, "[arena] remote breath: flame resource %x %s (record %d)\n", kBreathFx[0],
-                     g_breathFx ? "found, drawn at the partner's dragon" : "not in this level, not drawn",
-                     static_cast<int>(idx));
-    }
-    if (!g_breathFx)
+    if (!g_breathRecords.looked)
+        findBreathRecords(rdram);
+    if (!g_launchSlot1 || !g_launchSlot2)
         return;
-    for (const auto& [id, dragon] : breathing) {
+    for (const auto& [id, dragon, bits] : breathing) {
         const bool first = !g_remoteFlames.count(id);
         RemoteFlame& f = g_remoteFlames[id];
         ++f.calls;
         if (first)
-            std::fprintf(stderr, "[arena] remote breath %u at dragon ghost %d\n",
-                         static_cast<unsigned>(drakan_netplay::breathOfGhost(id)), id);
-        if (f.next && f.calls - f.last < kRemoteFlameTicks)
+            std::fprintf(stderr, "[arena] remote breath %u at dragon ghost %d\n", static_cast<unsigned>(bits), id);
+        const bool stream = (bits & drakan::net::kBreathAlternate) != 0;
+        const uint32_t res = stream ? g_breathRecords.stream : g_breathRecords.fireBall;
+        if (res == 0xffffffffu || g_launchInFlight || guest.postBusy())
+            continue;
+        if (f.launches && f.calls - f.last < (stream ? kRemoteStreamTicks : kRemoteFireBallTicks))
             continue;
         float m[12];
         for (uint32_t k = 0; k < 12; ++k)
             m[k] = guest::readF(rdram, dragon + 0x14 + 4u * k);
         if (!std::all_of(m, m + 12, [](float v) { return std::isfinite(v); }))
             continue;
-        const float* fwd = m + 9; // row 2 of the 3x3: where the dragon looks
-        const float ahead = 700.0f + 450.0f * static_cast<float>((f.next / 2u) % 4u);
-        const float pos[3] = {m[0] + fwd[0] * ahead, m[1] + fwd[1] * ahead, m[2] + fwd[2] * ahead};
-        if (spawnEffect(rdram, kBreathFx[f.next % 2u], pos, m + 3, kRemoteFlameLife)) {
+        // The mouth in the dragon's frame, measured at the engine's own launch: -9, 700, -886 along rows 0..2. The
+        // projectile's frame is the dragon's turned half about its forward axis (rows 0 and 1 negated), as there.
+        for (int k = 0; k < 3; ++k) {
+            g_launch.xform[k] = m[k] - 9.0f * m[3 + k] + 700.0f * m[6 + k] - 886.0f * m[9 + k];
+            g_launch.xform[3 + k] = -m[3 + k];
+            g_launch.xform[6 + k] = -m[6 + k];
+            g_launch.xform[9 + k] = m[9 + k];
+        }
+        g_launch.res = res;
+        g_launch.owner = dragon;
+        if (guest.post(drakan_input::GuestCall(g_launchSlot1))) {
+            g_launchInFlight = true;
             f.last = f.calls;
-            ++f.next;
+            ++f.launches;
         }
     }
 }
@@ -3008,7 +3085,7 @@ void expireEffects(drakan_input::IGuest& guest, uint8_t* rdram) {
 void effectsOutsideArena(drakan_input::IGuest& guest, uint8_t* rdram) {
     if (!drakan_ghost::ready() || !guest::isHeapPtr(controlledActor(rdram)))
         return;
-    remoteBreathTick(rdram);
+    remoteBreathTick(guest, rdram);
     if (g_effects.empty() && g_spawnQueue.empty() && !g_spawnInFlight)
         return;
     ++g_ticks;
@@ -3064,7 +3141,7 @@ void beforePadMgr(drakan_input::IGuest& guest, uint8_t* rdram) {
     applyPickupEvents(guest, rdram);
     dragonOwnershipTick(guest, rdram, player);
     neutralDragonTick(guest, rdram, player);
-    remoteBreathTick(rdram);
+    remoteBreathTick(guest, rdram);
     expireEffects(guest, rdram);
     const unsigned since = g_ticks - g_passTick;
     if (since < kSweepTicks ? since % 20 == 0 : since % 120 == 0) {

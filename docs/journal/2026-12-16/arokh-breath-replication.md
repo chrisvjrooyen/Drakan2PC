@@ -87,3 +87,28 @@ host hovers and holds the right mouse button 2 s of every 3), Ravenshold, both p
 Still open: a flame the receiver draws at the partner's dragon (the engine's breath launch, or a placed particle
 object that is not drawn at the local player), the damage sender of a real breath hit in co-op, and the PvP RMB
 damage in a two-instance arena run.
+
+## The engine's own launch (same day, later)
+
+* **Where the breath is launched.** Tracing the factory on the breather (`eng2`, `eng3`): the fireball and the flame
+  stream come from one function, `0x49e638` (out record, resource index, transform, direction, owner, target, speed in
+  `$f12`), which the mounted dragon calls at `0x26d680` with the dragon as owner, no target, speed 0 and a zero
+  direction. The stream then throws flame chunks (`0x29e5`, class `0x1006a`) through the factory with the stream as
+  creator. The launch transform is the dragon's with rows 0 and 1 negated, at -9, 700, -886 in the dragon's frame
+  (`eng6`, read next to the owner's transform at each launch).
+* **Calling it for the partner's dragon works.** `drakan_arena` `remoteBreathTick` posts the same call through a host
+  trampoline (`launchStage1`/`launchStage2`, slots in `0x100500..0x100600`) with the partner's dragon body as owner.
+  The receiver then sees the real fireballs (with the same launch flash the breather sees on his own screen) and the
+  real flame stream at the partner's dragon (`rb1`: right button, `rb2`: left button, partner 4000 units ahead).
+  The engine's rhythm on the breather is about three fireballs per two-second hold; the copies use one every 40
+  updates, and one stream every 20.
+* **The copies must not hurt.** In a PvP run (`pvpbreath2`) the victim's own HP fell to 0 while the server still had
+  him at 40: `0x10d7` burn messages from the partner's dragon body (the copies' owner) reached his dragon. Every
+  launched copy, everything the factory makes with a remote-made creator, and the owner body are now remote-made for
+  10 s (`drakan_dragon_breath` `noteRemoteMade`), and `hookSend` drops `0x10db`/`0x10d7` from them in every mode.
+  `pvpbreath5`: HP stayed 100, the server's 12-point hits killed him as before, and the victim sees the flame.
+* `isLocalBreath` also counts the flame chunks (`0x1006a`, FX `0x29e5`), which carry the stream's damage.
+
+Still open: a co-op breath hit on a creature (none of the runs hit one), and a breath that runs out of energy on the
+breather while the receiver keeps launching as long as the button is held.
+

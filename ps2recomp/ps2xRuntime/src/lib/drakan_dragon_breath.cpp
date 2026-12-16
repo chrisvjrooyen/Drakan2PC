@@ -13,11 +13,14 @@
 #include <atomic>
 #include <bit>
 #include <charconv>
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <mutex>
+#include <unordered_map>
 #include <vector>
 
 namespace drakan_dragon_breath {
@@ -162,6 +165,21 @@ bool isCloseMountedFireBallBurst(const uint8_t* ram, const R5900Context* c) {
     return distanceSq < kNearBurstDistance * kNearBurstDistance;
 }
 
+// Remote-made actors (noteRemoteMade) and when they stop counting as such: a handle is reused once its actor is gone.
+constexpr auto kRemoteMadeLife = std::chrono::seconds(10);
+std::mutex g_remoteMadeMutex;
+std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> g_remoteMade;
+
+bool remoteMadeLocked(uint32_t handle, std::chrono::steady_clock::time_point now) {
+    const auto it = g_remoteMade.find(handle);
+    if (it == g_remoteMade.end())
+        return false;
+    if (now < it->second)
+        return true;
+    g_remoteMade.erase(it);
+    return false;
+}
+
 void spawnEffect(uint8_t* ram, R5900Context* c, PS2Runtime* rt) {
     if (isCloseMountedFireBallBurst(ram, c)) {
         // Close impact visuals can overlap Arokh. Collision and damage are handled separately by the projectile.
@@ -173,7 +191,14 @@ void spawnEffect(uint8_t* ram, R5900Context* c, PS2Runtime* rt) {
     const bool spawningPiece = c == g_breakupContext && c->pc == kFactory && getRegU32(c, 31) == kSpawnGeneratorChild;
     const uint32_t piece =
         spawningPiece ? guest::readHeap32(ram, resourceRecord(ram, getRegU32(c, 4), getRegU32(c, 9))) : 0;
+    const uint32_t creator = getRegU32(c, 5), returnTo = getRegU32(c, 31);
     g_factory(ram, c, rt);
+    if (creator && c->pc == returnTo && getRegU32(c, 2)) {
+        const auto now = std::chrono::steady_clock::now();
+        std::lock_guard<std::mutex> lock(g_remoteMadeMutex);
+        if (remoteMadeLocked(creator, now))
+            g_remoteMade[getRegU32(c, 2)] = now + kRemoteMadeLife;
+    }
     if (piece >= kFirstWartokPiece && piece <= kLastWartokPiece && c->pc == kSpawnGeneratorChild && getRegU32(c, 2))
         g_breakupSpawnedPiece = true;
 }
@@ -664,6 +689,23 @@ void beforePadMgr(drakan_input::IGuest& guest, uint8_t* rdram, bool gameplay) {
     guest.post(drakan_input::GuestCall(g_slot1));
     g_inFlight = true;
     g_postTick = g_ticks;
+}
+
+void noteRemoteMade(uint32_t handle) {
+    if (!handle)
+        return;
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(g_remoteMadeMutex);
+    if (g_remoteMade.size() > 4096)
+        std::erase_if(g_remoteMade, [&](const auto& e) { return now >= e.second; });
+    g_remoteMade[handle] = now + kRemoteMadeLife;
+}
+
+bool isRemoteMade(uint32_t handle) {
+    if (!handle)
+        return false;
+    std::lock_guard<std::mutex> lock(g_remoteMadeMutex);
+    return remoteMadeLocked(handle, std::chrono::steady_clock::now());
 }
 
 } // namespace drakan_dragon_breath

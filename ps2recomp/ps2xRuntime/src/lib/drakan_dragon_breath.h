@@ -33,4 +33,10 @@ void recoverMountedRider(uint8_t* rdram, bool gameplay);
 // Every PadMgr update on the EE thread; `gameplay` = the world is running (no menu or inventory screen).
 void beforePadMgr(drakan_input::IGuest& guest, uint8_t* rdram, bool gameplay);
 
+// A copy of another player's breath (drakan_arena launches it at their dragon on this screen): `handle` and every
+// actor it spawns (flame chunks, the explosion, burn effects) is remote-made for a few seconds. Their hits are
+// pictures only: the damage is the breathing player's, from his own world.
+void noteRemoteMade(uint32_t handle);
+bool isRemoteMade(uint32_t handle);
+
 } // namespace drakan_dragon_breath

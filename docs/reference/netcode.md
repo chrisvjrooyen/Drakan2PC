@@ -296,14 +296,18 @@ the receiver uses Rynn's body. A missing rider body leaves the mounted dragon in
 
 Arokh's breath exists only in the rider's own world: the engine creates the fireballs and the flame stream there,
 and the partner's dragon body has no breath of its own. Since protocol v16 the rider's `PlayerState.breath` carries the
-held attack (left mouse) and alternate attack (right mouse), and peers know when the partner breathes. **Peers do not
-draw it yet.** The stand-in flame (`drakan_arena` `remoteBreathTick`: the PvP arena's `Part: BaseFireBlend [2]` /
-`Part: FireWisp [2]` puffs at the dragon body's mouth) renders at the receiving player, not where it is spawned. It is
-off unless `DRAKAN_REMOTE_BREATH_FX=1`. A copy of the real FireBall projectile made through the factory renders nothing.
+held attack (left mouse) and alternate attack (right mouse). Each receiver launches the same projectile from the
+partner's dragon body through the engine's own launch (`0x49e638`, the call the mounted dragon makes at `0x26d680`;
+`drakan_arena` `remoteBreathTick` and its `launchStage1`/`launchStage2` trampoline): a FireBall (`RESOURES` `0x340a`,
+class `0x10008`) about every 40 updates for the attack, the Flame Breath stream (`0x29e4`, class `0x10015`) every 20 for
+the alternate attack, from the mouth (-9, 700, -886 in the dragon's frame). These copies, the actors they spawn
+through the factory, and the partner's dragon body itself are remote-made for 10 s (`drakan_dragon_breath`
+`noteRemoteMade` / `isRemoteMade`). The message send hook (`drakan_coop` `hookSend`, in every mode) drops their damage
+(`0x10db`) and burn (`0x10d7`) messages, so a copy never hurts anything: the damage is the rider's, from his own world.
 While the local player rides a dragon, co-op counts damage sent by the breath's own actors (fireball `0x10008`, flame
-stream `0x10015`, Flame Breath Burn Effect `0x10005` FX `0x2874`) as his attack (`drakan_coop` `isLocalBreath`). A
-guest's breath hit on a host creature becomes a claim, and the host's breath on a partner's body is not friendly fire.
-In the two-instance runs no breath hit a creature or a ghost, so this is not seen in game yet.
+stream `0x10015`, flame chunk `0x1006a` FX `0x29e5`, Flame Breath Burn Effect `0x10005` FX `0x2874`) as his attack
+(`drakan_coop` `isLocalBreath`). A guest's breath hit on a host creature becomes a claim, and the host's breath on a
+partner's body is not friendly fire. In the two-instance runs no breath hit a creature, so that is not seen in game yet.
 
 The host and guests can write local saves and quicksaves. The pause menu and F8 block user-initiated loads while playing
 co-op, leaving the native level-transition and death mechanisms available to the campaign. The saved file restores a
@@ -1171,9 +1175,9 @@ pack's `maps/<level>.ini`:
 * **The breath reaches the other players (v16, 2026-12-16).** Until then the flame was drawn only on the attacker's own
   screen, and `scanBreath` read only bit 1, so the right mouse button (the alternate attack, bit 5 of `data+0x90`) did
   nothing in the arenas. Both bits now fire the host breath, and the sender publishes them as `PlayerState.breath`
-  (`drakan_netplay` `heldBreath`). Receivers do not draw it yet: the flame pair renders at the receiving player, not at
-  the sender's dragon (see "Mounts and local saves"), so `remoteBreathTick` is off by default. The damage stays the attacker's
-  claims, which the server validates. See
+  (`drakan_netplay` `heldBreath`). Receivers launch the same fireball or flame stream from the
+  sender's dragon body (see "Mounts and local saves"); those copies deal no damage, and the damage stays the attacker's
+  claims, which the server validates (run `pvpbreath5`: the victim's own HP stayed 100, server hits of 12 killed him). See
   [arokh-breath-replication.md](../journal/2026-12-16/arokh-breath-replication.md).
 
 Not done: team spawn sets, the USA disc (see `docs/reference/regions.md` "Multiplayer arenas on USA").
