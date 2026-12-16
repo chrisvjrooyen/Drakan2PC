@@ -1,14 +1,24 @@
-# systemd unit for the Drakan PC dedicated server (Linux).
+# systemd unit for the Drakan PC dedicated server (Linux). It runs the server --headless: no window, no prompt.
 #
-# 1. Unpack DrakanServer-linux-x64.zip to /opt/drakan-server and edit /opt/drakan-server/server.ini.
-# 2. sudo useradd --system --home /opt/drakan-server --shell /usr/sbin/nologin drakan
-#    sudo chown -R drakan: /opt/drakan-server
+# The program and its settings stay owned by root, read only to the service; the service account only writes its own
+# data folder /var/lib/drakan-server (systemd makes it: StateDirectory), where the log and the command file live.
+#
+# 1. Unpack DrakanServer-linux-x64.zip to /opt/drakan-server, keep it owned by root, and edit
+#    /opt/drakan-server/server.ini (as root). Relative paths in it (log, command-file) are inside
+#    /var/lib/drakan-server.
+#      sudo unzip DrakanServer-linux-x64.zip -d /opt && sudo mv /opt/DrakanServer /opt/drakan-server
+#      sudo chown -R root:root /opt/drakan-server && sudo chmod -R go-w /opt/drakan-server
+# 2. sudo useradd --system --no-create-home --shell /usr/sbin/nologin drakan
 # 3. sudo cp /opt/drakan-server/drakan-server.service /etc/systemd/system/
 #    sudo systemctl daemon-reload && sudo systemctl enable --now drakan-server
 # 4. Open UDP port 47800 (or the server.ini port) in the firewall, for example: sudo ufw allow 47800/udp
 #
-# journalctl -u drakan-server shows what it prints; `log` in server.ini writes a file as well. A service has no
-# console: stop it with `sudo systemctl stop drakan-server` (players are told, as with quit).
+# journalctl -u drakan-server shows what it prints; `log` in server.ini also writes /var/lib/drakan-server/<log>. A
+# service has no console: stop it with `sudo systemctl stop drakan-server` (players are told, as with quit); after
+# changing server.ini, `sudo systemctl restart drakan-server`. To run console commands (kick, say, mode, ...) while it
+# runs, set `command-file = commands.txt` in server.ini and append lines as the service user, for example
+#   echo "say Restart in five minutes" | sudo -u drakan tee -a /var/lib/drakan-server/commands.txt
+# The server ignores a command file that is a symbolic link, belongs to another user, or that other users may write.
 
 [Unit]
 Description=Drakan PC dedicated server
@@ -18,16 +28,38 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=drakan
-WorkingDirectory=/opt/drakan-server
-ExecStart=/opt/drakan-server/DrakanServer --config /opt/drakan-server/server.ini
+Group=drakan
+StateDirectory=drakan-server
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/drakan-server
+ExecStart=/opt/drakan-server/DrakanServer --headless --config /opt/drakan-server/server.ini
 Restart=on-failure
 RestartSec=5
 KillSignal=SIGTERM
+UMask=0077
+
+# Hardening: no privileges, read-only system, only the state folder writable, only network sockets.
 NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/opt/drakan-server
 PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/var/lib/drakan-server
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

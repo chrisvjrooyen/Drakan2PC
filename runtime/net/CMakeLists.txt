@@ -48,8 +48,22 @@ if(NOT EMSCRIPTEN)
         target_link_libraries(drakan_net PUBLIC ws2_32)
     endif()
 
+    # The server's admin layer (settings, console commands, the listener), shared by the window, the console and the
+    # tests. The window (Win32 + Direct3D 11 + Dear ImGui) is Windows only; elsewhere the server runs the console.
+    add_library(drakan_server_host STATIC server/ServerHost.cpp server/ServerSettings.cpp server/LocalAddresses.cpp)
+    target_include_directories(drakan_server_host PUBLIC server)
+    target_link_libraries(drakan_server_host PUBLIC drakan_net drakan::common PRIVATE drakan::options)
+
     add_executable(drakan_server server/main.cpp)
-    target_link_libraries(drakan_server PRIVATE drakan_net drakan::options)
+    target_link_libraries(drakan_server PRIVATE drakan_server_host drakan::options)
+    if(WIN32)
+        drakan_component_require(imgui)
+        target_sources(drakan_server PRIVATE server/ServerWindow.cpp server/DrakanServer.rc)
+        target_compile_definitions(drakan_server PRIVATE DRAKAN_SERVER_WINDOW=1)
+        # third_party/fonts: the vendored Gelasio faces (OFL), compressed into sources.
+        target_include_directories(drakan_server PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../third_party/fonts")
+        target_link_libraries(drakan_server PRIVATE drakan::imgui_dx11 d3d11 dxgi)
+    endif()
 endif()
 
 if(DRAKAN_BUILD_RUNTIME_TESTS)
@@ -119,5 +133,12 @@ if(DRAKAN_BUILD_RUNTIME_TESTS)
         add_executable(drakan_netbot tests/netbot.cpp)
         target_link_libraries(drakan_netbot PRIVATE drakan_net drakan::options)
         set_tests_properties(net_udp_smoke_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+        # The admin command layer of drakan_server, and README.txt / server.ini naming every command and setting.
+        add_executable(net_server_host_test tests/server_host_test.cpp)
+        target_link_libraries(net_server_host_test PRIVATE drakan_server_host drakan::options)
+        target_compile_definitions(net_server_host_test PRIVATE
+            DRAKAN_SERVER_INI="${CMAKE_CURRENT_LIST_DIR}/server/server.ini"
+            DRAKAN_SERVER_README="${CMAKE_CURRENT_LIST_DIR}/server/README.txt")
+        add_test(NAME net_server_host_test COMMAND net_server_host_test)
     endif()
 endif()

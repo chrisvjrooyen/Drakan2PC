@@ -1,0 +1,2 @@
+// Windows resources of DrakanServer.exe: the game's icon (pinned in scripts/repository_guard.py), shown by the window.
+1 ICON "../../../ps2recomp/ps2xRuntime/src/res/drakan.ico"

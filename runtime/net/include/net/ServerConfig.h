@@ -20,6 +20,9 @@ struct DedicatedServerConfig {
     bool startCountdownGiven = false;
     std::vector<std::string> mapFiles; // extra multiplayer map / mode definitions (mp_maps.ini format)
     std::string logFile;               // also append the console output here (empty = stdout only)
+    // Admin commands for a server without a console (a service): lines appended to this file are run as console
+    // commands, then the file is emptied (empty = off). Local only: whoever may write the file administers the server.
+    std::string commandFile;
 };
 
 // The defaults of a dedicated server before any setting is applied.

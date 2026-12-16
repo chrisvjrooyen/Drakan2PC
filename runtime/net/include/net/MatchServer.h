@@ -169,6 +169,12 @@ public:
     bool kick(PlayerId target);
     // Change the configuration while in the lobby (broadcast to clients). False otherwise or if invalid.
     bool setConfig(const MatchConfigData& config);
+    // The dedicated server's admin (window or console) changed its settings: the next match plays with `next` (mode,
+    // level, arena, rotation, rules, password, start rules). Lobby only, like setConfig; serverId is kept, and
+    // maxPlayers is raised to the players already connected. False outside the lobby or when the config is invalid.
+    bool applyOptions(const ServerOptions& next);
+    // What the host's results screen buttons do, for the dedicated server's admin. Results phase only.
+    bool resultsChoice(ResultsChoice choice);
     // End the current match early (Playing -> Results).
     void endMatch(uint64_t nowMs);
     // A system chat line to every player (the dedicated server console's `say`, the shutdown notice).

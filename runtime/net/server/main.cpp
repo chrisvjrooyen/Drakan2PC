@@ -1,25 +1,22 @@
-// drakan_server (shipped as DrakanServer.exe): headless dedicated match server for co-op and deathmatch. Runs
-// MatchServer over UdpTransport at a fixed tick. No game, no ISO: it only tracks match state and relays the players'
-// worlds (see docs/reference/netcode.md "Dedicated server"). Settings come from server.ini, then the command line.
-#include "net/MatchServer.h"
+// drakan_server (shipped as DrakanServer.exe / DrakanServer): the dedicated match server for co-op and deathmatch.
+// No game, no ISO: it only tracks match state and relays the players' worlds (see docs/reference/netcode.md "Dedicated
+// server"). Settings come from server.ini, then the command line. Three ways to run it, one command layer (ServerHost):
+//   window    Windows default: settings, players, match controls and a console in one window (ServerWindow.cpp)
+//   console   a terminal that reads the console commands (Linux default; Windows with --console or piped input)
+//   headless  no window and no prompt (--headless): services and scheduled tasks; stdin commands still work when there
+//             is one, and `command-file` takes commands from a file
+#include "ServerHost.h"
+#include "ServerWindow.h"
+
+#include "common/Path.h"
 #include "net/ServerConfig.h"
-#include "net/UdpTransport.h"
 
 #include <atomic>
-#include <chrono>
 #include <csignal>
-#include <cstdarg>
-#include <cstdint>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <ctime>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <memory>
-#include <mutex>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -29,66 +26,63 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace {
 
-std::atomic<bool> g_stop{false};
-std::atomic<bool> g_finished{false}; // main has said goodbye to the players (the console close handler waits for it)
+using drakan::server::ServerHost;
+
+std::atomic<ServerHost*> g_host{nullptr};
+std::atomic<bool> g_finished{false}; // the players were told (the console close handler waits for it)
 
 void onSignal(int) {
-    g_stop = true;
+    if (ServerHost* h = g_host.load())
+        h->requestQuit();
 }
 
 #ifdef _WIN32
 // Closing the console window, logging off or shutting down: Windows ends the process when this returns, so ask the
 // loop to stop and give it a moment to tell the players.
 BOOL WINAPI onConsoleEvent(DWORD type) {
-    g_stop = true;
+    if (ServerHost* h = g_host.load())
+        h->requestQuit();
     if (type == CTRL_CLOSE_EVENT || type == CTRL_LOGOFF_EVENT || type == CTRL_SHUTDOWN_EVENT) {
         for (int i = 0; i < 40 && !g_finished; ++i)
             Sleep(50);
     }
     return TRUE;
 }
+
+// The console was made for this process alone (started from Explorer, not from a terminal).
+bool ownsConsole() {
+    DWORD ids[4];
+    return GetConsoleWindow() != nullptr && GetConsoleProcessList(ids, 4) <= 1;
+}
+
+bool stdinIsTerminal() {
+    const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    return in != nullptr && in != INVALID_HANDLE_VALUE && GetFileType(in) == FILE_TYPE_CHAR;
+}
+#else
+bool stdinIsTerminal() {
+    return isatty(0) != 0;
+}
 #endif
-
-// Console output, copied to the --log file when there is one.
-FILE* g_logFile = nullptr;
-
-void out(const char* fmt, ...) {
-    char buf[2048];
-    va_list ap;
-    va_start(ap, fmt);
-    std::vsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
-    std::fputs(buf, stdout);
-    std::fflush(stdout);
-    if (g_logFile) {
-        std::fputs(buf, g_logFile);
-        std::fflush(g_logFile);
-    }
-}
-
-void err(const char* fmt, ...) {
-    char buf[2048];
-    va_list ap;
-    va_start(ap, fmt);
-    std::vsnprintf(buf, sizeof buf, fmt, ap);
-    va_end(ap);
-    std::fputs(buf, stderr);
-    std::fflush(stderr);
-    if (g_logFile) {
-        std::fputs(buf, g_logFile);
-        std::fflush(g_logFile);
-    }
-}
 
 void usage() {
     std::puts(
-        "usage: DrakanServer [options]\n"
+        "usage: DrakanServer [--window | --console | --headless] [options]\n"
         "Settings are read from server.ini (next to the server, or in the current folder) and then from these\n"
         "options; every option is also a server.ini key without the dashes (port = 47800).\n"
+        "How it runs:\n"
+        "  --window          the server window: settings, players, match controls and a console (Windows; the\n"
+        "                    default when started from Explorer or a terminal)\n"
+        "  --console         the text console in this terminal (the default on Linux and with piped input)\n"
+        "  --headless        no window and no prompt, for services and scheduled tasks; commands still come from\n"
+        "                    piped input and from the command-file setting\n"
+        "Settings:\n"
         "  --config FILE     read this settings file instead of server.ini\n"
         "  --no-config       read no settings file\n"
         "  --port N          UDP port (default 47800; LAN discovery probes 47800..47809)\n"
@@ -101,93 +95,31 @@ void usage() {
         "                    the first level). Deathmatch: a multiplayer map name or id (default the first map\n"
         "                    that fits the mode); it gives the spawn points and pickups\n"
         "  --maps FILE       extra multiplayer map and mode definitions (the mp_maps.ini format); repeatable\n"
-        "  --frag-limit N    kills to win, 0 = none (default 20)\n"
-        "  --time-limit SEC  match length, 0 = none (default 600)\n"
-        "  --auto-start N    start the match once N players joined (default 2, 0 = never)\n"
-        "  --ready-start yes|no  start the match once every player pressed Ready (default yes)\n"
-        "  --start-countdown SEC  countdown before a started match loads (default 5)\n"
-        "  --lobby-countdown SEC  countdown of --auto-start (default 5)\n"
-        "  --results-sec SEC how long the results stay up before the lobby returns (default 15)\n"
         "  --game-mode ID    custom game mode ([mode <id>] of the built-in list or --maps files): scoring,\n"
         "                    teams, friendly fire, capture / hold objectives; also sets the limits it names\n"
-        "  --host-kick       the longest connected player may kick others and choose on the results screen\n"
-        "  --tick-rate HZ    server ticks per second (default 30)\n"
-        "  --profile-hash H  require this disc profile hash (hex, default accept any)\n"
-        "  --mods LIST       mod pack names shown in server lists (comma separated)\n"
+        "  --frag-limit N    kills to win, 0 = none (default 20)\n"
+        "  --time-limit SEC  match length, 0 = none (default 600)\n"
         "  --damage-scale F  multiplier on accepted hit damage (default 3)\n"
         "  --respawn-ms N    respawn delay after a death, 500..60000 (default 3000)\n"
         "  --max-hit-range F melee reach check between the two players, game units (default 900)\n"
-        "  --status-sec N    print the player table (ping, score, team) every N seconds (default 0 = off)\n"
-        "  --log FILE        also append everything the console shows to FILE\n"
-        "  --help\n"
-        "console commands: status | say <text> | kick <id|name> | start | end | help | quit (or Ctrl+C)");
+        "  --ready-start yes|no  start the match once every player pressed Ready (default yes)\n"
+        "  --auto-start N    start the match once N players joined (default 2, 0 = never)\n"
+        "  --lobby-countdown SEC  countdown of --auto-start (default 5)\n"
+        "  --start-countdown SEC  countdown before a started match loads (default 5)\n"
+        "  --results-sec SEC how long the results stay up before the lobby returns (default 15)\n"
+        "  --host-kick       the longest connected player may kick others and choose on the results screen\n"
+        "  --log FILE        also append everything the server log shows to FILE\n"
+        "  --status-sec N    print the player table every N seconds (default 0 = off)\n"
+        "  --command-file FILE  run console commands written to FILE (for a server without a console)\n"
+        "  --tick-rate HZ    server ticks per second (default 30)\n"
+        "  --profile-hash H  require this disc profile hash (hex, default accept any)\n"
+        "  --mods LIST       mod pack names shown in server lists (comma separated)\n"
+        "  --help            this text\n"
+        "Console commands (type `help` in the console, or `help <command>`): status, players, kick, say, start,\n"
+        "end, nextmap, rematch, lobby, restart, mode, level, levels, maps, modes, set, get, save, load, server,\n"
+        "quit. README.txt describes every command and setting.");
 }
 
-const char* phaseText(drakan::net::MatchPhase p) {
-    using drakan::net::MatchPhase;
-    return p == MatchPhase::Lobby     ? "lobby"
-           : p == MatchPhase::Loading ? "loading"
-           : p == MatchPhase::Playing ? "playing"
-                                      : "results";
-}
-
-const char* modeText(drakan::net::MatchMode m) {
-    using drakan::net::MatchMode;
-    return m == MatchMode::Deathmatch ? "deathmatch" : m == MatchMode::Coop ? "co-op" : "team deathmatch";
-}
-
-// The player table of the console `status` command: id, name, team, ready, score, kills / deaths, ping.
-std::string playerTable(const drakan::net::MatchServer& server) {
-    using namespace drakan::net;
-    std::ostringstream o;
-    uint32_t ms = 0;
-    const CountdownKind kind = server.countdown(ms);
-    o << "phase " << phaseText(server.phase()) << ", " << server.players().size() << "/"
-      << static_cast<int>(server.config().maxPlayers) << " players, " << modeText(server.config().mode) << ", level '"
-      << server.config().level << "'";
-    if (!server.config().modeId.empty())
-        o << ", mode " << server.config().modeId;
-    if (server.config().mode == MatchMode::Coop && server.coopAuthority() != kNoPlayer)
-        o << ", world owner " << static_cast<int>(server.coopAuthority());
-    if (kind != CountdownKind::None)
-        o << ", " << (kind == CountdownKind::MatchStart ? "match starts in " : "next match in ") << (ms + 999) / 1000
-          << " s";
-    o << "\n";
-    o << "  id  name                      team  ready  score  k/d      ping\n";
-    const PlayerId host = server.hostPlayer();
-    for (const auto& kv : server.players()) {
-        const ServerPlayer& p = kv.second;
-        char line[160];
-        char team[8];
-        if (p.team == kNoTeam)
-            std::snprintf(team, sizeof team, "-");
-        else
-            std::snprintf(team, sizeof team, "%d", p.team + 1);
-        char ping[16];
-        if (p.pingMs == kPingUnknown)
-            std::snprintf(ping, sizeof ping, "?");
-        else
-            std::snprintf(ping, sizeof ping, "%u ms", p.pingMs);
-        char kd[16];
-        std::snprintf(kd, sizeof kd, "%u/%u", p.kills, p.deaths);
-        std::snprintf(line, sizeof line, "  %-3u %-25s %-5s %-6s %-6d %-8s %s%s\n", p.id, p.name.c_str(), team,
-                      p.ready ? "yes" : "no", p.score, kd, ping, p.id == host ? "  (host)" : "");
-        o << line;
-    }
-    return o.str();
-}
-
-bool readFile(const std::filesystem::path& path, std::string& text) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in)
-        return false;
-    std::stringstream ss;
-    ss << in.rdbuf();
-    text = ss.str();
-    return true;
-}
-
-// The settings file to read when --config names none: server.ini in the current folder, else next to the server.
 std::filesystem::path defaultConfigPath(const char* argv0) {
     std::error_code ec;
     if (std::filesystem::is_regular_file("server.ini", ec))
@@ -200,27 +132,34 @@ std::filesystem::path defaultConfigPath(const char* argv0) {
     return {};
 }
 
-std::string wallClock() {
-    const std::time_t t = std::time(nullptr);
-    char buf[32];
-    std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", std::localtime(&t));
-    return buf;
-}
+enum class Ui { Default, Window, Console, Headless };
 
 } // namespace
 
 int main(int argc, char** argv) {
-    using namespace drakan::net;
+    using namespace drakan::server;
 
-    // The command line as key / value pairs; --config, --no-config and --help are handled here.
     std::vector<std::pair<std::string, std::string>> cli;
     std::string configPath;
     bool noConfig = false;
+    Ui ui = Ui::Default;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--help" || a == "-h" || a == "/?") {
             usage();
             return 0;
+        }
+        if (a == "--window" || a == "--gui") {
+            ui = Ui::Window;
+            continue;
+        }
+        if (a == "--console") {
+            ui = Ui::Console;
+            continue;
+        }
+        if (a == "--headless") {
+            ui = Ui::Headless;
+            continue;
         }
         if (a.size() < 3 || a.compare(0, 2, "--") != 0) {
             std::fprintf(stderr, "unexpected argument '%s' (options start with --; --help lists them)\n", a.c_str());
@@ -231,7 +170,7 @@ int main(int argc, char** argv) {
             noConfig = true;
             continue;
         }
-        if (serverSettingIsSwitch(key)) {
+        if (drakan::net::serverSettingIsSwitch(key)) {
             cli.emplace_back(key, "yes");
             continue;
         }
@@ -245,105 +184,61 @@ int main(int argc, char** argv) {
             cli.emplace_back(key, argv[++i]);
     }
 
-    DedicatedServerConfig cfg = defaultDedicatedServerConfig();
-    std::vector<std::string> startupNotes;
+    if (ui == Ui::Default)
+        ui = serverWindowAvailable() && stdinIsTerminal() ? Ui::Window : Ui::Console;
+    if (ui == Ui::Window && !serverWindowAvailable()) {
+        std::fprintf(stderr, "the server window is in the Windows build only; use --console or --headless\n");
+        return 2;
+    }
+
+    // Never destroyed: the detached stdin reader below may still use it while the process exits.
+    ServerHost& host = *new ServerHost;
+    bool echo = true;
+#ifdef _WIN32
+    // Started from Explorer: the console Windows made for us would sit behind the window (or show for a service), so
+    // close it. Started from a terminal, the terminal keeps showing the log.
+    if ((ui == Ui::Window || ui == Ui::Headless) && ownsConsole()) {
+        FreeConsole();
+        echo = false;
+    }
+#endif
+    host.setEchoToStdout(echo);
+
+    // Settings file, then the command line.
+    bool settingsOk = true;
     if (!noConfig) {
         const std::filesystem::path path =
             configPath.empty() ? defaultConfigPath(argc > 0 ? argv[0] : nullptr) : std::filesystem::path(configPath);
         if (!path.empty()) {
-            std::string text;
-            if (!readFile(path, text)) {
-                std::fprintf(stderr, "cannot read the settings file %s\n", path.string().c_str());
-                return 2;
-            }
             std::vector<std::string> errors;
-            if (!applyServerConfigText(cfg, text, path.string(), errors)) {
+            if (!host.loadSettingsFile(drakan::common::utf8FromPath(path), errors)) {
                 for (const std::string& e : errors)
-                    std::fprintf(stderr, "%s\n", e.c_str());
-                return 2;
+                    host.log(LogLine::Error, e);
+                if (ui != Ui::Window)
+                    return 2;
+                settingsOk = false;
+                host.setConfigPath(drakan::common::utf8FromPath(path));
+            } else {
+                host.log(LogLine::Info, "drakan_server: settings from " + drakan::common::utf8FromPath(path));
             }
-            startupNotes.push_back("settings from " + path.string());
+        } else if (ui == Ui::Window) {
+            // Save writes a server.ini next to the server.
+            const std::filesystem::path beside =
+                argc > 0 ? std::filesystem::path(argv[0]).parent_path() / "server.ini" : "server.ini";
+            host.setConfigPath(drakan::common::utf8FromPath(beside));
         }
     }
     for (const auto& [key, value] : cli) {
+        drakan::net::DedicatedServerConfig scratch = drakan::net::defaultDedicatedServerConfig();
         std::string error;
-        if (!applyServerSetting(cfg, key, value, error)) {
+        if (!drakan::net::applyServerSetting(scratch, key, value, error) || !host.settings().set(key, value, error)) {
             std::fprintf(stderr, "--%s: %s\n", key.c_str(), error.c_str());
             usage();
             return 2;
         }
     }
 
-    if (!cfg.logFile.empty()) {
-        g_logFile = std::fopen(cfg.logFile.c_str(), "ab");
-        if (!g_logFile) {
-            std::fprintf(stderr, "cannot open the log file %s\n", cfg.logFile.c_str());
-            return 2;
-        }
-        std::fprintf(g_logFile, "---- DrakanServer started %s\n", wallClock().c_str());
-    }
-    for (const std::string& n : startupNotes)
-        out("drakan_server: %s\n", n.c_str());
-
-    std::vector<MapDefinitions> extraMaps;
-    for (const std::string& f : cfg.mapFiles) {
-        MapDefinitions m;
-        m.origin = f;
-        if (!readFile(f, m.text)) {
-            err("cannot read the maps file %s\n", f.c_str());
-            return 2;
-        }
-        extraMaps.push_back(std::move(m));
-    }
-    {
-        std::vector<std::string> notes;
-        std::string error;
-        const bool ok = finalizeServerConfig(cfg, extraMaps, notes, error);
-        for (const std::string& n : notes)
-            out("drakan_server: %s\n", n.c_str());
-        if (!ok) {
-            err("drakan_server: %s\n", error.c_str());
-            return 2;
-        }
-    }
-    ServerOptions& opt = cfg.options;
-    opt.tickRateHz = static_cast<uint8_t>(cfg.tickRate);
-    opt.serverId = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count() ^
-                                         static_cast<uint64_t>(std::time(nullptr)));
-
-    UdpTransport transport;
-    const uint16_t port = cfg.port ? cfg.port : basePort();
-    if (!transport.available()) {
-        err("cannot start networking on this PC\n");
-        return 1;
-    }
-    if (!transport.setBindAddress(cfg.bindAddress)) {
-        err("bad bind address '%s' (an IPv4 address such as 192.168.1.10)\n", cfg.bindAddress.c_str());
-        return 2;
-    }
-    if (!transport.listen(port)) {
-        err("cannot listen on UDP port %u%s%s (another server running?)\n", port, cfg.bindAddress.empty() ? "" : " of ",
-            cfg.bindAddress.c_str());
-        return 1;
-    }
-
-    const auto start = std::chrono::steady_clock::now();
-    const auto elapsedMs = [&] {
-        return static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
-    };
-
-    MatchServer server(transport, opt);
-    transport.setQueryResponder([&server](const std::vector<uint8_t>& req) { return server.answerQuery(req); });
-    server.onLog = [&](const std::string& line) {
-        out("[%8.3f] %s\n", static_cast<double>(elapsedMs()) / 1000.0, line.c_str());
-    };
-    out("drakan_server: protocol v%u, UDP %s%s%u, %s, max %u players, tick %u Hz%s%s\n", kProtocolVersion,
-        cfg.bindAddress.empty() ? "port " : cfg.bindAddress.c_str(), cfg.bindAddress.empty() ? "" : ":",
-        transport.localPort(), modeText(opt.config.mode), opt.config.maxPlayers, cfg.tickRate,
-        opt.password.empty() ? "" : ", password", opt.startWhenAllReady ? ", starts when everyone is ready" : "");
-    out("drakan_server: type `help` for the console commands, `quit` or Ctrl+C to stop\n");
-
+    g_host = &host;
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
 #ifdef SIGBREAK
@@ -353,131 +248,36 @@ int main(int argc, char** argv) {
     SetConsoleCtrlHandler(onConsoleEvent, TRUE);
 #endif
 
-    // Console: lines from stdin, handled on the server thread (the MatchServer is not thread safe). The reader is
-    // detached and may still sit in getline() when main returns, so the queue it fills is shared ownership, not a local
-    // of main.
-    struct ConsoleQueue {
-        std::mutex m;
-        std::vector<std::string> lines;
-    };
-    const auto console = std::make_shared<ConsoleQueue>();
-    std::thread consoleThread([console] {
+    if (ui == Ui::Window) {
+        if (settingsOk)
+            host.startServer();
+        else
+            host.log(LogLine::Error, "fix the settings and press Start");
+        const int code = runServerWindow(host);
+        g_finished = true;
+        return code;
+    }
+
+    if (!host.startServer())
+        return host.exitCode();
+
+    // Console lines from stdin, run on the server thread (post()). The reader is detached and may still sit in
+    // getline() when main returns; it only touches the host through post(), and the host outlives it only until exit.
+    if (ui == Ui::Console)
+        host.log(LogLine::Info, "drakan_server: type `help` for the console commands, `quit` or Ctrl+C to stop");
+    std::thread([&host] {
         std::string line;
-        while (!g_stop && std::getline(std::cin, line)) {
+        while (!host.quitRequested() && std::getline(std::cin, line)) {
             // A console fed from Windows (a pipe, some SSH clients) ends lines with CR LF; the Linux build keeps the
             // CR.
             while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
                 line.pop_back();
-            std::lock_guard<std::mutex> l(console->m);
-            console->lines.push_back(line);
+            host.post(line);
         }
-    });
-    consoleThread.detach();
-    const auto say = [&](const std::string& text) { out("%s", text.c_str()); };
-    const auto handleConsole = [&](const std::string& line) {
-        std::istringstream in(line);
-        std::string cmd;
-        in >> cmd;
-        std::string rest;
-        std::getline(in >> std::ws, rest);
-        if (cmd == "status" || cmd == "players") {
-            say(playerTable(server));
-        } else if (cmd == "say") {
-            if (rest.empty())
-                say("usage: say <text>\n");
-            else
-                server.announce(rest.substr(0, kMaxChatLength));
-        } else if (cmd == "kick") {
-            if (rest.empty()) {
-                say("usage: kick <id|name>\n");
-                return;
-            }
-            PlayerId target = kNoPlayer;
-            char* end = nullptr;
-            const unsigned long id = std::strtoul(rest.c_str(), &end, 10);
-            if (end != rest.c_str() && *end == '\0') {
-                target = static_cast<PlayerId>(id);
-            } else {
-                for (const auto& kv : server.players())
-                    if (kv.second.name == rest)
-                        target = kv.first;
-            }
-            say(server.kick(target) ? "kicked player " + std::to_string(target) + "\n"
-                                    : "no such player '" + rest + "'\n");
-        } else if (cmd == "start") {
-            say(server.startMatch(elapsedMs()) ? "starting\n"
-                                               : "cannot start (not in the lobby, or nobody connected)\n");
-        } else if (cmd == "end") {
-            server.endMatch(elapsedMs());
-        } else if (cmd == "lobby") {
-            say("the results screen's Back to lobby is the host's button; use `end` and wait for the results timer\n");
-        } else if (cmd == "quit" || cmd == "exit" || cmd == "stop") {
-            g_stop = true;
-        } else if (cmd == "help" || cmd == "?") {
-            say("commands: status | say <text> | kick <id|name> | start | end | quit\n");
-        } else if (!cmd.empty()) {
-            say("unknown command '" + cmd + "' (help)\n");
-        }
-    };
-    uint64_t lastStatusPrintMs = 0;
-    int lastCountdownSec = -1;
-    CountdownKind lastCountdownKind = CountdownKind::None;
+    }).detach();
 
-    const auto period = std::chrono::microseconds(1000000 / cfg.tickRate);
-    auto next = std::chrono::steady_clock::now();
-    while (!g_stop) {
-        server.tick(elapsedMs());
-        {
-            std::vector<std::string> lines;
-            {
-                std::lock_guard<std::mutex> l(console->m);
-                lines.swap(console->lines);
-            }
-            for (const std::string& l : lines)
-                handleConsole(l);
-        }
-        { // countdowns: one console line per second while the match start / the next match counts down
-            uint32_t ms = 0;
-            const CountdownKind kind = server.countdown(ms);
-            const int sec = kind == CountdownKind::None ? -1 : static_cast<int>((ms + 999) / 1000);
-            if (kind != lastCountdownKind || sec != lastCountdownSec) {
-                if (kind != CountdownKind::None)
-                    out("[%8.3f] %s in %d s\n", static_cast<double>(elapsedMs()) / 1000.0,
-                        kind == CountdownKind::MatchStart ? "match starts" : "next match (lobby)", sec);
-                lastCountdownKind = kind;
-                lastCountdownSec = sec;
-            }
-        }
-        if (cfg.statusSec > 0 && elapsedMs() - lastStatusPrintMs >= cfg.statusSec * 1000ull &&
-            !server.players().empty()) {
-            lastStatusPrintMs = elapsedMs();
-            say(playerTable(server));
-        }
-        next += period;
-        const auto now = std::chrono::steady_clock::now();
-        if (next < now)
-            next = now; // fell behind; do not burst
-        std::this_thread::sleep_until(next);
-    }
-
-    // Shutdown: tell the players (a chat line, then the transport's disconnect) instead of leaving them to time out.
-    out("drakan_server: shutting down\n");
-    if (!server.players().empty()) {
-        server.announce("The server is shutting down");
-        const uint64_t until = elapsedMs() + 300;
-        while (elapsedMs() < until) {
-            server.tick(elapsedMs());
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
-    }
-    const size_t dropped = server.disconnectAll();
-    if (dropped)
-        out("drakan_server: disconnected %zu player(s)\n", dropped);
-    if (g_logFile) {
-        std::fprintf(g_logFile, "---- DrakanServer stopped %s\n", wallClock().c_str());
-        std::fclose(g_logFile);
-        g_logFile = nullptr;
-    }
+    host.run();
     g_finished = true;
+    g_host = nullptr;
     return 0;
 }

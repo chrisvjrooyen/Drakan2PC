@@ -1,0 +1,387 @@
+// The dedicated server's admin layer (runtime/net/server: ServerHost, ServerSettings): the command table, every
+// setting through set / get, server.ini save keeping comments, the docs naming every command and setting, and the
+// commands against a live match over the loopback transport (kick, say, mode / level for the next match, results
+// buttons, server stop / start). The window posts these same command lines, so this covers it too.
+#include "TestUtil.h"
+
+#include "ServerHost.h"
+#include "ServerSettings.h"
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <string>
+
+using namespace drakan::net;
+using namespace drakan::net::test;
+using namespace drakan::server;
+
+namespace {
+
+std::string readText(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+// The log lines of `host` after `seq` (advances it), as one text.
+std::string newLog(ServerHost& host, uint64_t& seq, bool* error = nullptr) {
+    std::string out;
+    for (const LogLine& l : host.logSince(seq)) {
+        seq = l.seq;
+        out += l.text + "\n";
+        if (error && l.kind == LogLine::Error)
+            *error = true;
+    }
+    return out;
+}
+
+void commandTable() {
+    std::set<std::string> words;
+    for (const CommandInfo& c : serverCommands()) {
+        CHECK(*c.name && *c.usage && *c.summary && *c.details && *c.example);
+        CHECK(std::string(c.usage).rfind(c.name, 0) == 0); // the usage starts with the command
+        CHECK(words.insert(c.name).second);
+        CHECK(findCommand(c.name) == &c);
+        std::istringstream aliases(c.aliases);
+        std::string a;
+        while (aliases >> a) {
+            CHECK(words.insert(a).second); // no alias names two commands
+            CHECK(findCommand(a) == &c);
+        }
+        // The example parses to this command.
+        const std::vector<std::string> ex = splitCommandLine(c.example);
+        CHECK(!ex.empty() && findCommand(ex[0]) == &c);
+    }
+    CHECK(!findCommand("frobnicate"));
+
+    ServerHost host;
+    host.setEchoToStdout(false);
+    uint64_t seq = 0;
+    for (const CommandInfo& c : serverCommands()) {
+        host.execute(std::string("help ") + c.name);
+        bool error = false;
+        const std::string out = newLog(host, seq, &error);
+        CHECK(!error && out.find(c.usage) != std::string::npos);
+    }
+    host.execute("help");
+    {
+        const std::string out = newLog(host, seq);
+        for (const CommandInfo& c : serverCommands())
+            CHECK(out.find(c.usage) != std::string::npos);
+    }
+    bool error = false;
+    host.execute("frobnicate now");
+    CHECK(newLog(host, seq, &error).find("help") != std::string::npos && error);
+    // Commands that need a running server say so instead of failing silently.
+    for (const char* cmd : {"players", "kick 1", "say hi", "start", "end", "nextmap", "rematch", "lobby", "restart"}) {
+        error = false;
+        host.execute(cmd);
+        const std::string out = newLog(host, seq, &error);
+        CHECK(error && out.find("server start") != std::string::npos);
+    }
+    host.execute("status");
+    CHECK(newLog(host, seq).find("stopped") != std::string::npos);
+    for (const char* cmd : {"levels", "maps", "modes", "get", "mode", "level", "server"}) {
+        error = false;
+        host.execute(cmd);
+        CHECK(!newLog(host, seq, &error).empty() && !error);
+    }
+    host.execute("quit");
+    CHECK(host.quitRequested());
+}
+
+void splitting() {
+    const auto w = splitCommandLine("kick \"Big Bob\"  too \"much \\\"lag\\\"\" \"\"");
+    CHECK(w.size() == 5 && w[1] == "Big Bob" && w[2] == "too" && w[3] == "much \"lag\"" && w[4].empty());
+    CHECK(splitCommandLine("   ").empty());
+}
+
+void settingsTable() {
+    std::set<std::string> keys;
+    for (const SettingInfo& s : serverSettings()) {
+        CHECK(*s.key && *s.label && *s.group && *s.help);
+        CHECK(keys.insert(s.key).second);
+        CHECK(findSetting(s.key) == &s);
+        // The default is a value the server accepts.
+        DedicatedServerConfig cfg = defaultDedicatedServerConfig();
+        std::string error;
+        CHECK(applyServerSetting(cfg, s.key, s.defaultValue, error));
+    }
+    CHECK(findSetting("MAX_PLAYERS") && std::string(findSetting("--max-players")->key) == "max-players");
+
+    // set / get through the console for every setting: back to its default, then the reply names when it applies.
+    ServerHost host;
+    host.setEchoToStdout(false);
+    uint64_t seq = 0;
+    for (const SettingInfo& s : serverSettings()) {
+        host.execute(std::string("get ") + s.key);
+        bool error = false;
+        CHECK(newLog(host, seq, &error).find(s.key) != std::string::npos && !error);
+        if (s.kind == SettingKind::File)
+            continue; // a file the test does not have
+        host.execute(std::string("set ") + s.key + " \"" + s.defaultValue + "\"");
+        const std::string out = newLog(host, seq, &error);
+        CHECK(!error && (out.find("takes effect") != std::string::npos || out.find("in effect") != std::string::npos));
+    }
+    bool error = false;
+    host.execute("set max-players 40");
+    CHECK(newLog(host, seq, &error).find("not changed") != std::string::npos && error);
+    CHECK(host.settings().get("max-players") == "8");
+    host.execute("set nonsense 1");
+    error = false;
+    newLog(host, seq, &error);
+    CHECK(error);
+    // mode: a custom mode id needs a fitting map; co-op refuses a multiplayer map.
+    host.execute("mode coop 2A");
+    CHECK(host.settings().get("mode") == "coop" && host.settings().get("level") == "2A");
+    error = false;
+    host.execute("mode coop Surdana Meadow");
+    newLog(host, seq, &error);
+    CHECK(error && host.settings().get("level") == "2A");
+    host.execute("mode dm");
+    CHECK(host.settings().get("mode") == "dm" && host.settings().get("level").empty());
+    host.execute("set password \"\"");
+    CHECK(host.settings().get("password").empty());
+}
+
+void saveKeepsComments() {
+    const std::string shipped = readText(DRAKAN_SERVER_INI);
+    CHECK(!shipped.empty());
+    ServerSettings s;
+    std::vector<std::string> errors;
+    CHECK(s.loadText(shipped, "server.ini", errors));
+    std::string error;
+    CHECK(s.set("name", "  Spaced Name  ", error));
+    CHECK(s.set("max-players", "6", error));
+    CHECK(s.set("maps", "a.ini, b pack.ini", error));
+    CHECK(s.set("command-file", "commands.txt", error));
+    const std::string saved = s.saveText(shipped);
+    // Every comment line of the shipped file is still there.
+    std::istringstream in(shipped);
+    std::string line;
+    while (std::getline(in, line))
+        if (!line.empty() && line[0] == '#')
+            CHECK(saved.find(line) != std::string::npos);
+    CHECK(saved.find("max-players = 6") != std::string::npos);
+    CHECK(saved.find("name = \"  Spaced Name  \"") != std::string::npos);
+    ServerSettings back;
+    CHECK(back.loadText(saved, "saved", errors));
+    for (const SettingInfo& info : serverSettings())
+        CHECK(back.get(info.key) == s.get(info.key));
+    CHECK(back.mapFiles().size() == 2 && back.mapFiles()[1] == "b pack.ini");
+    // No file yet: a commented file of every setting that loads back.
+    const std::string fresh = s.saveText("");
+    ServerSettings again;
+    CHECK(again.loadText(fresh, "fresh", errors));
+    for (const SettingInfo& info : serverSettings()) {
+        CHECK(fresh.find(std::string(info.key) + " =") != std::string::npos);
+        CHECK(again.get(info.key) == s.get(info.key));
+    }
+    CHECK(s.set("name", "two\nlines", error) == false);
+}
+
+// README.txt (shipped in the release zip) and server.ini name every command and setting, so the docs cannot drift.
+void docsCoverEverything() {
+    const std::string readme = readText(DRAKAN_SERVER_README);
+    const std::string ini = readText(DRAKAN_SERVER_INI);
+    CHECK(!readme.empty() && !ini.empty());
+    for (const CommandInfo& c : serverCommands()) {
+        if (readme.find(c.usage) == std::string::npos)
+            std::fprintf(stderr, "README.txt does not show the command '%s'\n", c.usage);
+        CHECK(readme.find(c.usage) != std::string::npos);
+    }
+    for (const SettingInfo& s : serverSettings()) {
+        const std::string key = s.key;
+        if (readme.find(key + " ") == std::string::npos)
+            std::fprintf(stderr, "README.txt does not describe the setting '%s'\n", s.key);
+        CHECK(readme.find(key + " ") != std::string::npos);
+        CHECK(ini.find("\n" + key + " =") != std::string::npos);
+    }
+    CHECK(readme.find("--headless") != std::string::npos && readme.find("--console") != std::string::npos);
+}
+
+struct LiveRig {
+    LoopbackNetwork net;
+    uint64_t now = 1000;
+    ServerHost host;
+    std::vector<std::unique_ptr<LoopbackTransport>> clientTransports;
+    std::vector<std::unique_ptr<MatchClient>> clients;
+    uint64_t seq = 0;
+
+    LiveRig() {
+        host.setEchoToStdout(false);
+        host.setClock([this] { return now; });
+        host.setTransportFactory([this] { return std::unique_ptr<Transport>(net.createTransport()); });
+    }
+    MatchClient& add(const std::string& name) {
+        ClientOptions co;
+        co.name = name;
+        clientTransports.push_back(net.createTransport());
+        clients.push_back(std::make_unique<MatchClient>(*clientTransports.back(), co));
+        CHECK(clients.back()->connect("127.0.0.1", 47800, now));
+        return *clients.back();
+    }
+    void run(uint32_t ms) {
+        for (uint32_t t = 0; t < ms; t += 10) {
+            now += 10;
+            net.advance(10);
+            host.pump();
+            for (auto& c : clients)
+                c->tick(now);
+            host.pump();
+        }
+    }
+    std::string log() { return newLog(host, seq); }
+};
+
+void liveCommands() {
+    LiveRig rig;
+    std::string error;
+    CHECK(rig.host.settings().set("port", "47800", error));
+    CHECK(rig.host.settings().set("level", "Surdana Meadow", error));
+    CHECK(rig.host.settings().set("auto-start", "0", error));
+    CHECK(rig.host.settings().set("ready-start", "no", error));
+    CHECK(rig.host.settings().set("start-countdown", "0", error));
+    CHECK(rig.host.settings().set("results-sec", "30", error));
+    CHECK(rig.host.startServer());
+    MatchClient& a = rig.add("Alpha");
+    MatchClient& b = rig.add("Bravo");
+    rig.run(400);
+    CHECK(a.connected() && b.connected());
+    rig.log();
+
+    rig.host.post("players");
+    rig.run(20);
+    std::string out = rig.log();
+    CHECK(out.find("Alpha") != std::string::npos && out.find("(host)") != std::string::npos);
+    rig.host.post("status");
+    rig.run(20);
+    out = rig.log();
+    CHECK(out.find("phase lobby") != std::string::npos && out.find("2/") != std::string::npos);
+    CHECK(rig.host.snapshot().players.size() == 2 && rig.host.snapshot().phase == "lobby");
+
+    // say reaches the players
+    collect(a);
+    rig.host.post("say \"Hello  there\"");
+    rig.run(100);
+    bool heard = false;
+    for (const ClientEvent& e : collect(a))
+        if (const Chat* c = std::get_if<Chat>(&e))
+            heard = heard || c->text == "Hello  there";
+    CHECK(heard);
+
+    // Next match settings: in the lobby they apply at once and reach the clients.
+    rig.host.post("set frag-limit 7");
+    rig.run(100);
+    CHECK(rig.host.matchServer()->config().fragLimit == 7 && b.config().fragLimit == 7);
+    rig.host.post("mode tdm");
+    rig.run(100);
+    CHECK(rig.host.matchServer()->config().mode == MatchMode::TeamDeathmatch);
+    rig.host.post("nextmap");
+    rig.run(100);
+    const std::string firstMap = rig.host.matchServer()->config().level;
+    CHECK(rig.host.settings().get("level") == firstMap);
+
+    // During a match they wait for the lobby.
+    rig.host.post("start");
+    rig.run(200);
+    a.sendLoadDone();
+    b.sendLoadDone();
+    rig.run(300);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Playing);
+    rig.host.post("set frag-limit 9");
+    rig.run(50);
+    CHECK(rig.log().find("when the current match is over") != std::string::npos);
+    CHECK(rig.host.matchServer()->config().fragLimit == 7 && rig.host.snapshot().changesWaiting);
+    rig.host.post("end");
+    rig.run(200);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Results);
+    rig.host.post("lobby");
+    rig.run(200);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Lobby);
+    CHECK(rig.host.matchServer()->config().fragLimit == 9 && !rig.host.snapshot().changesWaiting);
+
+    // Results: rematch starts again.
+    rig.host.post("restart");
+    rig.run(200);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Loading);
+    a.sendLoadDone();
+    b.sendLoadDone();
+    rig.run(300);
+    rig.host.post("restart"); // during a match: ends it and starts the same map again
+    rig.run(300);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Loading);
+
+    // An id past the player range does not wrap around to another player (257 is not player 1).
+    rig.host.post("kick 257");
+    rig.run(20);
+    CHECK(rig.log().find("no such player") != std::string::npos && rig.host.matchServer()->players().size() == 2);
+
+    // The command file: its lines run like typed commands, then it is emptied.
+    {
+        // A folder only this user may write (the server refuses a file others could change).
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "drakan_server_host_test";
+        std::filesystem::create_directories(dir);
+        std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace);
+        const std::string path = (dir / "commands.txt").string();
+        std::remove(path.c_str());
+        CHECK(rig.host.settings().set("command-file", path, error));
+        std::ofstream(path) << "# a comment\nsay from the file\n";
+        rig.run(1100);
+        out = rig.log();
+        CHECK(out.find("(command file) say from the file") != std::string::npos);
+        CHECK(out.find("said: from the file") != std::string::npos);
+        std::ifstream left(path);
+        CHECK(!left.good());
+        CHECK(rig.host.settings().set("command-file", "", error));
+    }
+
+    // kick with a reason: everybody is told, the player is gone.
+    collect(a);
+    rig.host.post("kick bravo lag test");
+    rig.run(1500);
+    out = rig.log();
+    CHECK(out.find("kicked player") != std::string::npos);
+    CHECK(b.state() == ClientState::Rejected || !b.connected());
+    CHECK(rig.host.matchServer()->players().size() == 1);
+    bool told = false;
+    for (const ClientEvent& e : collect(a))
+        if (const Chat* c = std::get_if<Chat>(&e))
+            told = told || c->text.find("lag test") != std::string::npos;
+    CHECK(told);
+    rig.host.post("kick nobody");
+    rig.run(20);
+    CHECK(rig.log().find("no such player") != std::string::npos);
+
+    // server stop tells the player; start opens it again.
+    rig.host.post("server stop");
+    rig.run(100);
+    CHECK(!rig.host.listening());
+    CHECK(rig.host.snapshot().phase == "stopped");
+    rig.run(500);
+    CHECK(!a.connected());
+    rig.host.post("server start");
+    rig.run(50);
+    CHECK(rig.host.listening());
+    // Restart settings wait for a restart.
+    rig.host.post("set port 47801");
+    rig.run(20);
+    CHECK(rig.log().find("server restart") != std::string::npos && rig.host.snapshot().restartNeeded);
+}
+
+} // namespace
+
+int main() {
+    commandTable();
+    splitting();
+    settingsTable();
+    saveKeepsComments();
+    docsCoverEverything();
+    liveCommands();
+    std::puts("server_host_test: ok");
+    return 0;
+}

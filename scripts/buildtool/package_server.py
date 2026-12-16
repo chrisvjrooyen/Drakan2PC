@@ -9,7 +9,8 @@ the static C++ runtime (the exe runs without a Visual C++ redistributable; on Li
 so only glibc 2.35 or newer is needed), checks that it starts, and writes DrakanServer-win64.zip on Windows or
 DrakanServer-linux-x64.zip on Linux with:
 
-    DrakanServer/DrakanServer.exe   the server (the drakan_server target, renamed; DrakanServer on Linux, mode 755)
+    DrakanServer/DrakanServer.exe   the server (the drakan_server target, renamed; with its window on Windows, one
+                                    static exe; DrakanServer on Linux, console and --headless only, mode 755)
     DrakanServer/server.ini         commented default settings (runtime/net/server/server.ini)
     DrakanServer/README.txt         how to run it and join it (runtime/net/server/README.txt)
     DrakanServer/LICENSE.txt        GPL-3.0

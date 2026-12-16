@@ -1938,4 +1938,48 @@ void MatchServer::onPickupClaim(ServerPlayer& p, const std::vector<uint8_t>& dat
                       : ", back in " + std::to_string(backSec) + " s"));
 }
 
+// Dedicated server admin: new settings for the next match (lobby only). The vote of a finished match is dropped; teams
+// are placed for the new mode when the match loads (fixTeams).
+bool MatchServer::applyOptions(const ServerOptions& next) {
+    if (phase_ != MatchPhase::Lobby)
+        return false;
+    MatchConfigData c = next.config;
+    c.maxPlayers = std::max<uint8_t>(c.maxPlayers, static_cast<uint8_t>(players_.size()));
+    if (!configValid(c))
+        return false;
+    const ServerOptions old = options_;
+    options_ = next;
+    options_.serverId = old.serverId;
+    options_.config = old.config; // setConfig compares against and broadcasts the change
+    if (!setConfig(c)) {
+        options_ = old;
+        return false;
+    }
+    voteCands_.clear();
+    votes_.clear();
+    return true;
+}
+
+bool MatchServer::resultsChoice(ResultsChoice choice) {
+    if (phase_ != MatchPhase::Results)
+        return false;
+    switch (choice) {
+        case ResultsChoice::BackToLobby:
+            log("results: back to the lobby (admin)");
+            leaveResults(true);
+            return true;
+        case ResultsChoice::NextMap:
+            log("results: next map (admin)");
+            if (!leaveResults(true))
+                advanceMap();
+            break;
+        case ResultsChoice::Rematch:
+            log("results: rematch (admin)");
+            returnToLobby(true);
+            break;
+    }
+    startMatch(now_);
+    return true;
+}
+
 } // namespace drakan::net

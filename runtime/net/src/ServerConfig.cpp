@@ -100,7 +100,7 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
             "level",        "maps",         "frag-limit", "time-limit",    "auto-start",  "tick-rate",
             "profile-hash", "damage-scale", "respawn-ms", "max-hit-range", "game-mode",   "start-countdown",
             "results-sec",  "status-sec",   "log",        "mods",          "ready-start", "lobby-countdown",
-            "host-kick"};
+            "host-kick",    "command-file"};
         for (const char* k : kKnown)
             if (key == k)
                 return true;
@@ -199,6 +199,8 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
         cfg.statusSec = static_cast<unsigned>(v);
     } else if (key == "log") {
         cfg.logFile = value;
+    } else if (key == "command-file") {
+        cfg.commandFile = value;
     } else if (key == "mods") {
         if (value.size() > kMaxModsLength)
             return bad("at most " + std::to_string(kMaxModsLength) + " characters");
