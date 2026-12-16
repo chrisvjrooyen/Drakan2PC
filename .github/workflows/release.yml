@@ -3,6 +3,7 @@ name: Release
 # Builds DrakanPC-Setup.exe (and the zip builder kit) from the tagged commit and publishes them as a GitHub Release,
 # then attaches the Drakan Editor and Save Editor builds of the same commit (editor-release.yml).
 # Both contain source, build scripts and build tools only; the game is built on the player's PC from their own disc.
+# DrakanServer-win64.zip, the dedicated multiplayer server, is built here too: it needs no disc and holds no game data.
 on:
   push:
     tags: ['v*']
@@ -110,12 +111,16 @@ jobs:
           cmake --preset runtime-check "-DFETCHCONTENT_SOURCE_DIR_RAYLIB=$kit/deps/raylib"
           cmake --build --preset runtime-check --parallel 4
           Pop-Location
+      # The dedicated server (runtime/net, no disc, no game data): DrakanServer.exe with server.ini and a README.
+      - name: Build the dedicated server
+        run: python scripts/buildtool/package_server.py --release-tag "$env:TAG" --output-directory build/release
       - name: Stage release files
         shell: pwsh
         run: |
           $out = New-Item -ItemType Directory -Force build/publish
           Copy-Item (Get-ChildItem build/release -Filter 'DrakanPC-Setup-*.exe' | Select-Object -First 1).FullName (Join-Path $out 'DrakanPC-Setup.exe')
           Copy-Item (Get-ChildItem build/release -Filter 'DrakanPC-Builder-*.zip' | Select-Object -First 1).FullName (Join-Path $out 'DrakanPC-Builder.zip')
+          Copy-Item build/release/DrakanServer-win64.zip (Join-Path $out 'DrakanServer-win64.zip')
           Get-ChildItem $out -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } |
             Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
       # Gate: nothing Windows Defender flags is published. The multi-engine VirusTotal scan runs after publishing

@@ -1,7 +1,8 @@
 name: Release scan
 
-# Scans every download of a Drakan PC release (the Setup and builder zip, the editor and save editor builds) with
-# VirusTotal and appends the per-file verdicts and report links to the release notes as a "VirusTotal scan" section.
+# Scans every download of a Drakan PC release (the Setup and builder zip, the dedicated server zip, the editor and
+# save editor builds) with VirusTotal and appends the per-file verdicts and report links to the release notes as a
+# "VirusTotal scan" section.
 # A rerun replaces that section instead of stacking copies.
 #
 #  - release.yml calls this after the game and editor assets are attached.
