@@ -90,6 +90,7 @@ std::atomic<bool> g_installed{false}, g_scanWanted{false};
 std::atomic<uint32_t> g_fire{0};      // exit handle to fire at the next tick
 std::atomic<int64_t> g_fireIndex{-1}; // exit index to fire at the next tick
 std::atomic<uint64_t> g_framesInLevel{0};
+uint64_t g_probeFrames = 0; // the probe's own count: g_framesInLevel, or only frames the player controls (inControl)
 std::atomic<bool> g_loading{false};
 PS2Runtime::RecompiledFunction g_origTick = nullptr;
 uint32_t g_scanTicks = 0, g_playerRef = 0;
@@ -109,6 +110,8 @@ struct Probe {
     std::vector<std::string> steps; // index or level name, one per level change (comma separated in the env var)
     size_t next = 0;
     uint32_t after = 600;
+    bool inControl = false; // DRAKAN_LEVELCHANGE_IN_CONTROL=1: `after` counts only frames the player controls (an
+                            // opening scene, like Surdana's on a New Game, does not count)
 } g_probe;
 
 // Destination names. Property 0 is a level-local string id: 0x80000 + the id of a string of the level's own XDB (the
@@ -885,6 +888,7 @@ void onLevelEvent(const drakan_lifecycle::Event& e) {
         drakan_ws::setCurrentLevel({}); // the loading screen is laid out like any other
         g_loading = true;
         g_framesInLevel = 0;
+        g_probeFrames = 0;
         std::lock_guard<std::mutex> l(g_m);
         g_exits.clear();
     } else if (e.kind == drakan_lifecycle::Kind::AfterLevelLoad) {
@@ -919,6 +923,8 @@ void hookTick(uint8_t* rdram, R5900Context* c, PS2Runtime* rt) {
         const bool live = Ram::ok(eng, 0x4b8) && r.u32(eng + drakan_layout::engine::kControlledActor) != 0;
         if (live) {
             ++g_framesInLevel;
+            if (!g_probe.inControl || drakan_pause::gameplayFresh())
+                ++g_probeFrames;
             {
                 const uint32_t gp = r.u32(eng + drakan_layout::engine::kControlledActor);
                 const float px = f32(r, gp + 0x14), pz = f32(r, gp + 0x1c);
@@ -980,7 +986,7 @@ void hookTick(uint8_t* rdram, R5900Context* c, PS2Runtime* rt) {
                 if (static_cast<size_t>(idx) < g_exits.size())
                     h = g_exits[static_cast<size_t>(idx)].handle;
             }
-            if (!h && g_probe.armed && g_framesInLevel >= g_probe.after && g_probe.next < g_probe.steps.size() &&
+            if (!h && g_probe.armed && g_probeFrames >= g_probe.after && g_probe.next < g_probe.steps.size() &&
                 !drakan_game::isDiscCutsceneLevel(g_currentLevel)) {
                 scan(rdram, c, rt);
                 std::vector<ExitInfo> list = exits();
@@ -1114,6 +1120,7 @@ void install(PS2Runtime& rt) {
             from = comma + 1;
         }
         g_probe.armed = !g_probe.steps.empty();
+        g_probe.inControl = std::getenv("DRAKAN_LEVELCHANGE_IN_CONTROL") != nullptr;
     }
     g_installed = true;
     std::fprintf(stderr, "[levelchange] installed%s\n", g_probe.armed ? " (probe armed)" : "");
