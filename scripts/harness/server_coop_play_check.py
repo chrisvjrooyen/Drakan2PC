@@ -8,7 +8,8 @@
 
 chars        The server allows Rynn and the Monk only. Alpha starts with the Northmen Archer chosen (not allowed): the
              lobby puts it back to Rynn, its Character row cycles Rynn and Monk only, Alpha picks the Monk, Bravo sees
-             Alpha's ghost as the Monk in the match.
+             Alpha's ghost as the Monk in the match. Bravo stands on Alpha's start spot (on its ghost) and walks off it
+             (COOPPLAY_B_ENV=DRAKAN_GHOST_SOLID=1 shows the old behaviour: the ghost holds Bravo in place).
 levelchange  Alpha (the world owner) takes Surdana's exit to the City of the Damned, Bravo follows, Alpha quick saves
              there: the upload holds the City's save and Surdana's level state, the server keeps it as a City save,
              `saves launch` + `restart`: Alpha loads it, Bravo starts the City.
@@ -19,13 +20,14 @@ ownerleaves  `saves launch` + `restart`, and Alpha's game is killed as soon as t
 
 Games join as the Multiplayer menu does (DRAKAN_NET_JOIN) from private play folders (build/coopplay-a / -b) with empty
 private cards. Output: build/harness/<name>/ (server.log, a/ and b/ with stdout_1.log, recipe.txt, screenshots). Exit
-status 0 when every check of every case passed.
+status 0 when every check of every case passed. COOPPLAY_B_ENV="NAME=V;NAME=V" adds environment for Bravo's game.
 """
 
 from __future__ import annotations
 
 import argparse
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -195,21 +197,37 @@ def case_chars(a: argparse.Namespace) -> dict[str, bool]:
             alpha += [f"{3400 + 1500 * i} key tap RIGHT", f"{4400 + 1500 * i} shot a_lobby_right{i}"]
         alpha += ["0 sync play 60", "4000 shot a_match", "12000 quit", ""]
         r.start_game("a", NL.join(alpha), {"DRAKAN_COOP_CHARACTER": "e88"})
-        # Co-op players start on one spot (and the level's opening holds them a moment): Bravo is placed beside it.
+        # Co-op players start on one spot: Bravo first walks off it under its own control (a ghost standing on the
+        # local player used to hold it in place), then is placed beside Alpha for the pictures.
         bravo = [
             "clock milliseconds",
             "0 sync play 60",
+            "2500 place 447966.16 171307.61 344206.03",  # Alpha's start spot: the two stand on one spot
             "3000 dump b_in_match",
-            "3200 place 450761.94 171700.00 340435.75",
+            "3100 shot b_stacked",
+            "3200 key down W",
+            "6200 key up W",
+            "6700 dump b_walked",
+            "6800 place 447966.16 171307.61 344256.03",  # 50 units beside Alpha: still passing through, still drawn
+            "7800 shot b_overlap_beside",
+            "8000 place 450761.94 171700.00 340435.75",
         ]
         bravo += [
-            "6500 shot b_sees_alpha",
-            "7000 place 450761.94 171700.00 339785.75",
-            "9500 shot b_sees_alpha2",
-            "12000 quit",
+            "9500 shot b_sees_alpha",
+            "10000 place 450761.94 171700.00 339785.75",
+            "12500 shot b_sees_alpha2",
+            "15000 quit",
             "",
         ]
-        r.start_game("b", NL.join(bravo))
+        r.start_game(
+            "b",
+            NL.join(bravo),
+            {
+                "DRAKAN_GHOST_LOG": "1",
+                "DRAKAN_PLAYTEST_HOLD": "10",
+                **dict(e.split("=", 1) for e in os.environ.get("COOPPLAY_B_ENV", "").split(";") if e),
+            },
+        )
         wait_for(lambda: r.game("a"), r"screenshot a_lobby_right3", 90)  # Alpha's lobby steps
         r.say("start")
         r.check("the match plays", wait_for(r.srv, r"phase -> playing", 120))
@@ -225,6 +243,10 @@ def case_chars(a: argparse.Namespace) -> dict[str, bool]:
     r.check("Alpha is told in its chat", "chat (system): That character is not allowed on this server" in ta)
     r.check("the lobby cycles Monk, Rynn, Monk only", picks[-3:] == [0x16BF, 0, 0x16BF])
     r.check("the Northmen Archer (0xe88) is never offered", 0xE88 not in picks)
+    start, walked = dump_pos(tb, "b_in_match"), dump_pos(tb, "b_walked")
+    print(f"Bravo on the shared start {start}, after 3 s of W {walked}")
+    r.check("Bravo stands on Alpha's ghost", "overlaps: passes through the local player" in tb)
+    r.check("Bravo walks off the shared start spot", start and walked and math.dist(start, walked) > 150)
     r.check("Bravo shows Alpha's ghost as a stand-in (not Rynn)", re.search(r"\[ghost\] id \d+ stand-in", tb))
     r.check("both games exited cleanly", all("[in] script quit" in r.game(k) for k in "ab"))
     return r.checks

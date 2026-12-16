@@ -87,12 +87,14 @@ struct Ghost {
     world::ChannelPose rawLower, rawUpper;
     bool localVisual = false; // render-only local body: cell membership is scoped to world rendering
     bool invisible = false;
+    bool passThrough = false; // overlaps the local player: out of the collision cells except while a world renders
 };
 
 std::atomic<bool> g_enabled{false};
 bool g_debugKeys = false; // DRAKAN_GHOST=1 / mirror: F9, F10 and the F1 controls
 std::mutex g_m;
 std::vector<Ghost> g_ghosts;
+
 int g_nextId = 1;
 std::atomic<bool> g_busy{false};
 bool g_log = false, g_hold = true;
@@ -131,6 +133,24 @@ uint32_t g_shadowedBody = 0;
 PS2Runtime::RecompiledFunction g_renderWorld = nullptr;
 PS2Runtime::RecompiledFunction g_endWorld = nullptr;
 uint32_t g_localWorldBody = 0, g_localWorldReturn = 0;
+// Remote players' ghosts standing on the local player (two co-op players start on one spot): a ghost in the collision
+// cells is a solid actor, so two stacked players held each other in place and neither could move. While they overlap
+// the ghost stays out of the cells during simulation and is filed only while the engine renders a world (like the
+// cosmetic local body), so it is still drawn. Written by writeGhostTransforms, read by hookRenderWorld; any ghost
+// removal clears it (eraseGhost) so a freed actor is never filed.
+constexpr size_t kMaxPassThrough = 8;
+std::array<std::atomic<uint32_t>, kMaxPassThrough> g_passRender{};
+constexpr float kPassEnter = 64.0f, kPassLeave = 96.0f, kPassHeight = 200.0f;
+
+void clearPassRender() {
+    for (auto& h : g_passRender)
+        h.store(0);
+}
+template <class It>
+void eraseGhost(It it) {
+    clearPassRender();
+    g_ghosts.erase(it);
+}
 bool g_localEnabled = false;
 int g_localId = 0;
 unsigned g_localRetry = 0;
@@ -443,7 +463,7 @@ void spawnStage2(uint8_t* rdram, R5900Context* c, PS2Runtime*) {
     } else {
         std::fprintf(stderr, "[ghost] spawn id %d failed (v0=%x)\n", g_flight.ghostId, actor);
         if (it != g_ghosts.end())
-            g_ghosts.erase(it);
+            eraseGhost(it);
     }
     g_flight.actor = actor;
     const uint32_t sk = guest::isHeapPtr(actor) ? guest::read32(rdram, actor + world::skel::kHandleSkeleton) : 0;
@@ -845,7 +865,8 @@ void refileHandle(drakan_input::IGuest& guest, uint32_t ctx, uint32_t h) {
 
 // Collision and visibility share cell membership. Expose the cosmetic body to those lists only while the engine
 // renders a world, allowing its normal material / skinning / culling preparation without a gameplay collider.
-void localRenderCell(uint8_t* ram, R5900Context* c, PS2Runtime* rt, uint32_t body, bool insert) {
+void localRenderCell(uint8_t* ram, R5900Context* c, PS2Runtime* rt, uint32_t body, bool insert,
+                     uint32_t cellSource = 0) {
     if (!guest::isHeapPtr(body) || guest::read32(ram, body) != guestAddress(kHandleVtable))
         return;
     const uint32_t ctx = guest::read32(ram, guestAddress(kContextPtr));
@@ -859,7 +880,7 @@ void localRenderCell(uint8_t* ram, R5900Context* c, PS2Runtime* rt, uint32_t bod
     e.runtime = rt;
     if (insert) {
         const auto& view = drakan_local_character::g_view;
-        const uint32_t source = view.poseSource ? view.poseSource : view.controller;
+        const uint32_t source = cellSource ? cellSource : view.poseSource ? view.poseSource : view.controller;
         if (!guest::isHeapPtr(source))
             return;
         guest::write32(ram, body + 0x7c, guest::read32(ram, source + 0x7c));
@@ -905,7 +926,22 @@ void hookRenderWorld(uint8_t* ram, R5900Context* c, PS2Runtime* rt) {
             localRenderCell(ram, c, rt, g_localWorldBody, true);
         }
     }
+    // Pass-through ghosts (on the local player) are filed in the local player's cell for this world render only.
+    uint32_t passed[kMaxPassThrough] = {};
+    const uint32_t ctxNow = guest::read32(ram, guestAddress(kContextPtr));
+    const uint32_t me =
+        guest::isHeapPtr(ctxNow) ? guest::read32(ram, ctxNow + drakan_layout::engine::kControlledActor) : 0;
+    if (c->pc == guestAddress(0x139010u) && guest::isHeapPtr(me))
+        for (size_t i = 0; i < kMaxPassThrough; ++i)
+            if (const uint32_t h = g_passRender[i].load();
+                h && static_cast<int32_t>(guest::read32(ram, h + 0x7c)) == -1) {
+                localRenderCell(ram, c, rt, h, true, me);
+                passed[i] = h;
+            }
     g_renderWorld(ram, c, rt);
+    for (const uint32_t h : passed)
+        if (h)
+            localRenderCell(ram, c, rt, h, false);
     if (g_localWorldBody && c->pc == g_localWorldReturn) {
         localRenderCell(ram, c, rt, g_localWorldBody, false);
         g_localWorldBody = 0;
@@ -1016,6 +1052,7 @@ void applyPose(Ghost& g, const world::PlayerPose& p) {
 void clearLocalCharacterView() {
     drakan_local_character::g_view = {};
     g_localWorldBody = g_localWorldReturn = 0;
+    clearPassRender();
     g_localDrawn = 0;
     g_shadowedBody = 0;
 }
@@ -1684,7 +1721,7 @@ void forgetDeadGhosts(drakan_input::IGuest& guest, uint32_t ctx) {
             std::fprintf(stderr, "[ghost] id %d (%x) is gone (destroyed or level change)\n", g.info.id, h);
             if (g.info.id == g_localId)
                 resetLocalCharacter(); // pose reading may already be unavailable during Quit to Title
-            g_ghosts.erase(g_ghosts.begin() + static_cast<long>(i));
+            eraseGhost(g_ghosts.begin() + static_cast<long>(i));
             continue;
         }
         ++i;
@@ -1698,7 +1735,7 @@ void destroyRequestedGhosts(drakan_input::IGuest& guest, uint32_t ctx) {
         if (g.destroyRequested && !g.info.handle && (!g_busy.load() || g_flight.ghostId != g.info.id)) {
             if (g.info.id == g_localId)
                 resetLocalCharacter();
-            g_ghosts.erase(g_ghosts.begin() + static_cast<long>(i));
+            eraseGhost(g_ghosts.begin() + static_cast<long>(i));
             continue;
         }
         if (g.destroyRequested && g.info.handle) {
@@ -1715,7 +1752,7 @@ void destroyRequestedGhosts(drakan_input::IGuest& guest, uint32_t ctx) {
             std::fprintf(stderr, "[ghost] destroy id %d handle %x queued\n", g.info.id, g.info.handle);
             if (g.info.id == g_localId)
                 resetLocalCharacter();
-            g_ghosts.erase(g_ghosts.begin() + static_cast<long>(i));
+            eraseGhost(g_ghosts.begin() + static_cast<long>(i));
             continue;
         }
         ++i;
@@ -1844,7 +1881,28 @@ void logGhostReadback(drakan_input::IGuest& guest, uint32_t ctx, float engineDt)
 
 // Writes each live ghost's transform, keeps a near remote body at full detail and a cosmetic local body out of the
 // collision cells.
+// A remote player's ghost overlaps the local player (on the ground plane, with hysteresis): see g_passRender.
+// DRAKAN_GHOST_SOLID=1 turns this off (test aid: the before case of server_coop_play_check.py --case chars).
+bool overlapsLocalPlayer(drakan_input::IGuest& guest, uint32_t ctx, Ghost& g) {
+    static const bool solid = std::getenv("DRAKAN_GHOST_SOLID") != nullptr;
+    const uint32_t me = guest.read32(ctx + drakan_layout::engine::kControlledActor);
+    if (solid || !guest::isHeapPtr(me) || me == g.info.handle) {
+        g.passThrough = false;
+        return false;
+    }
+    const float dx = g.target.pos[0] - guest.readF(me + 0x14), dy = g.target.pos[1] - guest.readF(me + 0x18),
+                dz = g.target.pos[2] - guest.readF(me + 0x1c);
+    const float d = std::sqrt(dx * dx + dz * dz);
+    const bool was = g.passThrough;
+    g.passThrough = std::fabs(dy) < kPassHeight && d < (was ? kPassLeave : kPassEnter);
+    if (g.passThrough != was && g_log)
+        std::fprintf(stderr, "[ghost] id %d %s the local player (%.0f units)\n", g.info.id,
+                     g.passThrough ? "overlaps: passes through" : "left: solid again", static_cast<double>(d));
+    return g.passThrough;
+}
+
 void writeGhostTransforms(drakan_input::IGuest& guest, uint32_t ctx) {
+    size_t passCount = 0;
     // Transforms (the spawn's own transform is applied by the factory, so only live ghosts here).
     for (Ghost& g : g_ghosts)
         if ((g.hasTransform || g.hold || g.pinned) && g.info.handle) {
@@ -1885,11 +1943,28 @@ void writeGhostTransforms(drakan_input::IGuest& guest, uint32_t ctx) {
                             guest.call(drakan_input::GuestCall(remove).arg(world + adjust).arg(g.info.handle));
                     }
                     guest.write32(g.info.handle + 0x7c, 0xffffffffu);
+                } else if (g.info.remotePlayer && overlapsLocalPlayer(guest, ctx, g)) {
+                    // Out of the cells while it stands on the local player (see g_passRender).
+                    const uint32_t world = guest.read32(ctx + 0x31c);
+                    const uint32_t vt = guest::isHeapPtr(world) ? guest.read32(world + 0x24b4) : 0;
+                    if (guest::isHeapPtr(vt) && (guest.read32(g.info.handle + 0x104) & 0x10000000u)) {
+                        const uint32_t remove = guest.read32(vt + 0x84);
+                        const int16_t adjust = static_cast<int16_t>(guest.read16(vt + 0x80));
+                        if (guest::isHeapPtr(remove))
+                            guest.call(drakan_input::GuestCall(remove).arg(world + adjust).arg(g.info.handle));
+                    }
+                    guest.write32(g.info.handle + 0x7c, 0xffffffffu);
+                    g.sectorValid = false; // filed again by updateSector once they part
+                    if (passCount < kMaxPassThrough)
+                        g_passRender[passCount++].store(g.info.handle);
                 } else if (g_sectorUpdate) {
                     updateSector(guest, ctx, g);
                 }
             }
         }
+    if (!g_busy.load()) // (while a spawn is in flight the cells were left alone, and so is the list)
+        for (size_t i = passCount; i < kMaxPassThrough; ++i)
+            g_passRender[i].store(0);
 }
 
 // One spawn at a time: the first ghost without a body gets one, through the factory call g_t1 (the spawn flight).
@@ -1910,7 +1985,7 @@ void spawnNextGhost(drakan_input::IGuest& guest, uint32_t ctx) {
     if (const char* why = notReadyReason()) { // queued before the world was ready (or a load started since)
         g_spawnFailures.fetch_add(1);
         std::fprintf(stderr, "[ghost] spawn of id %d refused: %s\n", want->info.id, why);
-        g_ghosts.erase(g_ghosts.begin() + (want - g_ghosts.data()));
+        eraseGhost(g_ghosts.begin() + (want - g_ghosts.data()));
         return;
     }
     const uint32_t player = guest.read32(ctx + drakan_layout::engine::kControlledActor);
@@ -1925,7 +2000,7 @@ void spawnNextGhost(drakan_input::IGuest& guest, uint32_t ctx) {
     if (playerClass != kRynnClass && playerClass != kDragonClass) {
         std::fprintf(stderr, "[ghost] spawn refused: the controlled actor is not Rynn (class 0x10009)\n");
         g_spawnFailures.fetch_add(1);
-        g_ghosts.erase(g_ghosts.begin() + (want - g_ghosts.data()));
+        eraseGhost(g_ghosts.begin() + (want - g_ghosts.data()));
         return;
     }
     // SYSTEM's database index (the high half of every record / clip id) differs per level (0x2 in Surdana, 0x4 in
@@ -1936,7 +2011,7 @@ void spawnNextGhost(drakan_input::IGuest& guest, uint32_t ctx) {
         if (res == 0xffffu) {
             std::fprintf(stderr, "[ghost] spawn refused: Rynn's record is not in this level's database\n");
             g_spawnFailures.fetch_add(1);
-            g_ghosts.erase(g_ghosts.begin() + (want - g_ghosts.data()));
+            eraseGhost(g_ghosts.begin() + (want - g_ghosts.data()));
             return;
         }
     }
@@ -1975,7 +2050,7 @@ void spawnNextGhost(drakan_input::IGuest& guest, uint32_t ctx) {
             std::fprintf(stderr, "[ghost] spawn of id %d: record %x of character %x is not in this level's database\n",
                          want->info.id, rec, want->character);
             g_spawnFailures.fetch_add(1);
-            g_ghosts.erase(g_ghosts.begin() + (want - g_ghosts.data()));
+            eraseGhost(g_ghosts.begin() + (want - g_ghosts.data()));
             return;
         }
     }
