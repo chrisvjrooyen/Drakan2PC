@@ -32,6 +32,9 @@ bool g_rewrite = false; // the campaign's New Game path rewrite is armed (not wh
 std::string g_playtestStart; // editor Play replaces the intro with this level
 bool g_mpRedirect = false;   // a multiplayer launch holds its own file redirect: no campaign rewrite meanwhile
 std::filesystem::path g_baseCard;
+bool g_serverCard = false; // useServerCard(): the co-op server card instead of the game's own card
+constexpr const char* kServerCardSuffix = "_coop.server";
+std::atomic<bool> g_serverCardInUse{false};
 std::atomic<bool> g_spells{true};      // the current game has spells (updated with g_index, under g_m)
 std::atomic<bool> g_treasure{true};    // the current game deals out gold and trinkets (likewise)
 std::atomic<bool> g_goldCounter{true}; // the current game shows Rynn's gold amount (likewise)
@@ -118,13 +121,18 @@ void applyCard() {
     if (g_baseCard.empty())
         return;
     std::filesystem::path root = g_baseCard;
+    std::string leaf = g_baseCard.filename().string();
+    if (leaf.empty())
+        leaf = "mc0";
     if (const Campaign* c = cur()) {
-        std::string leaf = g_baseCard.filename().string();
-        if (leaf.empty())
-            leaf = "mc0";
-        root = g_baseCard.parent_path() / (leaf + "_" + c->saves);
-        // The options (audio, controller) are the player's, not the game's: a new campaign card starts from the same
-        // settings folder instead of the defaults.
+        leaf += "_" + c->saves;
+        root = g_baseCard.parent_path() / leaf;
+    }
+    if (g_serverCard)
+        root = g_baseCard.parent_path() / (leaf + kServerCardSuffix);
+    if (root != g_baseCard) {
+        // The options (audio, controller) are the player's, not the game's: a new campaign card (or server card) starts
+        // from the same settings folder instead of the defaults.
         namespace fs = std::filesystem;
         std::error_code ec;
         const std::string settings = std::string(drakan_region::build().saveId) + "Settings";
@@ -308,6 +316,19 @@ bool select(int cardIndex) {
         std::fprintf(stderr, "[game] switched to %s\n", cur() ? cur()->id.c_str() : "d2");
     }
     return true;
+}
+
+void useServerCard(bool on) {
+    std::lock_guard<std::mutex> l(g_m);
+    if (g_serverCard == on)
+        return;
+    g_serverCard = on;
+    g_serverCardInUse.store(on);
+    applyCard();
+}
+
+bool serverCardInUse() {
+    return g_serverCardInUse.load();
 }
 
 void redirect(const std::string& from, const std::string& to) {

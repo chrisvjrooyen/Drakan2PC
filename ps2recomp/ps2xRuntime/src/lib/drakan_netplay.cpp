@@ -6,6 +6,7 @@
 #include "drakan_arena.h"
 #include "drakan_coop.h"
 #include "drakan_coop_character.h"
+#include "drakan_coop_saves.h"
 #include "drakan_ghost.h"
 #include "drakan_levelchange.h"
 #include "drakan_lifecycle.h"
@@ -313,6 +314,13 @@ std::string levelNameForHash(uint32_t hash) {
     return {};
 }
 
+// Every level title this game knows: the disc's and the mod layer's (a co-op save may name only these).
+std::vector<std::string> knownLevels() {
+    std::vector<std::string> out(std::begin(kDiscLevels), std::end(kDiscLevels));
+    out.insert(out.end(), g_extraLevels.begin(), g_extraLevels.end());
+    return out;
+}
+
 bool levelInstalled(const std::string& levelOrMap) {
     std::string level = levelOrMap;
     if (const drakan::net::ArenaDef* arena = drakan_arena::findMap(levelOrMap))
@@ -613,8 +621,9 @@ public:
                 wasConnected_ = connected;
             }
             pumpArenaWorld(now, connected);
+            pumpSaves(connected);
             if (connected)
-                pumpMatchPhase();
+                pumpMatchPhase(now);
             pumpHitClaims(connected);
             pumpCoop(connected);
             pumpCharacter(connected);
@@ -858,8 +867,80 @@ private:
                                                    : otherwise;
     }
 
+    // ---- co-op saves kept by a dedicated server (drakan_coop_saves.h): the world owner uploads its slot saves and
+    // takes the save a launched match starts from. Never when hosting (the save is already ours) or for a shortcut.
+    bool worldOwner(bool connected) const {
+        return connected && !server_ && !legacy_ && client_.config().mode == drakan::net::MatchMode::Coop &&
+               client_.isCoopAuthority();
+    }
+
+    void pumpSaves(bool connected) {
+        using namespace drakan::net;
+        const MatchPhase phase = client_.phase();
+        if (phase != savePhase_) {
+            if (phase == MatchPhase::Lobby || phase == MatchPhase::Loading) { // a new match: a save may come again
+                saveDecided_ = false;
+                saveWaitSinceMs_ = 0;
+                drakan_coop_saves::dropLaunchSave();
+            }
+            savePhase_ = phase;
+        }
+        const bool owner = worldOwner(connected);
+        drakan_coop_saves::setUploading(owner && phase == MatchPhase::Playing);
+        drakan_coop_saves::Upload up;
+        if (owner && phase == MatchPhase::Playing && drakan_coop_saves::takeUpload(knownLevels(), up))
+            netLog("co-op save of '%s' (%s, %zu bytes): %s", up.level.c_str(), up.label.c_str(), up.blob.size(),
+                   client_.uploadSave(up.level, up.label, up.blob) ? "uploading to the server" : "not sent");
+        MatchClient::ReceivedSave rs;
+        if (!client_.takeReceivedSave(rs))
+            return;
+        bool launched = false;
+        {
+            std::lock_guard<std::mutex> l(g_launchM);
+            launched = g_launchDone;
+        }
+        // Only the save of a match about to start, for the world owner, once: anything else is dropped unread.
+        if (!owner || launched || saveDecided_ || (phase != MatchPhase::Loading && phase != MatchPhase::Playing)) {
+            netLog("a save from the server was dropped (%s)",
+                   !owner ? "not the co-op world owner" : "the match was already started");
+            return;
+        }
+        saveDecided_ = true;
+        std::string err;
+        if (drakan_coop_saves::acceptLaunchSave(rs.data, client_.config().level, knownLevels(), err)) {
+            netLog("the match starts from the server's save '%s' of '%s' (%zu bytes)", rs.label.c_str(),
+                   rs.level.c_str(), rs.data.size());
+        } else {
+            netLog("the server's save was refused: %s; New Game instead", err.c_str());
+            addChat(0, "", err + ". The match starts from its level instead.");
+        }
+    }
+
+    // The world owner waits a moment at a co-op launch on a dedicated server: the save a launched match starts from
+    // follows the phase change (a tick later, then 16 KiB a tick). True while waiting.
+    bool waitingForSave(uint64_t now) {
+        constexpr uint64_t kSaveGraceMs = 1500, kSaveArrivalMs = 60000;
+        if (saveDecided_ || !worldOwner(true))
+            return false;
+        {
+            std::lock_guard<std::mutex> l(g_launchM);
+            if (g_launchDone)
+                return false;
+        }
+        if (saveWaitSinceMs_ == 0) {
+            saveWaitSinceMs_ = now;
+            netLog("co-op world owner: waiting a moment for a save from the server");
+        }
+        const uint64_t waited = now - saveWaitSinceMs_;
+        if (waited < kSaveGraceMs || (client_.receivingSave() && waited < kSaveArrivalMs))
+            return true;
+        saveDecided_ = true;
+        netLog("no save from the server: New Game");
+        return false;
+    }
+
     // ---- match phase: level launch and LoadDone (connected only)
-    void pumpMatchPhase() {
+    void pumpMatchPhase(uint64_t now) {
         using namespace drakan::net;
         if (client_.phase() != lastPhase_) {
             netLog("phase -> %d (match level '%s')", static_cast<int>(client_.phase()), client_.config().level.c_str());
@@ -870,7 +951,8 @@ private:
             if (client_.phase() == MatchPhase::Loading)
                 g_levelHash.store(0);
         }
-        if (!legacy_ && (client_.phase() == MatchPhase::Loading || client_.phase() == MatchPhase::Playing))
+        if (!legacy_ && (client_.phase() == MatchPhase::Loading || client_.phase() == MatchPhase::Playing) &&
+            !waitingForSave(now))
             requestLaunch(client_.config().level, client_.config().mode != MatchMode::Coop, client_.config().campaign);
         // LoadDone only once our own level is up (a New Game from the title needs the intro and the load first).
         if (client_.phase() == MatchPhase::Loading && !loadDoneSent_ && g_levelHash.load() != 0)
@@ -1308,6 +1390,9 @@ private:
     uint64_t lastSend_ = 0, lastConnectTry_ = 0, lastStats_ = 0;
     uint64_t statSnapshots_ = 0, statSent_ = 0;
     drakan::net::MatchPhase lastPhase_ = drakan::net::MatchPhase::Lobby;
+    drakan::net::MatchPhase savePhase_ = drakan::net::MatchPhase::Lobby;
+    bool saveDecided_ = false;     // this match's launch knows whether it loads a save from the server
+    uint64_t saveWaitSinceMs_ = 0; // when the world owner began to wait for one
     bool loadDoneSent_ = false;
     bool nextMatchNeedsTitle_ = false;
     bool charSent_ = false;
@@ -1359,6 +1444,8 @@ void endSession(drakan::net::MatchClient& client, drakan::net::MatchServer* serv
         g_lcOut.clear();
     }
     setRedirect("");
+    drakan_coop_saves::setUploading(false);
+    drakan_coop_saves::dropLaunchSave();
     {
         std::lock_guard<std::mutex> l(g_launchM);
         g_launchPending = false;
@@ -1833,26 +1920,52 @@ bool lanScanning() {
     return g_lanScanning.load();
 }
 
-bool takeLaunchRequest(std::string& level) {
+bool takeLaunchRequest(std::string& level, int& loadSlot) {
+    loadSlot = 0;
+    // Out of the session that used it, the server card goes: the player's own saves again.
+    if (!g_inSession.load() && drakan_game::serverCardInUse()) {
+        drakan_game::useServerCard(false);
+        drakan_coop_saves::dropLaunchSave();
+    }
     // Co-op: play the server's campaign. Switching the game (redirect, memory card folder, menu skin) is what the
     // title's game card does; it happens here, on the title's thread, before the New Game.
     int game = -1;
+    bool direct = false;
     {
         std::lock_guard<std::mutex> l(g_launchM);
         if (!g_launchPending)
             return false;
-        if (!g_launchDirect)
+        direct = g_launchDirect;
+        if (!direct)
             game = campaignGameIndex(g_launchCampaign);
     }
     if (game >= 0 && game != drakan_game::currentIndex()) {
         netLog("co-op campaign of the server: switching to game %d", game);
         drakan_game::select(game);
     }
+    // A co-op save the server sent (the world owner only): the server card, the save written into its slot.
+    const bool fromSave = !direct && drakan_coop_saves::haveLaunchSave();
+    drakan_game::useServerCard(fromSave);
+    if (fromSave) {
+        std::string err;
+        loadSlot = drakan_coop_saves::installLaunchSave(err);
+        if (loadSlot == 0) {
+            netLog("the server's save could not be put on the card (%s): New Game instead", err.c_str());
+            drakan_game::useServerCard(false);
+        }
+    }
     std::lock_guard<std::mutex> l(g_launchM);
     if (!g_launchPending)
         return false;
     g_launchPending = false;
     level = g_launchLevel;
+    if (loadSlot != 0) {
+        // The save loads its own level by its real name: no file redirect, no intro to skip.
+        g_launchTaps.store(false);
+        setRedirect("");
+        netLog("launch: loading the server's save of '%s' (slot %d of the server card)", level.c_str(), loadSlot);
+        return true;
+    }
     g_launchTaps.store(!g_launchDirect); // a direct map launch has no intro to skip
     setRedirect(level, g_launchDirect);
     return true;
@@ -1973,6 +2086,7 @@ void install(PS2Runtime& rt) {
             g_levelHash.store(fnv32(g_levelName));
     });
     drakan_lifecycle::subscribe(Kind::BeforeSaveWrite, [](const drakan_lifecycle::Event&) { forgetGhosts(); });
+    drakan_coop_saves::install(); // a co-op world owner's slot saves go to a dedicated server that keeps them
     drakan_lifecycle::subscribe(Kind::AfterLevelLoad, [](const drakan_lifecycle::Event& e) {
         if (!e.ok || e.level.empty())
             return;
@@ -2066,6 +2180,23 @@ void install(PS2Runtime& rt) {
         cmd.name = g_name;
         cmd.flag = true; // legacy: no launch, retries the connection
         g_inSession.store(true);
+        pushCmd(std::move(cmd));
+    } else if (const char* join = std::getenv("DRAKAN_NET_JOIN"); join && *join) {
+        // Test aid: the join the Multiplayer menu makes (one try, the title launches every match the server starts),
+        // for a dedicated server the harness runs.
+        std::fprintf(stderr, "[netplay] DRAKAN_NET_JOIN: joining %s as the menu does, name '%s'\n", join,
+                     g_name.c_str());
+        Cmd cmd;
+        cmd.kind = Cmd::Join;
+        cmd.addr = join;
+        cmd.name = g_name;
+        cmd.flag = false;
+        g_inSession.store(true);
+        {
+            std::lock_guard<std::mutex> l(g_stM);
+            g_state.inSession = true;
+            g_state.conn = Conn::Connecting;
+        }
         pushCmd(std::move(cmd));
     }
 #endif

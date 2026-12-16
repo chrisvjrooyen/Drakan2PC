@@ -79,6 +79,12 @@ bool offerInitialChoice();
 std::string choiceSetting(bool* fromEnv = nullptr);
 // Switches game by its card index: redirect, memory card folder, menu skin. False when there is no such game.
 bool select(int index);
+// The server card: while on, the memory card folder is `<card of the current game>_coop.server` (`mc0_coop.server`,
+// `mc0_ootf_coop.server`), where a co-op save a dedicated server sent is written and loaded (drakan_coop_saves.h), so
+// the player's own saves are never touched. A save folder suffix cannot contain a dot, so no campaign card can be that
+// folder. The options folder is copied from the player's card the first time. Title thread (as select()).
+void useServerCard(bool on);
+bool serverCardInUse();
 // A level load redirect request from the multiplayer layer: empty `from` or `to` clears it and restores the campaign
 // redirect of the current game. Use this in place of calling the file layer directly.
 void redirect(const std::string& from, const std::string& to);

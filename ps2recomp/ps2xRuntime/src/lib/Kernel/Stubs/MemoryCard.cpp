@@ -198,7 +198,8 @@ std::string normalizeGuestMcPathLocked(int32_t port, std::string path) {
     }
 
     for (const std::string& part : splitMcPathComponents(path)) {
-        if (part.empty() || part == ".") {
+        // A drive or stream name ("C:", "x:y") would take the host path off the card when joined to its root.
+        if (part.empty() || part == "." || part.find(':') != std::string::npos) {
             continue;
         }
 

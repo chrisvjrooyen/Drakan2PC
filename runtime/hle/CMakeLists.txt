@@ -17,6 +17,7 @@ add_library(drakan_hle STATIC
     src/CampaignSoundSwaps.cpp
     src/ModPack.cpp
     src/SaveBackup.cpp
+    src/SaveBundle.cpp
     src/SaveRecord.cpp
     src/SaveUpgrade.cpp
     src/SoundService.cpp)
@@ -49,6 +50,9 @@ if(DRAKAN_BUILD_RUNTIME_TESTS)
     add_executable(save_upgrade_test tests/save_upgrade_test.cpp)
     target_link_libraries(save_upgrade_test PRIVATE drakan_hle drakan::options)
     add_test(NAME save_upgrade_test COMMAND save_upgrade_test)
+    add_executable(save_bundle_test tests/save_bundle_test.cpp)
+    target_link_libraries(save_bundle_test PRIVATE drakan_hle drakan::options)
+    add_test(NAME save_bundle_test COMMAND save_bundle_test)
     add_executable(save_backup_test tests/save_backup_test.cpp)
     target_link_libraries(save_backup_test PRIVATE drakan_hle drakan::options)
     drakan_enable_asserts(save_backup_test)

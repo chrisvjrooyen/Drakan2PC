@@ -1002,6 +1002,12 @@ void titleExecute(RecompGuest& g, uint32_t active, int id) {
                 }
                 return titleFinish(gameui::Outcome::Confirmed);
             }
+            if (!pauseRowEnabled(g, t, static_cast<uint16_t>(titleui::kWidgetLoad)) && a.kind == K::Continue &&
+                id == static_cast<int>(titleui::kScreenTitle) && t != 0) {
+                // The card can have changed since the title read it (a co-op save from a server was just written
+                // into the server card): the title's own refresh (message 4) from 37e810, once.
+                g.call(GuestCall(drakan_region::guestAddress(titleui::kFnEnableLoad)).arg(t));
+            }
             if (!pauseRowEnabled(g, t, static_cast<uint16_t>(titleui::kWidgetLoad)))
                 return refuse("Load Game is disabled");
             if (wait > kMenuActionMs)

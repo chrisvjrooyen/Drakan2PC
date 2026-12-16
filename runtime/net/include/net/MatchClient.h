@@ -120,6 +120,8 @@ public:
         std::vector<uint8_t> data;
     };
     bool takeReceivedSave(ReceivedSave& out);
+    // True while a save from the server is arriving (its first slice came, its last not yet).
+    bool receivingSave() const { return incomingTotal_ != 0; }
 
     bool pollEvent(ClientEvent& out);
 

@@ -717,7 +717,7 @@ if(TARGET drakan::gs AND NOT PS2X_IS_ANDROID)
         src/lib/drakan_settings_mods.cpp src/lib/drakan_fmv_hd.cpp src/lib/drakan_intro_movie.cpp src/lib/drakan_intro_render.cpp
         src/lib/drakan_debug_menu.cpp src/lib/drakan_world.cpp src/lib/drakan_ghost.cpp src/lib/drakan_netplay.cpp
         src/lib/drakan_coop_character.cpp src/lib/drakan_coop.cpp src/lib/drakan_pvp.cpp src/lib/drakan_combat_guest.cpp
-        src/lib/drakan_mp_death.cpp src/lib/drakan_arena.cpp
+        src/lib/drakan_mp_death.cpp src/lib/drakan_arena.cpp src/lib/drakan_coop_saves.cpp
         src/lib/drakan_playtest.cpp src/lib/drakan_crystals.cpp src/lib/drakan_dragon_breath.cpp)
     target_link_libraries(ps2_runtime PRIVATE drakan::gs drakan::settings)
     target_compile_definitions(ps2_runtime PRIVATE PS2X_HAVE_DRAKAN_INPUT=1 PS2X_HAVE_GSR=1

@@ -162,8 +162,11 @@ bool lanScanning();
 // When the server enters Loading, the client asks the title screen to start a New Game with the match level standing in
 // for the first level (hle::FileService::setLevelRedirect, the DRAKAN_START_LEVEL mechanism). The title glue polls this
 // on the UI thread, performs the New Game action, and the intro cut scene is skipped by Start taps while launchTaps().
-bool takeLaunchRequest(std::string& level); // one-shot; true when a New Game with `level` should be started now
-bool launchTaps();                          // true while START should be tapped to skip the intro cut scene
+// A co-op match a dedicated server starts from one of its saves (drakan_coop_saves.h): the world owner gets `loadSlot`
+// != 0 (the slot of the server card the save was written into) and loads it with Continue instead of the New Game.
+// Also, outside a session, puts the player's own memory card back after a server card (call it every title frame).
+bool takeLaunchRequest(std::string& level, int& loadSlot); // one-shot; true when the match should be started now
+bool launchTaps(); // true while START should be tapped to skip the intro cut scene
 // The file layer hook: the HLE file service (drakan_overrides) registers how to redirect a level name.
 void setLevelRedirectFn(std::function<void(const std::string& from, const std::string& to)> fn);
 // Levels the mod layer registered (custom maps), for the Host screen's map list; set once at start-up.

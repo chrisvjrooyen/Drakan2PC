@@ -167,9 +167,16 @@ void dispatchTitleActions(const gameui::TitleFrameOutput& out, gameui::TitleScre
     { // A match started: begin a New Game with the match level standing in for the first one (the intro is skipped
         // by START taps, drakan_input_glue.cpp).
         std::string matchLevel;
-        if (drakan_netplay::takeLaunchRequest(matchLevel)) {
-            std::fprintf(stderr, "[menu-screens] multiplayer launch: New Game with '%s'\n", matchLevel.c_str());
-            sh.titleActions.push({0, gameui::TitleActionKind::NewGame, 0});
+        int loadSlot = 0;
+        if (drakan_netplay::takeLaunchRequest(matchLevel, loadSlot)) {
+            if (loadSlot != 0) { // a co-op save the server sent: the native Load Game path, from the server card
+                std::fprintf(stderr, "[menu-screens] multiplayer launch: the server's save of '%s' (slot %d)\n",
+                             matchLevel.c_str(), loadSlot);
+                sh.titleActions.push({0, gameui::TitleActionKind::Continue, loadSlot});
+            } else {
+                std::fprintf(stderr, "[menu-screens] multiplayer launch: New Game with '%s'\n", matchLevel.c_str());
+                sh.titleActions.push({0, gameui::TitleActionKind::NewGame, 0});
+            }
         } else if (drakan_playtest::takeTitleNewGame()) { // the editor's Play (DRAKAN_FAST_START)
             std::fprintf(stderr, "[menu-screens] play test: New Game at once\n");
             sh.titleActions.push({0, gameui::TitleActionKind::NewGame, 0});
