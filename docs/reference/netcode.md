@@ -1,4 +1,4 @@
-# Netcode: protocol v15, authority model, `runtime/net`
+# Netcode: protocol v16, authority model, `runtime/net`
 
 Status 2026-10-31 (later): protocol v6 adds the **co-op game mode** and a real `LevelChange` message (see "Co-op mode
 (protocol v6)"); co-op rides the same session as deathmatch and the hidden `@@LC` chat line is gone. Earlier the same day: the protocol, match state machine, transports and the headless `drakan_server` exist and are tested;
@@ -168,7 +168,7 @@ Application message = 1 type byte (`MsgType`) + body; every decode requires the 
 | 3 Reject | S>C | `u8 reason` (0 version, 1 profile, 2 full, 3 name, 4 password), `u16 serverVersion`, `str message` |
 | 4 MatchConfig | S>C | `u8 mode` (0 DM, 1 TDM), `str level` (<=64), `u16 fragLimit`, `u16 timeLimitSec`, `u8 maxPlayers` (1..16), `u16 respawnDelayMs`, `u16 startHealth`, `str serverName` (<=32; v5) |
 | 5 PhaseChange | S>C | `u8 phase` (0 lobby, 1 loading, 2 playing, 3 results), `u32 serverTimeMs` |
-| 6 PlayerState | C>S, unreliable | `u8 player`, `u32 sequence`, `u32 tick`, `f32 pos[3]`, `f32 yaw`, `f32 vel[3]`, `u16 animId`, `f32 animTime` (lower body), `u16 upperAnimId`, `f32 upperAnimTime`, `u32 lowerMask` (bit i: skeleton channel i plays the lower clip; see `world-model.md` section 6), `u32 weaponRight`, `u32 weaponLeft` (resource record ids of the held items, 0 = empty hand; v4), `u8 flags` (bit 0 mounted; bit 1 placing, v10: not yet at the assigned arena spawn, receivers show no body), `u32 levelHash` (FNV-1a of the sender's level name, 0 = loading; v3), `u16 character` (stand-in character id, 0 = Rynn; v7), `i16 pitch`, `i16 roll`, `u16 clipHi` (mounted sender's orientation and clip prefix; v8); 78 bytes |
+| 6 PlayerState | C>S, unreliable | `u8 player`, `u32 sequence`, `u32 tick`, `f32 pos[3]`, `f32 yaw`, `f32 vel[3]`, `u16 animId`, `f32 animTime` (lower body), `u16 upperAnimId`, `f32 upperAnimTime`, `u32 lowerMask` (bit i: skeleton channel i plays the lower clip; see `world-model.md` section 6), `u32 weaponRight`, `u32 weaponLeft` (resource record ids of the held items, 0 = empty hand; v4), `u8 flags` (bit 0 mounted; bit 1 placing, v10: not yet at the assigned arena spawn, receivers show no body; bits 2..4 the server's arena effects; bits 5..6 `breath`, v16: a mounted sender holds the attack (bit 5, `kBreathPrimary`, left mouse) or the alternate attack (bit 6, `kBreathAlternate`, right mouse); the server clears it on foot and in a dead player's snapshot entry; bit 7 is refused), `u32 levelHash` (FNV-1a of the sender's level name, 0 = loading; v3), `u16 character` (stand-in character id, 0 = Rynn; v7), `i16 pitch`, `i16 roll`, `u16 clipHi` (mounted sender's orientation and clip prefix; v8); 78 bytes |
 | 7 Snapshot | S>C, unreliable | `u32 serverTimeMs`, `u8 count` (<=16), count x PlayerState body (live players with a known state) |
 | 8 Hit | C>S claim, S>C accepted | `u8 attacker`, `u8 victim`, `u8 weapon` (which item: 0 right-hand melee, 1 left-hand melee, 2 projectile; the server checks it against the attacker's held `weaponRight` / `weaponLeft`), `u16 damage` (claim: as the engine computed it; broadcast: after `damageScale`), `u16 healthAfter` (client sends attacker 0) |
 | 9 Death | S>C | `u8 victim`, `u8 killer`, `u8 weapon` |
@@ -293,6 +293,13 @@ A mounted player's network pose describes Arokh. Peers draw the dragon and place
 buffer switches between mounted and foot poses at the first sample from the new actor. A dismount parks the dragon at
 its last mounted pose and a remount reuses it. When a remote character's record is unavailable in the current level,
 the receiver uses Rynn's body. A missing rider body leaves the mounted dragon in its current state.
+
+Arokh's breath exists only in the rider's own world: the engine creates the fireballs and the flame stream there,
+and the partner's dragon body has no breath of its own. Since protocol v16 the rider's `PlayerState.breath` carries the
+held attack (left mouse) and alternate attack (right mouse). Peers draw a stand-in flame at the dragon body's mouth.
+These are the PvP arena's `Part: BaseFireBlend [2]` and `Part: FireWisp [2]` puffs (`drakan_arena` `remoteBreathTick`).
+The puffs deal no damage, so creature hits stay those of the rider's own world. A level without these FX resources
+logs `remote breath: flame resource 418a5 not in this level` once and draws nothing.
 
 The host and guests can write local saves and quicksaves. The pause menu and F8 block user-initiated loads while playing
 co-op, leaving the native level-transition and death mechanisms available to the campaign. The saved file restores a
@@ -1157,6 +1164,13 @@ pack's `maps/<level>.ini`:
   Test aids: `DRAKAN_BREATH_RES=<id,id,..>` (other emitters), `DRAKAN_BREATH_SWEEP=<ids>` (side by side), `DRAKAN_ARENA_RESDUMP=1`
   (logs the level's resource table; FX class id N is resource `0x40000 | N`; journal `2026-11-02/ootf-dragon-breath-visual.md`).
   The dragon pads and the Soul Crystal stay as `marker` lines (authored, not read by the game).
+* **The breath reaches the other players (v16, 2026-12-16).** Until then the flame was drawn only on the attacker's own
+  screen, and `scanBreath` read only bit 1, so the right mouse button (the alternate attack, bit 5 of `data+0x90`) did
+  nothing in the arenas. Both bits now fire the host breath, and the sender publishes them as `PlayerState.breath`
+  (`drakan_netplay` `heldBreath`). Every receiver draws the same flame pair at the mouth of the sender's dragon body
+  (`drakan_arena` `remoteBreathTick`, one puff every 6 updates while the bit is held). The puffs deal no damage. The
+  damage stays the attacker's claims, which the server validates. See
+  [arokh-breath-replication.md](../journal/2026-12-16/arokh-breath-replication.md).
 
 Not done: team spawn sets, the USA disc (see `docs/reference/regions.md` "Multiplayer arenas on USA").
 
@@ -1206,7 +1220,7 @@ and spawn its converted poison projectile. The server implements pursuit and tar
 
 The bound dragon and rider take damage separately. Killing either transfers the dragon at its last position and restores
 its health. The bound dragon's health cannot be restored by pickups. All peers need the same converted pack and protocol
-version 15. Standard Team Deathmatch advertises the configured team count and friendly-fire setting. A friendly-fire
+version 16. Standard Team Deathmatch advertises the configured team count and friendly-fire setting. A friendly-fire
 kill records a death and earns zero frags.
 
 The [parity verification](../journal/2026-11-22/ootf-parity-verification.md) records the map audit and the two-client

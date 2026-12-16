@@ -128,6 +128,27 @@ int main() {
             PlayerState po;
             CHECK(decode(encode(placed), po) && po.placing && po.mounted); // v10: both flags travel together
         }
+        CHECK(so.breath == 0);
+        {
+            // v16: a rider's held breath shares the flags byte with the other flags and the arena effects.
+            PlayerState breathing = s;
+            breathing.placing = true;
+            breathing.arenaPower = 7;
+            breathing.breath = kBreathPrimary | kBreathAlternate;
+            PlayerState bo;
+            CHECK(decode(encode(breathing), bo) && bo.breath == (kBreathPrimary | kBreathAlternate) && bo.mounted &&
+                  bo.placing && bo.arenaPower == 7);
+            CHECK(encode(breathing).size() == 1 + kPlayerStateWireSize);
+            breathing.arenaPower = 0;
+            breathing.breath = kBreathAlternate;
+            CHECK(decode(encode(breathing), bo) && bo.breath == kBreathAlternate && bo.arenaPower == 0);
+            // The flags byte's top bit is not defined: a state carrying it is refused.
+            std::vector<uint8_t> bytes = encode(breathing);
+            const size_t flagsAt = bytes.size() - 1 - sizeof(uint32_t) - 4 * sizeof(uint16_t); // before levelHash
+            CHECK((bytes[flagsAt] & 0x7fu) == (1u | 2u | (kBreathAlternate << 5u)));
+            bytes[flagsAt] |= 0x80u;
+            CHECK(!decode(bytes, bo));
+        }
 
         Snapshot snap;
         snap.serverTimeMs = 4242;
@@ -254,7 +275,7 @@ int main() {
         // Bad mounted flag.
         bytes = encode(sampleState());
         bytes[bytes.size() - 1 - sizeof(uint32_t) - 4 * sizeof(uint16_t)] =
-            32; // the flag precedes levelHash, character, pitch, roll, clipHi; bits 0..4 are defined
+            128; // the flag precedes levelHash, character, pitch, roll, clipHi; bits 0..6 are defined (v16)
         CHECK(!decode(bytes, o));
         bytes[bytes.size() - 1 - sizeof(uint32_t) - 4 * sizeof(uint16_t)] = 2; // v10: placing, not mounted
         CHECK(decode(bytes, o) && o.placing && !o.mounted);
@@ -355,7 +376,7 @@ int main() {
 
     // v6: co-op messages round trip, strict lengths and ranges.
     {
-        static_assert(kProtocolVersion == 15);
+        static_assert(kProtocolVersion == 16);
         CoopAuthority a;
         a.player = 2;
         CoopAuthority ao;

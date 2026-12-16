@@ -11,7 +11,8 @@
 
 namespace drakan::net {
 
-constexpr uint16_t kProtocolVersion = 15; // v15: configurable team counts and friendly fire;
+constexpr uint16_t kProtocolVersion = 16; // v16: PlayerState.breath (a mounted sender's held breath);
+                                          // v15: configurable team counts and friendly fire;
                                           // v14: replay campaign exits for late co-op joiners;
                                           // v13: rider and dragon hit targets;
                                           // v12: timed arena effects and neutral dragon snapshots;
@@ -224,6 +225,9 @@ struct PlayerState {
     bool mounted = false;             // riding the dragon
     bool placing = false;             // v10: not yet at the assigned arena spawn: receivers hide the body
     uint8_t arenaPower = 0;           // server-owned arena effects: bit 0 speed, 1 invisibility, 2 invulnerability
+    // v16: the breath a mounted sender holds (kBreathPrimary: the attack, left mouse; kBreathAlternate: the alternate
+    // attack, right mouse). Receivers draw it at the sender's dragon; 0 on foot.
+    uint8_t breath = 0;
     // FNV-1a of the sender's loaded level name; 0 while it is loading or unknown. A receiver shows a ghost only when
     // this equals its own level's hash (clients run their own world, the server never sees level data).
     uint32_t levelHash = 0;
@@ -241,6 +245,7 @@ struct PlayerState {
     bool read(ByteReader& r);
 };
 
+constexpr uint8_t kBreathPrimary = 1, kBreathAlternate = 2; // PlayerState.breath bits
 constexpr size_t kPlayerStateWireSize = 1 + 4 + 4 + 12 + 4 + 12 + 2 + 4 + 2 + 4 + 4 + 4 + 4 + 1 + 4 + 2 + 2 + 2 + 2;
 
 // Server to clients, unreliable, every snapshot interval: all live players with a known state.

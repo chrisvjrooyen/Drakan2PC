@@ -172,6 +172,9 @@ void sendHitClaim(uint8_t victimPlayer, uint8_t weapon, uint16_t damage, bool dr
 // Ghost id <-> player id of the remote players currently shown (0 = none).
 int playerOfGhost(int ghostId);
 bool isDragonGhost(int ghostId);
+// The breath (drakan::net::kBreathPrimary / kBreathAlternate bits) the rider of the remote dragon body `ghostId` holds;
+// 0 for any other ghost or while that partner is on foot.
+uint8_t breathOfGhost(int ghostId);
 int ghostOfPlayer(int player);
 
 struct ScoreRow {

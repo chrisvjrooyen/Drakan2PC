@@ -35,6 +35,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <map>
 #include <mutex>
 #include <set>
 #include <unordered_map>
@@ -241,7 +242,15 @@ struct LiveEffect {
     uint32_t resIndex = 0;
 };
 std::deque<LiveEffect> g_effects; // effect actors the factory made, killed when their life is over
-unsigned g_effectLife = 40;       // ticks for the in-flight actor, 0 when it expires natively
+// A remote rider's breath flame (remoteBreathTick): the effects it draws and its spawn rhythm.
+constexpr uint32_t kBreathFx[2] = {0x418a5u, 0x418a4u};
+constexpr unsigned kRemoteFlameTicks = 6, kRemoteFlameLife = 40;
+struct RemoteFlame {
+    unsigned calls = 0, last = 0, next = 0;
+};
+std::map<int, RemoteFlame> g_remoteFlames; // by dragon ghost id, while its rider breathes
+int g_breathFx = -1;                       // the level has the flame resources: 1 yes, 0 no, -1 not looked up yet
+unsigned g_effectLife = 40;                // ticks for the in-flight actor, 0 when it expires natively
 std::deque<SpawnReq> g_spawnQueue;
 bool g_spawnInFlight = false;
 unsigned g_spawnPostedTick = 0;
@@ -2459,6 +2468,8 @@ void resetEeState() {
     g_hiddenArenaActors.clear();
     g_displayTrace.clear();
     g_effects.clear();
+    g_remoteFlames.clear();
+    g_breathFx = -1;
     g_neutralBreath = 0;
     g_quickSpeedUntil = {};
     g_arenaDragon = {};
@@ -2842,6 +2853,8 @@ void install(PS2Runtime& rt) {
         g_hiddenArenaActors.clear();
         g_displayTrace.clear();
         g_effects.clear();
+        g_remoteFlames.clear();
+        g_breathFx = -1;
         g_neutralBreath = 0;
         g_quickSpeedUntil = {};
         g_arenaDragon = {};
@@ -2871,6 +2884,87 @@ void install(PS2Runtime& rt) {
     }
 }
 
+namespace {
+
+// A remote rider's breath (drakan_netplay::breathOfGhost, the sender's PlayerState.breath). The breath itself, the
+// engine's fireballs and flame stream in the campaign or the PvP flame (drakan_pvp spawnFlame), exists only in the
+// rider's own world, so each receiver draws the PvP flame at the mouth of the rider's dragon body: `Part:
+// BaseFireBlend [2]` and `Part: FireWisp [2]` puffs, one every kRemoteFlameTicks updates, 700 to 2050 units ahead.
+// The puffs are pictures only: the damage stays the rider's (his PvP claims, or his own world's hits in co-op).
+void remoteBreathTick(uint8_t* rdram) {
+    std::vector<std::pair<int, uint32_t>> breathing; // dragon ghost id, actor
+    drakan_ghost::forEach([&](const drakan_ghost::Info& i) {
+        if (i.handle && drakan_netplay::breathOfGhost(i.id))
+            breathing.emplace_back(i.id, i.handle);
+    });
+    for (auto it = g_remoteFlames.begin(); it != g_remoteFlames.end();) {
+        const bool still = std::any_of(breathing.begin(), breathing.end(),
+                                       [&](const std::pair<int, uint32_t>& b) { return b.first == it->first; });
+        it = still ? std::next(it) : g_remoteFlames.erase(it);
+    }
+    if (breathing.empty())
+        return;
+    if (g_breathFx < 0) {
+        g_breathFx = findResourceIndex(rdram, kBreathFx[0]) != 0xffffffffu ? 1 : 0;
+        std::fprintf(stderr, "[arena] remote breath: flame resource %x %s\n", kBreathFx[0],
+                     g_breathFx ? "found, drawn at the partner's dragon" : "not in this level, not drawn");
+    }
+    if (!g_breathFx)
+        return;
+    for (const auto& [id, dragon] : breathing) {
+        const bool first = !g_remoteFlames.count(id);
+        RemoteFlame& f = g_remoteFlames[id];
+        ++f.calls;
+        if (first)
+            std::fprintf(stderr, "[arena] remote breath %u at dragon ghost %d\n",
+                         static_cast<unsigned>(drakan_netplay::breathOfGhost(id)), id);
+        if (f.next && f.calls - f.last < kRemoteFlameTicks)
+            continue;
+        float m[12];
+        for (uint32_t k = 0; k < 12; ++k)
+            m[k] = guest::readF(rdram, dragon + 0x14 + 4u * k);
+        if (!std::all_of(m, m + 12, [](float v) { return std::isfinite(v); }))
+            continue;
+        const float* fwd = m + 9; // row 2 of the 3x3: where the dragon looks
+        const float ahead = 700.0f + 450.0f * static_cast<float>((f.next / 2u) % 4u);
+        const float pos[3] = {m[0] + fwd[0] * ahead, m[1] + fwd[1] * ahead, m[2] + fwd[2] * ahead};
+        if (spawnEffect(rdram, kBreathFx[f.next % 2u], pos, m + 3, kRemoteFlameLife)) {
+            f.last = f.calls;
+            ++f.next;
+        }
+    }
+}
+
+void expireEffects(drakan_input::IGuest& guest, uint8_t* rdram) {
+    g_effects.erase(std::remove_if(g_effects.begin(), g_effects.end(),
+                                   [&](const LiveEffect& effect) {
+                                       if (g_ticks < effect.dieTick)
+                                           return false;
+                                       const uint32_t h = effect.handle;
+                                       if (guest::isHeapPtr(h) && guest::read32(rdram, h) == g_globals.handleVtable &&
+                                           (guest::read32(rdram, h + 0x10) & 0xffffu) == effect.resIndex &&
+                                           !(guest::read32(rdram, h + 4) & 0x80000000u))
+                                           killActor(guest, rdram, h);
+                                       return true;
+                                   }),
+                    g_effects.end());
+}
+
+// Outside an arena (a campaign co-op match, a PvP match on a campaign level) only the effect lane runs: the remote
+// riders' breath and the local PvP flame. Nothing else queues spawns there, so the pump only sees effects.
+void effectsOutsideArena(drakan_input::IGuest& guest, uint8_t* rdram) {
+    if (!drakan_ghost::ready() || !guest::isHeapPtr(controlledActor(rdram)))
+        return;
+    remoteBreathTick(rdram);
+    if (g_effects.empty() && g_spawnQueue.empty() && !g_spawnInFlight)
+        return;
+    ++g_ticks;
+    expireEffects(guest, rdram);
+    pumpSpawns(guest, rdram);
+}
+
+} // namespace
+
 void beforePadMgr(drakan_input::IGuest& guest, uint8_t* rdram) {
     if (!g_globals.contextPtr)
         return;
@@ -2882,6 +2976,7 @@ void beforePadMgr(drakan_input::IGuest& guest, uint8_t* rdram) {
     studioTick(guest, rdram);
     if (!g_active.load()) {
         g_awaitingSpawn.store(false);
+        effectsOutsideArena(guest, rdram);
         return;
     }
     {
@@ -2916,18 +3011,8 @@ void beforePadMgr(drakan_input::IGuest& guest, uint8_t* rdram) {
     applyPickupEvents(guest, rdram);
     dragonOwnershipTick(guest, rdram, player);
     neutralDragonTick(guest, rdram, player);
-    g_effects.erase(std::remove_if(g_effects.begin(), g_effects.end(),
-                                   [&](const LiveEffect& effect) {
-                                       if (g_ticks < effect.dieTick)
-                                           return false;
-                                       const uint32_t h = effect.handle;
-                                       if (guest::isHeapPtr(h) && guest::read32(rdram, h) == g_globals.handleVtable &&
-                                           (guest::read32(rdram, h + 0x10) & 0xffffu) == effect.resIndex &&
-                                           !(guest::read32(rdram, h + 4) & 0x80000000u))
-                                           killActor(guest, rdram, h);
-                                       return true;
-                                   }),
-                    g_effects.end());
+    remoteBreathTick(rdram);
+    expireEffects(guest, rdram);
     const unsigned since = g_ticks - g_passTick;
     if (since < kSweepTicks ? since % 20 == 0 : since % 120 == 0) {
         // A newly created loadout item is briefly a loose world actor until the native stow completes.

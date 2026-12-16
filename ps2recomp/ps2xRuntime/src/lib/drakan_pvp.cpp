@@ -426,15 +426,17 @@ bool controlledIsDragon(const uint8_t* rdram) {
 }
 
 // Dragon breath. The engine's own breath (attack command 0x4006 on Arokh: the dragon controller's slot +0x164 only sets
-// bit 1 of data+0x90 while the button is held) produced no actor and no visible effect in the converted air arenas
-// (docs/journal/2026-11-01/ootf-dragon-pvp.md), so the PvP breath is the host's: while the attack bit is held the
-// dragon claims a hit on every ghost inside a cone in front of him every kBreathTicks boundaries, as a ranged claim
-// (weapon 2, the server's cap and range rules apply). A remote player is two ghosts (rider and dragon) and gets one
-// claim per breath.
-constexpr unsigned kBreathTicks = 20;   // boundaries between two breath claims while the attack is held (~0.4 s)
-constexpr uint16_t kBreathDamage = 4;   // server points before its damage scale (x3: 12 of the 100 point bar)
-constexpr float kBreathRange = 5000.0f; // reach of the breath along the dragon's heading
-constexpr float kBreathWidth = 350.0f;  // radius of the cone at the dragon, growing by kBreathSpread per unit
+// bit 1 of data+0x90 while the button is held; the alternate attack 0x4007, the right mouse button, sets bit 5)
+// produced no actor and no visible effect in the converted air arenas (docs/journal/2026-11-01/ootf-dragon-pvp.md), so
+// the PvP breath is the host's: while either attack bit is held the dragon claims a hit on every ghost inside a cone in
+// front of him every kBreathTicks boundaries, as a ranged claim (weapon 2, the server's cap and range rules apply). A
+// remote player is two ghosts (rider and dragon) and gets one claim per breath. The other players draw the flame from
+// the bits in our PlayerState.breath (drakan_netplay heldBreath, drakan_arena remoteBreathTick).
+constexpr uint32_t kBreathBits = 0x2u | 0x20u; // data+0x90: attack (left mouse), alternate attack (right mouse)
+constexpr unsigned kBreathTicks = 20;          // boundaries between two breath claims while the attack is held (~0.4 s)
+constexpr uint16_t kBreathDamage = 4;          // server points before its damage scale (x3: 12 of the 100 point bar)
+constexpr float kBreathRange = 5000.0f;        // reach of the breath along the dragon's heading
+constexpr float kBreathWidth = 350.0f;         // radius of the cone at the dragon, growing by kBreathSpread per unit
 constexpr float kBreathSpread = 0.2f;
 constexpr uint32_t kDragonHp = 0x6b4u; // Arokh's health, float, 100.0 when full (coop-dragons-health-mount.md)
 
@@ -541,7 +543,7 @@ void spawnFlame(uint8_t* rdram, uint32_t dragon) {
 // Called every boundary while the local player is alive and rides a dragon.
 void scanBreath(uint8_t* rdram, uint32_t dragon) {
     const uint32_t data = dataOf(rdram, dragon);
-    const bool attack = guest::isHeapPtr(data) && (guest::read32(rdram, data + 0x90) & 2u) != 0;
+    const bool attack = guest::isHeapPtr(data) && (guest::read32(rdram, data + 0x90) & kBreathBits) != 0;
     const bool edge = attack && !g_breath.held;
     g_breath.held = attack;
     if (attack)

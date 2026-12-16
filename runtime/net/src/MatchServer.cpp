@@ -871,6 +871,8 @@ void MatchServer::onPlayerState(ServerPlayer& p, const std::vector<uint8_t>& dat
         p.rejectStreak = 0;
     }
     s.player = p.id;
+    if (!s.mounted)
+        s.breath = 0; // only a rider's dragon breathes
     p.state = s;
     p.stateAtMs = now_;
     p.hasState = true;
@@ -1557,6 +1559,8 @@ void MatchServer::sendSnapshot() {
         if (kv.second.hasState) {
             auto pose = kv.second.state;
             pose.arenaPower = 0;
+            if (!kv.second.alive)
+                pose.breath = 0; // a dead rider's last held breath is not drawn on his corpse
             if (kv.second.alive)
                 for (size_t i = 0; i < kv.second.powerUntilMs.size(); ++i)
                     if (now_ < kv.second.powerUntilMs[i])

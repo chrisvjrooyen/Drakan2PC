@@ -228,6 +228,7 @@ std::deque<ClaimOut> g_claims;
 struct GhostTarget {
     int player;
     bool dragon;
+    uint8_t breath = 0; // a dragon body: the breath its rider holds (PlayerState.breath)
 };
 std::map<int, GhostTarget> g_ghostToPlayer;
 std::map<int, int> g_playerToGhost; // EE thread writes, anyone reads
@@ -1461,6 +1462,7 @@ struct RemoteView {
     double lastWantLog = -10; // DRAKAN_NET_TRACE diagnostics
     double retryAt = 0;       // after a ghost that vanished by itself
     int failures = 0;
+    uint8_t breath = 0; // the breath the mounted partner holds (newest PlayerState.breath), 0 on foot / hidden
 };
 std::map<drakan::net::PlayerId, RemoteView> g_views; // EE thread
 
@@ -1775,6 +1777,12 @@ bool isDragonGhost(int ghostId) {
     std::lock_guard<std::mutex> l(g_combatM);
     const auto it = g_ghostToPlayer.find(ghostId);
     return it != g_ghostToPlayer.end() && it->second.dragon;
+}
+
+uint8_t breathOfGhost(int ghostId) {
+    std::lock_guard<std::mutex> l(g_combatM);
+    const auto it = g_ghostToPlayer.find(ghostId);
+    return it != g_ghostToPlayer.end() && it->second.dragon ? it->second.breath : 0;
 }
 
 int ghostOfPlayer(int player) {
@@ -2339,6 +2347,21 @@ void probeDragonHp(const uint8_t* rdram, uint32_t handle, double t) {
     }
 }
 
+// The breath the local rider holds (PlayerState.breath): Arokh's controller keeps bit 1 of his instance data +0x90 set
+// while the attack command (0x4006, left mouse) is held and bit 5 while the alternate attack (0x4007, right mouse) is
+// (journal 2026-11-01/ootf-dragon-pvp.md). The breath itself (the engine's projectiles or the arena's flame) exists
+// only in the rider's own world, so the receivers draw it from these bits.
+uint8_t heldBreath(const uint8_t* rdram, const world::PlayerPose& pose) {
+    if (!pose.mounted || pose.classId != world::kClassDragon)
+        return 0;
+    const RdramMemory m(rdram);
+    const uint32_t inner = m.read32(pose.handle + 0xfc);
+    const uint32_t data = inner ? m.read32(inner + 0x10) : 0;
+    const uint32_t f = data ? m.read32(data + 0x90) : 0;
+    return static_cast<uint8_t>(((f & 0x2u) ? drakan::net::kBreathPrimary : 0u) |
+                                ((f & 0x20u) ? drakan::net::kBreathAlternate : 0u));
+}
+
 void beforePadMgr(const uint8_t* rdram) {
     if (!g_enabled.load(std::memory_order_relaxed) || !rdram) {
         drakan_ghost::setLocalCharacterEnabled(false);
@@ -2390,6 +2413,10 @@ void beforePadMgr(const uint8_t* rdram) {
             g_s.local.tick = g_stampMs;
             g_s.local.character = drakan_coop_character::selected();
             g_s.local.placing = drakan_arena::awaitingSpawn(); // receivers hide us until we stand at the spawn
+            const uint8_t breath = heldBreath(rdram, pose);
+            if (breath != g_s.local.breath)
+                netLog("local breath %u", static_cast<unsigned>(breath));
+            g_s.local.breath = breath;
             g_s.local.levelHash = myLevel;
             g_s.haveLocal = true;
             g_s.localAtMs = nowMs();
@@ -2432,6 +2459,7 @@ void beforePadMgr(const uint8_t* rdram) {
                 stderr, "[nettrace-want %.1f] p%u posed=%d playing=%d sameLevel=%d mounted=%d local=%08x remote=%08x\n",
                 t, kv.first, posed, playing, sameLevel, r.state.mounted, myLevel, r.state.levelHash);
         }
+        v.breath = want && r.state.mounted ? r.state.breath : 0;
         if (!want) {
             // Our own load / save is immediate (the guest is about to free the actors). Anything else must persist
             // kDebounceSec: the pose read fails for a frame or two when a menu opens, which must not flap the ghost.
@@ -2571,7 +2599,8 @@ void beforePadMgr(const uint8_t* rdram) {
                 g_playerToGhost[kv.first] = kv.second.ghostId;
             }
             if (kv.second.dragonId)
-                g_ghostToPlayer[kv.second.dragonId] = {kv.first, true};
+                g_ghostToPlayer[kv.second.dragonId] = {kv.first, true,
+                                                       kv.second.dragonParked ? uint8_t{0} : kv.second.breath};
         }
     }
 }

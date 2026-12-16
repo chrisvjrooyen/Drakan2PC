@@ -553,6 +553,36 @@ int main() {
         CHECK(p.rig.server->player(ib)->health == 100 - kArrowDamage);
     }
 
+    // v16: a rider's held breath reaches the other players; a rider on foot or a dead one draws none.
+    {
+        PlayingRig p;
+        const PlayerId ia = p.a.playerId();
+        PlayerState s = at(20);
+        s.mounted = true;
+        s.breath = kBreathAlternate;
+        p.a.sendState(s);
+        p.rig.run(200);
+        PlayerState seen, raw;
+        uint32_t serverMs = 0;
+        CHECK(p.b.newestSample(ia, raw, serverMs) && raw.mounted && raw.breath == kBreathAlternate);
+        CHECK(p.b.remoteState(ia, p.rig.now, seen) && seen.breath == kBreathAlternate);
+        s.mounted = false; // a stale bit from a rider who just dismounted
+        s.breath = kBreathPrimary;
+        p.a.sendState(s);
+        p.rig.run(200);
+        CHECK(p.rig.server->player(ia)->state.breath == 0);
+        CHECK(p.b.newestSample(ia, raw, serverMs) && !raw.mounted && raw.breath == 0);
+        s.mounted = true;
+        p.a.sendState(s);
+        p.rig.run(200);
+        CHECK(p.b.newestSample(ia, raw, serverMs) && raw.breath == kBreathPrimary);
+        p.hit(p.b, ia, 100); // dead: the corpse keeps publishing, the breath is not shown on it
+        p.a.sendState(s);
+        p.rig.run(200);
+        CHECK(!p.rig.server->player(ia)->alive);
+        CHECK(p.b.newestSample(ia, raw, serverMs) && raw.mounted && raw.breath == 0);
+    }
+
     // PvP round trip: Hit -> Death -> Score -> Respawn, scoreboard and outcome on both sides, frag-limit result.
     {
         ServerOptions o = baseOptions();
