@@ -514,6 +514,27 @@ uint32_t senderClass(uint8_t* rdram, uint32_t sender, uint32_t* resourceId = nul
         *resourceId = e.resourceId;
     return e.classId;
 }
+// Test aid anchor (a dragon ghost is not a remotePlayer body, so ghostHandles skips it).
+uint32_t partnerDragonGhost(uint8_t* rdram) {
+    // The partner's Arokh body if its class reads as a dragon, else the ghost farthest from the local player (more
+    // than 500 units away: the host's own costume body stands on him).
+    const uint32_t me = controlled(rdram);
+    uint32_t dragon = 0, far = 0;
+    float farD = 500.0f;
+    drakan_ghost::forEach([&](const drakan_ghost::Info& i) {
+        if (!i.handle || i.handle == me || !guest::isHeapPtr(me))
+            return;
+        if (!dragon && senderClass(rdram, i.handle) == world::kClassDragon)
+            dragon = i.handle;
+        const float d = std::hypot(guest::readF(rdram, i.handle + 0x14) - guest::readF(rdram, me + 0x14),
+                                   guest::readF(rdram, i.handle + 0x1c) - guest::readF(rdram, me + 0x1c));
+        if (d > farD) {
+            farD = d;
+            far = i.handle;
+        }
+    });
+    return dragon ? dragon : far;
+}
 bool isLocalBreath(uint8_t* rdram, uint32_t me, uint32_t sender) {
     if (senderClass(rdram, me) != world::kClassDragon)
         return false;
@@ -1567,9 +1588,18 @@ void clientEvents(drakan_input::IGuest& guest, uint8_t* rdram) {
             const int32_t hp = playerHp(rdram);
             const int d = std::clamp(g_pendingHurt, 0, std::max(0, hp - 1));
             const bool lethal = g_pendingHurt >= hp;
+            // Rynn's damage method must not run on Arokh's data (the controlled actor while mounted): it left a
+            // handle that the scene walk could not resolve, and the guest stopped (null call at 0x10aa6c, journal
+            // 2026-12-16/real-play-breath-brightness.md). A mounted player loses the HP without the flinch.
+            const bool mounted = senderClass(rdram, me) == world::kClassDragon;
             if (lethal) {
                 g_pendingHurt = 0;
                 startDeath(rdram);
+            } else if (d > 0 && mounted) {
+                g_pendingHurt = 0;
+                setPlayerHp(rdram, hp - d);
+                ++g_st.hurtApplied;
+                coopLog("client: took %d damage from a host enemy on the dragon (hp %d)", d, hp);
             } else if (d > 0 && drakan_combat_guest::postPlayerDamage(guest, data, static_cast<uint32_t>(d))) {
                 g_pendingHurt = 0;
                 ++g_st.hurtApplied;
@@ -2445,7 +2475,10 @@ void clientTick(drakan_input::IGuest& guest, uint8_t* rdram, uint32_t levelHash,
 
 // ------------------------------------------------------------------------------------------------------ test aids
 // DRAKAN_COOP_TEST_GOTO=x,y,z@<file>: teleport the local player once the file exists (the harness creates it).
-// DRAKAN_COOP_TEST_SUMMON=<res hex>,<n>@<file> (host): move n live creatures of that resource beside the players.
+// DRAKAN_COOP_TEST_SUMMON=<res hex>,<n>@<file> (host): move n live creatures of that resource (0: any) beside the
+//   players. _DIST / _LIFT (units ahead / above, default 450 / 20), _AT=local|ghost (default: alternate),
+//   _PIN=<ms> (hold each one there until it dies or the time is over; its HP is logged until it dies). The spot
+//   follows the anchor; Arokh faces his -z axis, so a negative _DIST puts the creature in front of a dragon.
 // DRAKAN_COOP_TEST_FORCE_GHOST=1     (host): every creature targets the partner's ghost when there is one.
 // DRAKAN_COOP_TEST_TAKE=<file>       : remove the first live pickup once the file exists (a stand-in for taking it).
 // DRAKAN_COOP_TEST_GOD=1             : keep the local player's HP at its maximum.
@@ -2457,9 +2490,24 @@ struct TestGoto {
 } g_goto;
 struct TestSummon {
     bool want = false, done = false;
-    uint32_t res = 0;
+    uint32_t res = 0; // 0: any live creature
     int count = 0;
     std::string file;
+    float dist = 450.0f; // DRAKAN_COOP_TEST_SUMMON_DIST: units in front of the anchor
+    float lift = 20.0f;  // DRAKAN_COOP_TEST_SUMMON_LIFT: units above the anchor
+    char at = 'x';       // DRAKAN_COOP_TEST_SUMMON_AT=local|ghost: every creature at that anchor (default: alternate)
+    uint32_t pinMs = 0;  // DRAKAN_COOP_TEST_SUMMON_PIN: hold the creature at its spot until it dies (or this long)
+    uint64_t pinStart = 0;
+    struct Pin {
+        uint32_t h;
+        float p[3];
+        int hp;
+        bool held;
+        bool ghost;       // anchored to the partner's ghost (else the local player)
+        bool hit = false; // its HP has dropped
+    };
+    std::vector<Pin> pins; // the summoned creatures (logged until they die, held while `held`)
+    uint64_t lastLog = 0;
 } g_summon;
 struct TestTo { // DRAKAN_COOP_TEST_TO=<class hex>,<dist>@<file>: stand <dist> in front of the nearest live object of a
                 // class
@@ -2592,27 +2640,91 @@ void testAids(drakan_input::IGuest& guest, uint8_t* rdram) {
             // Bring `count` live creatures of the resource to the players (the player cannot be teleported across the
             // level: the floor under the target is not resident): alternately beside the host player and the ghost.
             const uint32_t me = controlled(rdram);
-            const auto gs = ghostHandles();
+            std::vector<uint32_t> gs = ghostHandles();
+            if (const uint32_t d = partnerDragonGhost(rdram))
+                gs.insert(gs.begin(), d); // a mounted partner: in front of his dragon
             int moved = 0;
             if (guest::isHeapPtr(me))
                 for (auto& [h, k] : g_keyed) {
-                    if (moved >= g_summon.count || k.resId != g_summon.res || creatureHp(rdram, h) <= 0)
+                    if (moved >= g_summon.count || (g_summon.res && k.resId != g_summon.res) ||
+                        creatureHp(rdram, h) <= 0)
                         continue;
-                    const uint32_t anchor = (moved % 2 == 1 && !gs.empty()) ? gs.front() : me;
-                    // In front of the anchor (its matrix row 2 is the forward axis), 450 units away.
+                    const bool toGhost = !gs.empty() && (g_summon.at == 'g' || (g_summon.at == 'x' && moved % 2 == 1));
+                    const uint32_t anchor = toGhost ? gs.front() : me;
+                    // In front of the anchor (its matrix row 2 is the forward axis), `dist` units away.
                     const float fx = guest::readF(rdram, anchor + 0x38), fz = guest::readF(rdram, anchor + 0x40);
                     const float fl = std::max(1e-3f, std::hypot(fx, fz));
-                    guest.writeF(h + 0x14, guest::readF(rdram, anchor + 0x14) + 450.0f * fx / fl);
-                    guest.writeF(h + 0x18, guest::readF(rdram, anchor + 0x18) + 20.0f);
-                    guest.writeF(h + 0x1c, guest::readF(rdram, anchor + 0x1c) + 450.0f * fz / fl);
+                    TestSummon::Pin pin{h,
+                                        {guest::readF(rdram, anchor + 0x14) + g_summon.dist * fx / fl,
+                                         guest::readF(rdram, anchor + 0x18) + g_summon.lift,
+                                         guest::readF(rdram, anchor + 0x1c) + g_summon.dist * fz / fl},
+                                        creatureHp(rdram, h),
+                                        g_summon.pinMs != 0,
+                                        anchor != me};
+                    for (int i = 0; i < 3; ++i)
+                        guest.writeF(h + 0x14 + 4u * i, pin.p[i]);
                     drakan_ghost::refileActor(guest, h);
-                    coopLog("test: creature %08x (key %08x, hp %d) moved beside %s", h, k.key, creatureHp(rdram, h),
-                            anchor == me ? "the local player" : "the partner's ghost");
+                    g_summon.pins.push_back(pin);
+                    coopLog("test: creature %08x (key %08x, res %x, hp %d) moved beside %s at %.0f %.0f %.0f", h, k.key,
+                            k.resId, creatureHp(rdram, h), anchor == me ? "the local player" : "the partner's ghost",
+                            pin.p[0], pin.p[1], pin.p[2]);
                     if (moved % 2 == 1)
                         g_forced.insert(h);
                     ++moved;
                 }
             g_summon.done = true;
+            g_summon.pinStart = nowMs();
+        }
+    }
+    std::erase_if(g_summon.pins, [](const TestSummon::Pin& pin) { return !g_keyed.count(pin.h); }); // level change
+    if (g_host && !g_summon.pins.empty()) {
+        // A pinned creature stays where it was put (it would fall from a hovering dragon's height) until its HP drops
+        // (the first hit) or the pin time runs out; then the engine moves it again. Its HP is logged until it dies.
+        const bool timeUp = nowMs() - g_summon.pinStart > g_summon.pinMs;
+        const bool logNow = nowMs() - g_summon.lastLog > 500;
+        if (logNow)
+            g_summon.lastLog = nowMs();
+        for (auto& pin : g_summon.pins) {
+            const int hp = creatureHp(rdram, pin.h);
+            if (pin.held && hp < pin.hp && !pin.hit) {
+                pin.hit = true;
+                coopLog("test: creature %08x hit (hp %d -> %d)", pin.h, pin.hp, hp);
+            }
+            if (pin.held && (hp <= 0 || timeUp)) {
+                pin.held = false;
+                coopLog("test: creature %08x let go (hp %d, %s)", pin.h, hp, timeUp ? "pin time over" : "dead");
+            }
+            // The spot follows the anchor (`dist` ahead of it, `lift` above), so a drifting dragon keeps it in front.
+            const auto anchors = ghostHandles();
+            const uint32_t dragon = pin.ghost ? partnerDragonGhost(rdram) : 0u;
+            const uint32_t anchor = pin.ghost ? (dragon            ? dragon
+                                                 : anchors.empty() ? 0u
+                                                                   : anchors.front())
+                                              : controlled(rdram);
+            if (guest::isHeapPtr(anchor)) {
+                const float fx = guest::readF(rdram, anchor + 0x38), fz = guest::readF(rdram, anchor + 0x40);
+                const float fl = std::max(1e-3f, std::hypot(fx, fz));
+                pin.p[0] = guest::readF(rdram, anchor + 0x14) + g_summon.dist * fx / fl;
+                pin.p[1] = guest::readF(rdram, anchor + 0x18) + g_summon.lift;
+                pin.p[2] = guest::readF(rdram, anchor + 0x1c) + g_summon.dist * fz / fl;
+            }
+            if (pin.held) {
+                for (int i = 0; i < 3; ++i)
+                    guest.writeF(pin.h + 0x14 + 4u * i, pin.p[i]);
+                if (fileTick % 10 == 0)
+                    drakan_ghost::refileActor(guest, pin.h);
+            }
+            if (logNow && pin.hp > 0)
+                coopLog("test: summoned creature %08x hp %d at %.0f %.0f %.0f, anchor at %.0f %.0f %.0f", pin.h, hp,
+                        guest::readF(rdram, pin.h + 0x14), guest::readF(rdram, pin.h + 0x18),
+                        guest::readF(rdram, pin.h + 0x1c),
+                        guest::isHeapPtr(anchor) ? guest::readF(rdram, anchor + 0x14) : 0.0f,
+                        guest::isHeapPtr(anchor) ? guest::readF(rdram, anchor + 0x18) : 0.0f,
+                        guest::isHeapPtr(anchor) ? guest::readF(rdram, anchor + 0x1c) : 0.0f);
+            if (hp <= 0 && pin.hp > 0) {
+                coopLog("test: summoned creature %08x died", pin.h);
+                pin.hp = 0;
+            }
         }
     }
     if (g_host && !g_forced.empty() && nowMs() - g_lastForcedLog > 2000) {
@@ -2752,6 +2864,14 @@ void install(PS2Runtime& rt) {
             g_summon.file = file;
         }
     }
+    if (const char* s = std::getenv("DRAKAN_COOP_TEST_SUMMON_DIST"))
+        g_summon.dist = std::strtof(s, nullptr);
+    if (const char* s = std::getenv("DRAKAN_COOP_TEST_SUMMON_LIFT"))
+        g_summon.lift = std::strtof(s, nullptr);
+    if (const char* s = std::getenv("DRAKAN_COOP_TEST_SUMMON_AT"))
+        g_summon.at = s[0] == 'g' ? 'g' : s[0] == 'l' ? 'l' : 'x';
+    if (const char* s = std::getenv("DRAKAN_COOP_TEST_SUMMON_PIN"))
+        g_summon.pinMs = static_cast<uint32_t>(std::strtoul(s, nullptr, 10));
     if (const char* s = std::getenv("DRAKAN_COOP_TEST_TO")) {
         unsigned cls = 0;
         float dist = 0;

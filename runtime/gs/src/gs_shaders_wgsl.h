@@ -556,8 +556,13 @@ fn presentFetch(xin: i32, yin: i32, dim: vec2i) -> vec3f {
     return c;
 }
 
+// Brightness scales; contrast bends the curve about mid-gray with black and white fixed (see gs_shaders.h).
 fn presentColor(rgb: vec3f) -> vec4f {
-    return vec4f(saturate(rgb * (p.color.x * p.color.y) + vec3f(0.5 * (1.0 - p.color.y))), 1.0);
+    let x = saturate(rgb * p.color.x);
+    let c = vec3f(p.color.y);
+    let lo = 0.5 * pow(x * 2.0, c);
+    let hi = vec3f(1.0) - 0.5 * pow((vec3f(1.0) - x) * 2.0, c);
+    return vec4f(saturate(select(hi, lo, x < vec3f(0.5))), 1.0);
 }
 
 @fragment fn fs(i: FSOut) -> @location(0) vec4f {

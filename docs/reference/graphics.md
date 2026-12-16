@@ -387,7 +387,10 @@ adapter itself reported. There is no hand-written Vulkan backend: Vulkan is reac
 (`gsr::Renderer::setPictureTone`, a live setting queued for the next frame). Before this they were ini-only and needed a
 restart, so players with a dark screen saw caves as black with no way to lift them from the game. D3D11 and WebGPU
 apply the adjustments to the game picture during the final window blit, before the host interface is drawn.
-Brightness multiplies the RGB values and contrast expands or compresses them around mid-gray.
+Brightness multiplies the RGB values. Contrast is an S-curve that keeps black at black and white at white: each half
+of the range is raised to the power `contrast` towards mid-gray (`0.5 * (2x)^c` below 0.5, `1 - 0.5 * (2 - 2x)^c`
+above), so 1.5 deepens shadows without sending a dark cave to pure black and 0.5 flattens the picture without lifting
+black to gray (the earlier straight line about mid-gray did both; journal 2026-12-16/real-play-breath-brightness.md).
 
 **PC Settings > Display > Ambient occlusion** offers Off, SSAO, and HBAO on D3D11 and WebGPU. Both modes use the scene
 depth to shade close surfaces before the HUD draws. A plane fit in reciprocal depth gives the surface slope.

@@ -12,7 +12,9 @@
 // +0x5c or +0x78 target that has gone (null or flagged dead) makes it release +0x44 unchecked (JALR at 0x10a3e4 or
 // 0x10a45c, target 0). The code after either call clears +0x44 and releases the other two, which is what is wanted
 // when there is no +0x44 object: the call is skipped. Seen once in about a hundred level loads (Wartok Canyons,
-// Ravenshold), always with +0x44 null.
+// Ravenshold), always with +0x44 null. The +0x48 and +0x4c releases right after (JALR at 0x10a480 and 0x10a4a4) take
+// the same path for a gone object and clear their field after the call: 0x10a480 followed a skipped 0x10a45c and ended
+// the guest in a co-op Ravenshold load (journal 2026-12-16/real-play-breath-brightness.md), so both are skipped too.
 // Pure logic, no guest memory.
 #pragma once
 
@@ -23,12 +25,15 @@ namespace drakan_null_call_recovery {
 constexpr uint32_t kHandleUpdateCallSite = 0x10aa6cu;  // PAL address of the JALR in 0x10a980
 constexpr uint32_t kReleaseFirstCallSite = 0x10a3e4u;  // 0x10a340: +0x5c target gone, +0x44 released
 constexpr uint32_t kReleaseLinkedCallSite = 0x10a45cu; // 0x10a340: +0x78 target gone, +0x44 released
+constexpr uint32_t kReleaseSecondCallSite = 0x10a480u; // 0x10a340: +0x48 released
+constexpr uint32_t kReleaseThirdCallSite = 0x10a4a4u;  // 0x10a340: +0x4c released
 
 // `palSource` is the branch source already converted back to PAL addresses (identity builds only).
 inline bool shouldSkip(bool isIndirectCall, uint32_t target, uint32_t palSource) {
     return isIndirectCall && target == 0u &&
            (palSource == kHandleUpdateCallSite || palSource == kReleaseFirstCallSite ||
-            palSource == kReleaseLinkedCallSite);
+            palSource == kReleaseLinkedCallSite || palSource == kReleaseSecondCallSite ||
+            palSource == kReleaseThirdCallSite);
 }
 
 } // namespace drakan_null_call_recovery

@@ -672,9 +672,15 @@ float3 presentFetch(int x, int y, int2 dim)
     return c;
 }
 
+// Brightness scales; contrast bends the curve about mid-gray with black and white fixed (a straight line about
+// mid-gray sent a dark cave to pure black at 1.5 and lifted black to gray at 0.5).
 float4 presentColor(float3 rgb)
 {
-    return float4(saturate(rgb * (p_color.x * p_color.y) + 0.5 * (1.0 - p_color.y)), 1.0);
+    float3 x = saturate(rgb * p_color.x);
+    float c = p_color.y;
+    float3 lo = 0.5 * pow(x * 2.0, c);
+    float3 hi = 1.0 - 0.5 * pow((1.0 - x) * 2.0, c);
+    return float4(saturate(x < 0.5 ? lo : hi), 1.0);
 }
 
 float4 PSPresent(FSOut i) : SV_Target

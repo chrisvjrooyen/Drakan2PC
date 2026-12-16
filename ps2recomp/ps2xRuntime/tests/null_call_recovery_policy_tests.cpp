@@ -11,8 +11,9 @@ int main() {
     assert(shouldSkip(true, 0u, 0x10a3e4u));
     assert(shouldSkip(true, 0u, 0x10a45cu));
     assert(!shouldSkip(true, 0u, 0x10a390u));
-    assert(!shouldSkip(true, 0u, 0x10a480u));
-    assert(!shouldSkip(true, 0u, 0x10a4a4u));
+    assert(shouldSkip(true, 0u, 0x10a480u));
+    assert(shouldSkip(true, 0u, 0x10a4a4u));
+    assert(!shouldSkip(true, 0x10u, 0x10a480u));
     assert(!shouldSkip(true, 0x10u, 0x10a45cu));
     // Any other target is a real missing function, not a null resource.
     assert(!shouldSkip(true, 0x10u, 0x10aa6cu));

@@ -1541,6 +1541,16 @@ void PS2Runtime::reportMissingFunction(uint8_t* rdram, R5900Context* ctx, uint32
         }
     }
 
+    if (!firstReport) {
+        // Later reports in one line each (a recovered first call can be followed by one that ends the thread).
+        static std::atomic<uint32_t> s_laterReports{0};
+        if (s_laterReports.fetch_add(1) < 16)
+            std::fprintf(stderr,
+                         "[guest-branch:missing-target] (again) kind=%s source=0x%x target=0x%x ra=0x%x a0=0x%x "
+                         "s1=0x%x stack-ras=%s\n",
+                         describeGuestBranchKind(kind), sourcePc, targetPc, ra, a0, s1, stackRas.c_str());
+    }
+
     if (firstReport && policy == MissingFunctionPolicy::BreakOnce) {
 #if defined(_MSC_VER)
         __debugbreak();
