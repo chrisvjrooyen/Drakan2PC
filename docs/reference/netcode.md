@@ -1,4 +1,4 @@
-# Netcode: protocol v16, authority model, `runtime/net`
+# Netcode: protocol v17, authority model, `runtime/net`
 
 Status 2026-10-31 (later): protocol v6 adds the **co-op game mode** and a real `LevelChange` message (see "Co-op mode
 (protocol v6)"); co-op rides the same session as deathmatch and the hidden `@@LC` chat line is gone. Earlier the same day: the protocol, match state machine, transports and the headless `drakan_server` exist and are tested;
@@ -26,13 +26,21 @@ two channel guarantees. Unwritten.
 
 ## UDP wire layer
 
-Datagram = `'D' 'K'` + type byte. Types: Connect, ConnectAck, Disconnect (empty), Unreliable (payload), Reliable
+Datagram = `'D' 'K'` + type byte. Types: Connect (8 zero bytes since v17), Challenge (9, v17: 8 byte cookie),
+ConnectResponse (10, v17: the cookie echoed), ConnectAck, Disconnect (empty), Unreliable (payload), Reliable
 (`seq u32` + payload), Ack (`next expected seq u32`, cumulative, doubles as keep-alive every 1 s), Query (7) and
 QueryReply (8) (v5, no connection: an encoded `Query` / `ServerInfo` message, see "LAN discovery"). Reliable channel:
 per-peer sequence, receiver accepts only the next sequence, sender resends unacked packets every 150 ms (window 128,
 excess queued). Each peer can queue at most 2,048 reliable messages or 512 KiB of waiting payload,
 whichever comes first. A full queue disconnects that peer so ordered messages cannot silently disappear.
 The send window holds up to 128 × 1,280 bytes of payload separately. Connect retried every 250 ms for 5 s; a peer silent for 10 s is dropped.
+
+Handshake (v17): the client sends Connect; the listen side answers with a Challenge holding a cookie, a SipHash-2-4 of
+the source address and port and a 10 s window under a random key of that server run, and keeps nothing; the client echoes
+it in ConnectResponse (and keeps sending Connect, so a forged Challenge cannot wedge it); only a valid cookie of the
+current or the previous window creates the peer, raises `Connected` and gets the ConnectAck. A v16 client's empty Connect
+gets no answer (it times out; its server list does not show v17 servers either, since `Query` is answered only for the
+same protocol version). See "Security".
 
 A UDP drain loop reads up to 512 datagrams per tick, then returns to the caller. The transport validates packet lengths
 before updating peer liveness, accepts cumulative acknowledgements within the sent window, and builds unreliable packet
@@ -424,7 +432,7 @@ simulates the game and needs no level data.
   replicated clips; the server forgets the corpse's last state at the respawn (`hasState = false`) so the new life does not
   start at the old pose.
 - Known limits: the hit range check trusts both clients' positions; there is no lag compensation, no encryption or
-  authentication, no NAT traversal. The PvP limits are tuned in game units (see "PvP"); the movement limit is not.
+  authentication (see "Security"), no NAT traversal. The PvP limits are tuned in game units (see "PvP"); the movement limit is not.
 
 ## Playing over the network (spike)
 
@@ -1380,6 +1388,66 @@ not playtested. USA player cache offsets remain unaudited and are excluded.
 
 The earlier Sevoth host-only pass remains historical evidence, not the basis for joined acceptance. See
 [the investigation, fixture correction and paired native results](../journal/2026-11-05/issue-1-mp-movement.md).
+
+## Security (protocol v17, 2026-12-16)
+
+Review: [the 2026-12-16 journal](../journal/2026-12-16/network-security-review.md). Regression tests: `net_security_test`.
+
+**Threat model.** Anyone who can send UDP to the server (a player, a stranger on the internet, a spoofed source), a
+player running a modified client, and for the client side a hostile server or a LAN host answering discovery. Out of
+scope: an attacker on the path between a player and the server (see "Not protected").
+
+**Enforced.**
+
+* Transport (`UdpTransport.cpp`). The cookie handshake above: a spoofed source address never becomes a peer, so it cannot
+  take a player slot, cannot guess passwords from addresses it does not own, and cannot make the server stream snapshots
+  to a victim. Connect is padded to the size of the Challenge (no amplification). At most 256 peers, 32 per IP address,
+  64 half open (4 per address, dropped after 6 s). Discovery replies (about 24 times the query) are rate limited per
+  source address (burst 8, 2 per second) and in total (burst 64, 32 per second). Datagrams above 1,287 bytes, unknown
+  types, wrong lengths, acks outside the window and packets from unknown addresses are dropped; a receive pass reads at
+  most 512 datagrams; a peer whose reliable backlog passes 2,048 messages or 512 KiB is disconnected.
+* Decoders (`Protocol.cpp`). Every read is bounds checked and latches a failure; strings and counts have fixed maxima
+  (names 24, chat 128, level 64, map vote 96 bytes; 16 players, 45 creatures, 3 vote candidates); floats must be finite;
+  enums are range checked; trailing bytes fail the message. Since v17 every player id field is 1..16 (0 where it means
+  "none": the server's chat line, the environment as the attacker or killer).
+* Server (`MatchServer.cpp`). Everything but Hello needs a completed handshake; peers that send no Hello go after 5 s.
+  The server stamps the sender into every relayed message (a client cannot speak for another player). Names must be
+  1..24 bytes without control characters (C0, DEL and the UTF-8 encoded C1 controls, which some terminals obey); chat
+  loses them. Passwords are compared in constant time; each remote address gets 5 wrong attempts, then one per 5 s
+  (`ServerOptions::passwordAttempts` / `passwordRetryMs`); an address over its budget is refused without the password
+  being looked at. Chat, Ready, Character and map votes share a per-player budget (burst 8, 2 per second), co-op relays
+  another (burst 1,024, 256 per second, enough for a level's catch-up). Host-only actions (kick, results buttons) need
+  the longest connected player, co-op authority messages the authority. Hit claims are checked for range, weapon damage,
+  rate, phase, team and protection; positions beyond 4e6 units are refused. Log lines about refused claims (hits,
+  pickups, position resyncs) have a per-player budget (burst 20, 1 per second): a looping client cannot fill the log.
+* Client (`MatchClient.cpp`, `ServerBrowser`). Text from the server or a discovery answer loses control characters
+  before the game draws it (`GlyphText` would turn some into button icons). Snapshot and neutral dragon positions beyond
+  4e6 units are dropped. A discovery answer counts only for a query token still open.
+* Game (`drakan_*.cpp`). Player ids, pickup and spawn indices, characters and co-op keys are only looked up in maps or
+  checked against table sizes (none indexes a fixed array or becomes a guest address). A ghost's hand record must be a
+  melee or bow class record (`holdableRecord`): a hostile peer cannot make every client spawn creatures, dragons or chests
+  in its hand. Remote clip times are clamped to 0..10,000. Co-op: creature deaths and the chest spew count only from the
+  authority, and the chest gold budget is clamped to 0..5,000. Level names from the server must be disc levels, mod levels
+  or local maps; preview file names keep only `[A-Za-z0-9_-]`. The preview cache and the effect spawn queue are bounded.
+* Dedicated server process. Untrusted text reaches the console only as `%s` arguments; the password is never printed
+  (the settings error for a bad password leaves the value out). `max-hit-range` must be a finite number. The systemd unit
+  runs as an unprivileged user with a read-only system, no new privileges and a private /tmp; the journal note lists
+  further sandboxing directives worth adding.
+
+**Not protected (known limits).**
+
+* No encryption and no message authentication: passwords, chat and positions cross the network in plain text, and an
+  attacker who sees the traffic (same Wi-Fi, a router on the path) can read it, inject packets or disconnect players.
+  An off-path attacker who knows a player's address and port can also inject datagrams that look like that player's
+  (sequence numbers start at 1). Use the server password only against strangers, never a password used elsewhere; for
+  play over the internet with people you do not trust, use a VPN (WireGuard, Tailscale, ZeroTier) between the players.
+* A player's client is trusted with its own world: positions are checked for speed only, hit claims within the limits
+  above are believed, and a co-op peer can send any object event the relay rules allow. Co-op is for friends.
+* Remote animation clip ids are passed to the engine as sent (`drakan_ghost.cpp` `writeAnim`); whether an unknown id is
+  harmless to the engine was not verified.
+* `LevelChange` in deathmatch is accepted from the lowest player id (a listen server's host); on a dedicated server
+  that is any player.
+* Duplicate player names are allowed (the console's `kick <name>` takes the last match).
 
 ## Tests
 
