@@ -506,6 +506,7 @@ void saveUploads() {
     MatchClient& guest = rig.addClient("Guest");
     rig.run(100);
     CHECK(rig.server->coopAuthority() == owner.playerId());
+    CHECK(owner.config().serverSaves && guest.config().serverSaves); // v19: the game uploads only then
     CHECK(rig.server->startMatch(rig.now));
     rig.run(100);
     owner.sendLoadDone();
@@ -545,6 +546,13 @@ void saveUploads() {
         r2.server->onSaveUploaded = [&](const UploadedSave&) { ++n; };
         MatchClient& a = r2.addClient("A");
         r2.run(100);
+        CHECK(!a.config().serverSaves);
+        // A host's config cannot claim server saves: the server stamps its own setting.
+        MatchConfigData claim = off.config;
+        claim.serverSaves = true;
+        CHECK(r2.server->setConfig(claim));
+        r2.run(100);
+        CHECK(!a.config().serverSaves && !r2.server->options().config.serverSaves);
         CHECK(r2.server->startMatch(r2.now));
         r2.run(100);
         a.sendLoadDone();

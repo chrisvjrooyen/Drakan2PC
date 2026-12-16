@@ -1,4 +1,4 @@
-# Netcode: protocol v18, authority model, `runtime/net`
+# Netcode: protocol v19, authority model, `runtime/net`
 
 Status 2026-10-31 (later): protocol v6 adds the **co-op game mode** and a real `LevelChange` message (see "Co-op mode
 (protocol v6)"); co-op rides the same session as deathmatch and the hidden `@@LC` chat line is gone. Earlier the same day: the protocol, match state machine, transports and the headless `drakan_server` exist and are tested;
@@ -342,14 +342,16 @@ the save back to the world owner in SaveChunks (16 KiB per tick, again to a new 
 The game side (`drakan_coop_saves.{h,cpp}`, the bundle format and its checks in `runtime/hle` `SaveBundle.{h,cpp}`):
 
 * Upload. Only the co-op world owner joined to a server it does not host (a menu join; not the `DRAKAN_NET_*`
-  shortcuts) uploads, and only in the Playing phase. The `AfterSaveWrite` lifecycle event of a save into a numbered slot
+  shortcuts) uploads, only in the Playing phase, and only when the server's `MatchConfigData::serverSaves` (v19, a
+  trailing flag byte the server stamps from its own `server-saves`, whatever a host's config says) is set. The `AfterSaveWrite` lifecycle event of a save into a numbered slot
   folder (`<card>/BESCES-50006Slot<n>`: a manual save, F5 into Slot33, the save offered at a level exit) notes the
   folder on the EE thread; the level-start save at the card root is not uploaded. The network thread waits 1.5 s after
   the last such write and for no save write, save restore or level load to be running, then reads the folder: only the
   names a slot holds (`<level>.rsg`, `<level>.rlt`, their `.mods` pack records, `icon.sys`; never the preview PNGs or
   `FolderIcon.ico`), each checked as on receipt, exactly one `.rsg`. It packs them into one bundle (below), and
   `MatchClient::uploadSave` sends it with the save's full level title and a label ("Quicksave", "Save slot 3"). A server
-  without `server-saves` drops it quietly; the server's token bucket (3, then one per 20 s) applies.
+  without `server-saves` says so in the config and gets nothing (one that received a save anyway would drop it
+  quietly); the server's token bucket (3, then one per 20 s) applies.
 * Bundle (`hle::saves::pack` / `unpack`): `DRKSAVE1`, u32 file count, then per file u16 name length, name, u32 size,
   bytes; nothing may follow the last file; at most 4 MiB, 64 files, 1 MiB per save file, 4 KiB per record.
 * Launch. At a co-op Loading (or a Playing phase it joins first), the world owner waits up to 1.5 s for the first slice
@@ -447,7 +449,7 @@ Application message = 1 type byte (`MsgType`) + body; every decode requires the 
 | 1 Hello | C>S | `u16 protocolVersion`, `u64 profileHash`, `str name` (<=24), `str password` (<=24, empty = none; v5) |
 | 2 Welcome | S>C | `u8 player`, `u8 tickRateHz`, `u8 phase`, `u32 serverTimeMs`, MatchConfig body |
 | 3 Reject | S>C | `u8 reason` (0 version, 1 profile, 2 full, 3 name, 4 password), `u16 serverVersion`, `str message` |
-| 4 MatchConfig | S>C | `u8 mode` (0 DM, 1 TDM), `str level` (<=64), `u16 fragLimit`, `u16 timeLimitSec`, `u8 maxPlayers` (1..16), `u16 respawnDelayMs`, `u16 startHealth`, `str serverName` (<=32; v5) |
+| 4 MatchConfig | S>C | `u8 mode` (0 DM, 1 TDM), `str level` (<=64), `u16 fragLimit`, `u16 timeLimitSec`, `u8 maxPlayers` (1..16), `u16 respawnDelayMs`, `u16 startHealth`, `str serverName` (<=32; v5); optional trailing fields: `str modeId`, `u8 teams` + `u8 friendlyFire`, (v18) `u8 count` + `u16` allowed characters + `str campaign`, (v19) `u8 serverSaves` (0 or 1) |
 | 5 PhaseChange | S>C | `u8 phase` (0 lobby, 1 loading, 2 playing, 3 results), `u32 serverTimeMs` |
 | 6 PlayerState | C>S, unreliable | `u8 player`, `u32 sequence`, `u32 tick`, `f32 pos[3]`, `f32 yaw`, `f32 vel[3]`, `u16 animId`, `f32 animTime` (lower body), `u16 upperAnimId`, `f32 upperAnimTime`, `u32 lowerMask` (bit i: skeleton channel i plays the lower clip; see `world-model.md` section 6), `u32 weaponRight`, `u32 weaponLeft` (resource record ids of the held items, 0 = empty hand; v4), `u8 flags` (bit 0 mounted; bit 1 placing, v10: not yet at the assigned arena spawn, receivers show no body; bits 2..4 the server's arena effects; bits 5..6 `breath`, v16: a mounted sender holds the attack (bit 5, `kBreathPrimary`, left mouse) or the alternate attack (bit 6, `kBreathAlternate`, right mouse); the server clears it on foot and in a dead player's snapshot entry; bit 7 is refused), `u32 levelHash` (FNV-1a of the sender's level name, 0 = loading; v3), `u16 character` (stand-in character id, 0 = Rynn; v7), `i16 pitch`, `i16 roll`, `u16 clipHi` (mounted sender's orientation and clip prefix; v8); 78 bytes |
 | 7 Snapshot | S>C, unreliable | `u32 serverTimeMs`, `u8 count` (<=16), count x PlayerState body (live players with a known state) |

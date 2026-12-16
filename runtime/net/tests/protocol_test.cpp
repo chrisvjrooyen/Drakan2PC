@@ -41,13 +41,13 @@ PlayerState sampleState() {
 // fields; those prefixes are accepted on purpose (default: none).
 template <class T>
 void expectTruncationsFail(const T& msg, size_t olderSize = SIZE_MAX, size_t olderSize2 = SIZE_MAX,
-                           size_t olderSize3 = SIZE_MAX) {
+                           size_t olderSize3 = SIZE_MAX, size_t olderSize4 = SIZE_MAX) {
     const auto bytes = encode(msg);
     T out;
     CHECK(decode(bytes, out));
     for (size_t n = 0; n < bytes.size(); ++n) {
         T t;
-        if (n == olderSize || n == olderSize2 || n == olderSize3)
+        if (n == olderSize || n == olderSize2 || n == olderSize3 || n == olderSize4)
             CHECK(decode(bytes.data(), n, t));
         else
             CHECK(!decode(bytes.data(), n, t)); // every proper prefix is rejected
@@ -232,8 +232,8 @@ int main() {
     Welcome legacyWelcome;
     legacyWelcome.player = 1;
     const auto welcomeSize = encode(legacyWelcome).size();
-    // optional modeId, team rules and (v18) allowed characters + campaign (3 bytes when empty)
-    expectTruncationsFail(legacyWelcome, welcomeSize - 7, welcomeSize - 5, welcomeSize - 3);
+    // optional modeId, team rules, (v18) allowed characters + campaign (3 bytes when empty) and (v19) server saves
+    expectTruncationsFail(legacyWelcome, welcomeSize - 8, welcomeSize - 6, welcomeSize - 4, welcomeSize - 1);
     expectTruncationsFail(Reject{});
     expectTruncationsFail(sampleState());
     expectTruncationsFail(Hit{});
@@ -380,7 +380,7 @@ int main() {
 
     // v6: co-op messages round trip, strict lengths and ranges.
     {
-        static_assert(kProtocolVersion == 18);
+        static_assert(kProtocolVersion == 19);
         CoopAuthority a;
         a.player = 2;
         CoopAuthority ao;
@@ -514,9 +514,17 @@ int main() {
         big.config.allowedCharacters.assign(kMaxAllowedCharacters, 1);
         raw = encode(big);
         CHECK(decode(raw, mo));
-        const size_t countAt = raw.size() - 2 - big.config.campaign.size() - 2 * kMaxAllowedCharacters - 1;
+        const size_t countAt = raw.size() - 1 - 2 - big.config.campaign.size() - 2 * kMaxAllowedCharacters - 1;
         CHECK(raw[countAt] == kMaxAllowedCharacters);
         raw[countAt] = kMaxAllowedCharacters + 1;
+        CHECK(!decode(raw, mo));
+
+        // v19: server saves, a flag byte; a v18 config (without it) reads as no server saves.
+        m.config.serverSaves = true;
+        raw = encode(m);
+        CHECK(decode(raw, mo) && mo.config.serverSaves && raw.back() == 1);
+        CHECK(decode(raw.data(), raw.size() - 1, mo) && !mo.config.serverSaves);
+        raw.back() = 2;
         CHECK(!decode(raw, mo));
 
         Hello h, ho;

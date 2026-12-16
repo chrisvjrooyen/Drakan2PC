@@ -58,6 +58,7 @@ MatchServer::MatchServer(Transport& transport, ServerOptions options)
     : transport_(transport), options_(std::move(options)), pickupRandom_(options_.serverId) {
     if (!configValid(options_.config))
         options_.config = MatchConfigData{};
+    options_.config.serverSaves = options_.serverSaves;
 }
 
 void MatchServer::log(const std::string& s) {
@@ -890,8 +891,9 @@ bool MatchServer::setConfig(const MatchConfigData& config) {
     if (phase_ != MatchPhase::Lobby || !configValid(config) || config.maxPlayers < players_.size())
         return false;
     options_.config = config;
+    options_.config.serverSaves = options_.serverSaves; // the server's own setting, never the host's say
     MatchConfigMsg c;
-    c.config = config;
+    c.config = options_.config;
     broadcast(encode(c), Channel::Reliable);
     if (config.mode != MatchMode::Coop && coopAuthority_ != kNoPlayer) {
         coopAuthority_ = kNoPlayer;
@@ -2112,6 +2114,7 @@ bool MatchServer::applyLive(const ServerOptions& next) {
     options_.resultsDurationMs = next.resultsDurationMs;
     options_.keepRunning = next.keepRunning;
     options_.serverSaves = next.serverSaves;
+    c.serverSaves = options_.serverSaves;
     if (options_.config.mode != MatchMode::Coop)
         options_.rotation = next.rotation;
     const bool changed = encode(MatchConfigMsg{c}) != encode(MatchConfigMsg{options_.config});

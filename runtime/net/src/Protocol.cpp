@@ -144,6 +144,7 @@ void MatchConfigData::write(ByteWriter& w) const {
     for (size_t i = 0; i < n; ++i)
         w.u16(allowedCharacters[i]);
     w.str(campaign.substr(0, kMaxCampaignIdLength));
+    w.u8(serverSaves ? 1 : 0);
 }
 bool MatchConfigData::read(ByteReader& r) {
     readEnum(r, mode, 2);
@@ -173,6 +174,13 @@ bool MatchConfigData::read(ByteReader& r) {
         campaign = r.str(kMaxCampaignIdLength);
         if (isControlText(campaign))
             r.fail();
+    }
+    serverSaves = false;
+    if (!r.atEnd()) { // v19
+        const uint8_t saves = r.u8();
+        if (saves > 1)
+            r.fail();
+        serverSaves = saves == 1;
     }
     if (maxPlayers < 1 || maxPlayers > kMaxPlayers || startHealth == 0)
         r.fail();

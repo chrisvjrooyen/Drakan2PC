@@ -21,3 +21,14 @@ Stopped for a PC restart. Resume from here.
 - Not tried in real play: lobby character filter, custom campaign switch, "Missing mod packs" message, saves after a
   level change, refused save, world owner leaving mid-transfer, co-op breath hitting a creature, brightness in a cave.
 - Games upload saves to servers with server saves off (dropped silently).
+
+## Resumed the same evening
+- The audit agent's leftover work was reviewed, tested and committed: guest drive paths and `..` confined to the disc,
+  host and card folders, memory card names Windows rewrites or opens as devices (findings 10 and 11 in
+  server-security-audit.md), a `bundle` fuzz target, and `ps2x_tests <suite>` so a stale suite no longer hides the rest.
+- Reviewed, nothing to change: `installLaunchSave` (a junction or link as the slot is refused, only plain files inside it
+  are deleted, each name checked against the slot folder before writing), `takeUpload` (plain files with slot names
+  only), `DRAKAN_SAVE_BUNDLE_SAMPLES` (read only by `save_bundle_test`), `DRAKAN_NET_JOIN` (the player's own environment).
+- Uploads to servers without server saves are gone: protocol v19 adds `MatchConfigData::serverSaves`, stamped by the
+  server; the game uploads only when it is set.
+- Still not tried in real play: the list under "Unfinished" above.

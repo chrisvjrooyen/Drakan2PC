@@ -11,7 +11,8 @@
 
 namespace drakan::net {
 
-constexpr uint16_t kProtocolVersion = 18; // v18: MatchConfig.allowedCharacters / campaign, Hello.mods, Reject
+constexpr uint16_t kProtocolVersion = 19; // v19: MatchConfig.serverSaves (the world owner uploads only then);
+                                          // v18: MatchConfig.allowedCharacters / campaign, Hello.mods, Reject
                                           //      MissingMods, SaveChunk (server kept co-op saves);
                                           // v17: UDP connection cookie (Connect / Challenge / ConnectResponse,
                                           //      UdpTransport.h), stricter player id checks in the decoders;
@@ -167,6 +168,9 @@ struct MatchConfigData {
     std::vector<uint16_t> allowedCharacters;
     // v18: the campaign a co-op match plays: a mod pack's `campaign` id ("ootf", a custom one); empty = the disc's.
     std::string campaign;
+    // v19: the server keeps co-op saves (ServerOptions::serverSaves, stamped by the server whatever a host sends). The
+    // co-op world owner uploads its slot saves only when this is set; any other server would drop them.
+    bool serverSaves = false;
     void write(ByteWriter& w) const;
     bool read(ByteReader& r);
 };

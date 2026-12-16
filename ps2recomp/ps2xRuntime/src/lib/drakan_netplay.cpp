@@ -885,10 +885,12 @@ private:
             }
             savePhase_ = phase;
         }
+        // Only a server that keeps co-op saves gets them: any other one would drop every upload.
         const bool owner = worldOwner(connected);
-        drakan_coop_saves::setUploading(owner && phase == MatchPhase::Playing);
+        const bool upload = owner && phase == MatchPhase::Playing && client_.config().serverSaves;
+        drakan_coop_saves::setUploading(upload);
         drakan_coop_saves::Upload up;
-        if (owner && phase == MatchPhase::Playing && drakan_coop_saves::takeUpload(knownLevels(), up))
+        if (upload && drakan_coop_saves::takeUpload(knownLevels(), up))
             netLog("co-op save of '%s' (%s, %zu bytes): %s", up.level.c_str(), up.label.c_str(), up.blob.size(),
                    client_.uploadSave(up.level, up.label, up.blob) ? "uploading to the server" : "not sent");
         MatchClient::ReceivedSave rs;
