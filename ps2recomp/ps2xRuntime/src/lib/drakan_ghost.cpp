@@ -941,6 +941,12 @@ void updateSector(drakan_input::IGuest& guest, uint32_t ctx, Ghost& g) {
     }
 }
 
+// A clip time from the network (any finite float) goes into the guest channel: kept in a range no real clip leaves, so
+// a hostile peer cannot hand the engine a frame index far past the clip's end.
+float clipTime(float t) {
+    return std::clamp(t, 0.0f, 10000.0f);
+}
+
 // Caller holds g_m. Position, rotation and the clips of every channel (lower on the mask, upper on the rest).
 void applyPose(Ghost& g, const world::PlayerPose& p) {
     g.animFree = false;
@@ -963,7 +969,7 @@ void applyPose(Ghost& g, const world::PlayerPose& p) {
             const world::ChannelPose& cp = (q.lowerMask >> c & 1u) ? q.lower : q.upper;
             g.animSet |= 1u << c;
             g.animClip[c] = cp.clip;
-            g.animTime[c] = cp.time;
+            g.animTime[c] = clipTime(cp.time);
         }
         return;
     }
@@ -987,7 +993,7 @@ void applyPose(Ghost& g, const world::PlayerPose& p) {
         const world::ChannelPose& cp = (p.lowerMask >> c & 1u) ? p.lower : p.upper;
         g.animSet |= 1u << c;
         g.animClip[c] = cp.clip;
-        g.animTime[c] = cp.time;
+        g.animTime[c] = clipTime(cp.time);
     }
 }
 
@@ -1559,6 +1565,18 @@ uint32_t recordIndex(drakan_input::IGuest& guest, uint32_t ctx, uint32_t rec) {
     return 0xffffu;
 }
 
+// The record ids come from the network: only a weapon (melee or bow class, the items a hand holds) may be spawned into
+// a ghost's hand, not a creature, a dragon or a chest of the level's resource table.
+bool holdableRecord(drakan_input::IGuest& guest, uint32_t ctx, uint32_t idx) {
+    constexpr uint32_t kClassMelee = 0x1000eu, kClassBow = 0x1004fu;
+    const uint32_t db = guest.read32(ctx + 0x320);
+    const uint32_t records = guest::isHeapPtr(db) ? guest.read32(db + 8) : 0;
+    if (!guest::isHeapPtr(records))
+        return false;
+    const uint32_t cls = guest.read32(records + idx * 0x24u + 8u);
+    return cls == kClassMelee || cls == kClassBow;
+}
+
 // EE thread, g_m held, no spawn in flight. Brings one hand of one live ghost in line with its wanted weapon: drops a
 // wrong item first (detach + the engine's kill list), then spawns the wanted one. True when a guest call was posted.
 bool startWeaponChange(drakan_input::IGuest& guest, uint32_t ctx) { // g_m held by the caller
@@ -1591,7 +1609,7 @@ bool startWeaponChange(drakan_input::IGuest& guest, uint32_t ctx) { // g_m held 
             if (g.wantRec[hand] == 0)
                 continue;
             const uint32_t idx = recordIndex(guest, ctx, g.wantRec[hand]);
-            if (idx == 0xffffu || bone >= 0x100u) {
+            if (idx == 0xffffu || bone >= 0x100u || !holdableRecord(guest, ctx, idx)) {
                 std::fprintf(stderr, "[ghost] id %d hand %d: weapon record %x unusable (index %x, bone %x)\n",
                              g.info.id, hand, g.wantRec[hand], idx, bone);
                 g.haveRec[hand] = g.wantRec[hand]; // do not retry every tick

@@ -517,6 +517,11 @@ void launchStage2(uint8_t*, R5900Context* c, PS2Runtime*) {
 }
 
 void queueSpawn(uint32_t resIndex, const float pos[3], int pickup) {
+    // Effects (pickup < 0) are spawned for the server's messages: a server sending them at snapshot rate must not grow
+    // the queue without end. Pickups are bounded by the map and always queue.
+    constexpr size_t kMaxQueuedEffects = 64;
+    if (pickup < 0 && g_spawnQueue.size() >= kMaxQueuedEffects)
+        return;
     SpawnReq r;
     r.resIndex = resIndex;
     std::memcpy(r.pos, pos, sizeof r.pos);

@@ -223,6 +223,12 @@ uint32_t mapPreviewId(const std::string& mapName) {
     auto it = cache.find(mapName);
     if (it != cache.end() && (it->second.id != 0 || now - it->second.checked < std::chrono::seconds(3)))
         return it->second.id;
+    if (it == cache.end() && cache.size() >= 256) { // names come from the server's map vote: keep the cache bounded
+        for (auto e = cache.begin(); e != cache.end();)
+            e = e->second.id == 0 ? cache.erase(e) : std::next(e);
+        if (cache.size() >= 256)
+            return 0;
+    }
     const std::string safe = mapSafeName(mapName);
     std::error_code ec;
     uint32_t id = 0;

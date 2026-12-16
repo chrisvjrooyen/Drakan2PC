@@ -113,7 +113,8 @@ constexpr size_t kEntriesPerPacket = std::min<size_t>((drakan::net::kMaxPacketPa
                                                       drakan::net::kMaxCoopCreatures); // the message's own limit
 constexpr uint64_t kSendIntervalMs = 100;                                              // 10 Hz
 constexpr uint16_t kChestSpewType = drakan::net::kCoopChestSpew; // ObjMsg: w[0] RNG state, w[1] gold carry
-constexpr int32_t kNoBudget = INT32_MIN;                         // the chest has no entry in the gold generator's table
+constexpr int32_t kMaxChestGold = 5000;
+constexpr int32_t kNoBudget = INT32_MIN; // the chest has no entry in the gold generator's table
 constexpr int32_t kStateDoorClosed = 0, kStateDoorOpen = 1, kStateChestOpen = 2; // ObjState values
 constexpr uint16_t kMsgTaken = 0x10c1;      // an item's message to itself when it is picked up
 constexpr uint16_t kMsgDamage = 0x10db;     // the engine's damage message (type word at +0, damage at +0x10)
@@ -1428,6 +1429,8 @@ void drainEvents(drakan_input::IGuest& guest, uint8_t* rdram, uint32_t level) {
         const size_t n = d.size() - kEventHeader;
         const uint8_t* p = d.data() + kEventHeader;
         if (type == kMsgDied && !g_host && n >= 4) {
+            if (d[5] != drakan_netplay::coopLink().authority)
+                continue; // only the creature world's owner kills creatures (the server checks it too)
             uint32_t key;
             std::memcpy(&key, p, 4);
             ++g_st.deathsRecv;
@@ -1530,7 +1533,9 @@ void drainEvents(drakan_input::IGuest& guest, uint8_t* rdram, uint32_t level) {
                 cs.spewKnown = true;
                 cs.seed = static_cast<uint32_t>(w[0]);
                 cs.carry = static_cast<uint32_t>(w[1]);
-                cs.budget = w[2];
+                // The host's chest gold is a few hundred at most: a hostile peer must not feed the gold generator a
+                // huge or negative budget.
+                cs.budget = w[2] == kNoBudget ? kNoBudget : std::clamp<int32_t>(w[2], 0, kMaxChestGold);
                 cs.seq = static_cast<uint32_t>(w[3]);
                 coopLog("client: the host's chest spew for key %08x arrived (rng %08x)", key, cs.seed);
             }
