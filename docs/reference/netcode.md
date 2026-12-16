@@ -390,6 +390,26 @@ Alpha moves away from the start and quick saves, the game uploads the slot and t
 `saves launch` and `restart` start the next match from it: Alpha writes it into its server card and loads it through
 Continue, Bravo starts the save's level, and Alpha's position after the load is where it saved.
 
+`scripts/harness/server_coop_play_check.py --case chars|levelchange|refused|ownerleaves|all` covers what the bots cannot
+show, with two real games against a headless server (journal 2026-12-16/real-play-coop-server.md):
+
+* chars: with `allowed-characters = Rynn,Monk`, a character chosen before joining that the server does not allow is
+  played as Rynn and the player is told in chat; the lobby's Character row cycles Monk, Rynn, Monk only; the partner sees
+  the Monk ghost in the match.
+* levelchange: the world owner takes Surdana's exit to the City (the partner follows), quick saves there: the upload
+  (5 files) holds the City's save and `Level 1A - Surdana.rlt`, the server keeps it as a City save, the launched match
+  loads it into the City for the owner while the partner starts the City.
+* refused: a kept save whose `.rsg` no longer starts with `SRSC` is refused by the owner ("not a save container"),
+  nothing is written to its card, it starts the level by New Game, and the chat line saying why is repeated when the
+  match HUD is first up (the first one fades during the load and the opening scene).
+* ownerleaves: the owner's game is killed as the server starts sending it the save: about 10 s later the transport
+  drops it, the partner becomes the world owner and plays on from its New Game. The save is not sent again: "the save
+  to start from reached player N" means every slice was queued, after which the launch save is spent, and the partner
+  had launched long before. The admin launches it again for the next match.
+
+Co-op shows no match clock or frag limit (the server applies neither in co-op; the HUD used to count the default 10
+minutes down and show "First to 20"). The opening scene of a co-op New Game is the campaign's own, as in single player.
+
 ## Vitals (2026-11-01, no version bump)
 
 `MsgType::Vitals = 29`, like Status an addendum on v8 (older peers drop unknown types). Body: `u8 n` then n x

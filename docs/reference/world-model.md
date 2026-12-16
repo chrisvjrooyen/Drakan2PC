@@ -307,7 +307,9 @@ froze or did nothing: the queue and the screens need the UI thread). Listener `s
 too (read at the `.rlt` save, where the pending handle is still set); `followExit(pos)` fires the exit at the same world position in
 another copy of the level (used by multiplayer, [netcode](netcode.md)). F1 > World lists the exits with "Go" buttons; env
 `DRAKAN_LEVELCHANGE=<step>[,<step>...][@frames]` (step = exit index in nearest-first order, or a destination name) is the harness
-aid (`scripts/harness/level_change_run.py`, `--sweep <level>` for a table of every exit).
+aid (`scripts/harness/level_change_run.py`, `--sweep <level>` for a table of every exit). `@frames` counts frames in the
+level; with `DRAKAN_LEVELCHANGE_IN_CONTROL=1` it counts only frames the player controls, so an opening scene (Surdana's
+on a New Game) does not count: an exit taken during that scene left the player without control in the next level.
 
 **Property 2** (`*p == 1`): relative placement. 1 for the exits to Kragmor, Catacombs, Shadowmire and the Lair: the player's offset
 from the old trigger is applied at the arrival marker; 0 for the City and the Isles: the player keeps its absolute coordinates (the
