@@ -22,6 +22,8 @@ that review fixed had regressed. Summary of the current rules: `docs/reference/n
 | 7 | Low | `drakan_coop.cpp` chest spew | The spew's gold carry went unclamped into the guest gold generator, and the client did not check the sender (only the server did). | Carry clamped to 0..65,535; a spew counts only from the co-op world owner. | `coop_dragon.py`, code review |
 | 8 | Low (local) | `ServerWindow.cpp` | `DRAKAN_SERVER_WINDOW_SELFTEST` `shot=<s>@<file>` wrote a PNG to any path. Only someone who sets the server's environment can use it, so it stays (the harness needs it). | Only a file ending in `.png` is written. | build |
 | 9 | Low (local) | `ServerHost::pollCommandFile` | The command file was read whole whatever its size. | Refused above 64 KiB, with one warning. | build, `net_server_host_test` |
+| 10 | Low (defence in depth) | `ps2_vfs.cpp` `resolveHostPath`, `Runtime.h` `translatePs2Path` | A guest path with a drive ("C:/...") opened any host file, and `host0:` / `cdrom0:` / `mc0:` suffixes were joined without a check for `..`. Guest code only builds paths from its own strings today, but saves now arrive from servers, so a value from a save should never be able to name a host file. | A drive path opens only inside the host, disc or card folder; a device path that climbs out of its folder is refused. | `ps2x_tests io` "guest drive paths open only inside the mounted folders" |
+| 11 | Low (defence in depth) | `MemoryCard.cpp` `normalizeGuestMcPathLocked` | Names Windows rewrites reached the host: trailing dots and spaces (`SAVE.` is `SAVE`, `.. ` near `..`) and device names (`NUL`, `COM1.txt`, `CONIN$`), which open a device instead of a file. | Trailing dots and spaces are dropped as Windows would; device names are skipped. | `ps2x_tests io` "mc0 host paths never leave the card" |
 
 The systemd unit gained `SystemCallFilter=@system-service` (blocked calls fail with EPERM rather than kill),
 `MemoryMax=1G` and `TasksMax=64`. `systemd-analyze verify` accepts it; it was not run under systemd here (no root in WSL).
@@ -84,6 +86,11 @@ zips, inflate and manifests, the mods folder scan, server.ini / map / mode texts
 * Game: incremental `Build-LocalGame.ps1`, `coop_dragon.py --name sec2`, `arena_two_instances.py --map "Surdana Meadow"
   --name sec2-arena --fight 30`: all pass.
 * `package_server.py` on Windows and in WSL: both refuse a binary without the mitigations; both pass.
+* Findings 10 and 11, and the `bundle` fuzz target (a co-op save bundle from a hostile server through
+  `hle::saves::unpack`): `ps2x_tests io` 16 of 16 (`kernel`, `iop`, `sifrpc` also all pass; the `codegen` and
+  `expansion` suites already failed before and are unrelated), `net_fuzz_test --target bundle --seconds 60` 20.4
+  million inputs, no finding, incremental game build, `server_coop_save_check.py --name secpaths` 19 of 19,
+  `server_match_control_check.py` 20 of 20, `dedicated_server_check.py` passes, `run_tests.py` 702 OK.
 
 ## Not done
 

@@ -98,11 +98,22 @@ inline std::string translatePs2Path(const char* ps2Path) {
         return {};
     }
 
+    // A guest path never leaves its device's folder ("../", a drive or root inside it): the guest and the data it
+    // reads (saves, levels) are not trusted with the host's disk.
+    auto inside = [](const std::filesystem::path& relative) {
+        return !relative.has_root_name() && !relative.is_absolute() &&
+               std::none_of(relative.begin(), relative.end(),
+                            [](const std::filesystem::path& part) { return part == ".."; });
+    };
     auto resolveWithBase = [&](const std::filesystem::path& base, const std::string& suffix) -> std::string {
         const std::string normalizedSuffix = normalizePs2PathSuffix(suffix);
         std::filesystem::path resolved = base;
         if (!normalizedSuffix.empty()) {
-            resolved /= std::filesystem::path(normalizedSuffix);
+            const std::filesystem::path relative = std::filesystem::path(normalizedSuffix).lexically_normal();
+            if (!inside(relative)) {
+                return {};
+            }
+            resolved /= relative;
         }
         return ps2PathUtf8(resolved.lexically_normal());
     };
@@ -114,8 +125,17 @@ inline std::string translatePs2Path(const char* ps2Path) {
             return resolveWithBase(getConfiguredCdRoot(), parsed.path);
         case ps2x::iop::Ps2PathDevice::MemoryCard0:
             return resolveWithBase(getConfiguredMcRoot(), parsed.path);
-        case ps2x::iop::Ps2PathDevice::NativeHost:
-            return ps2PathUtf8(ps2PathFromUtf8(parsed.path).lexically_normal());
+        case ps2x::iop::Ps2PathDevice::NativeHost: {
+            const std::filesystem::path native = ps2PathFromUtf8(parsed.path).lexically_normal();
+            for (const std::filesystem::path& root :
+                 {getConfiguredHostRoot(), getConfiguredCdRoot(), getConfiguredMcRoot()}) {
+                const std::filesystem::path relative = native.lexically_relative(root.lexically_normal());
+                if (!root.empty() && !relative.empty() && inside(relative)) {
+                    return ps2PathUtf8(native);
+                }
+            }
+            return {};
+        }
         default:
             return {};
     }

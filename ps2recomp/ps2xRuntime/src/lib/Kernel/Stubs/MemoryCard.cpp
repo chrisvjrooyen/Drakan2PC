@@ -184,6 +184,19 @@ std::string joinMcPathComponents(const std::vector<std::string>& parts) {
     return joined;
 }
 
+// CON, PRN, AUX, NUL, COM1..9, LPT1..9 (and CONIN$ / CONOUT$), with or without an extension: Windows devices.
+bool isHostDeviceName(const std::string& part) {
+    std::string base = toLowerAscii(part.substr(0, part.find('.')));
+    while (!base.empty() && base.back() == ' ') {
+        base.pop_back();
+    }
+    if (base == "con" || base == "prn" || base == "aux" || base == "nul" || base == "conin$" || base == "conout$") {
+        return true;
+    }
+    return base.size() == 4 && (base.rfind("com", 0) == 0 || base.rfind("lpt", 0) == 0) && base[3] >= '1' &&
+           base[3] <= '9';
+}
+
 std::string normalizeGuestMcPathLocked(int32_t port, std::string path) {
     std::replace(path.begin(), path.end(), '\\', '/');
     const std::string lower = toLowerAscii(path);
@@ -197,10 +210,20 @@ std::string normalizeGuestMcPathLocked(int32_t port, std::string path) {
         parts = splitMcPathComponents(g_mcPorts[static_cast<size_t>(port)].currentDir);
     }
 
-    for (const std::string& part : splitMcPathComponents(path)) {
+    for (std::string part : splitMcPathComponents(path)) {
         // A drive or stream name ("C:", "x:y") would take the host path off the card when joined to its root.
         if (part.empty() || part == "." || part.find(':') != std::string::npos) {
             continue;
+        }
+        // Windows drops a name's trailing dots and spaces ("SAVE." is "SAVE"), and a device name (NUL, COM1.txt)
+        // opens a device rather than a file: the host sees the name Windows would use, and never a device.
+        if (part != "..") {
+            while (!part.empty() && (part.back() == '.' || part.back() == ' ')) {
+                part.pop_back();
+            }
+            if (part.empty() || isHostDeviceName(part)) {
+                continue;
+            }
         }
 
         if (part == "..") {

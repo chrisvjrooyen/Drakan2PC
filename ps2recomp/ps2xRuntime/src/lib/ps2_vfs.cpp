@@ -243,8 +243,20 @@ bool PS2Vfs::resolveHostPath(std::string_view path, const PS2VfsMounts& mounts, 
     if (!parsed || parsed.device == ps2x::iop::Ps2PathDevice::Rom0)
         return false;
     if (parsed.device == ps2x::iop::Ps2PathDevice::NativeHost) {
-        result = std::filesystem::path(parsed.path).lexically_normal();
-        return !result.empty();
+        // A drive path ("C:/...") from the guest. Guest code and its data (a save, a level) are not trusted with the
+        // host's disk: only a path inside one of the mounted folders is opened, never one elsewhere.
+        const std::filesystem::path native = std::filesystem::path(parsed.path).lexically_normal();
+        for (const std::filesystem::path* root : {&mounts.hostRoot, &mounts.cdRoot, &mounts.memoryCard0Root}) {
+            if (root->empty())
+                continue;
+            const std::filesystem::path inside = native.lexically_relative(root->lexically_normal());
+            if (!inside.empty() && !inside.has_root_name() && !inside.is_absolute() &&
+                std::none_of(inside.begin(), inside.end(), [](const std::filesystem::path& p) { return p == ".."; })) {
+                result = native;
+                return true;
+            }
+        }
+        return false;
     }
 
     std::filesystem::path base;

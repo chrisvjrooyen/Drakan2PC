@@ -2,6 +2,7 @@
 #include "ps2_runtime.h"
 #include "ps2_syscalls.h"
 #include "ps2_stubs.h"
+#include "Kernel/Stubs/MemoryCard.h"
 
 #include <filesystem>
 #include <fstream>
@@ -418,6 +419,46 @@ void register_ps2_runtime_io_tests() {
                      "mc0: directory should exist under mcRoot");
             t.IsFalse(std::filesystem::exists(test.paths.cdRoot / "ISOLATED"),
                       "mc0: directory should NOT exist under cdRoot");
+        });
+
+        tc.Run("mc0 host paths never leave the card", [](TestCase& t) {
+            TestContext test;
+            const std::filesystem::path root = std::filesystem::weakly_canonical(test.paths.mcRoot);
+            const auto inside = [&](const std::string& guest) {
+                const std::filesystem::path host = std::filesystem::weakly_canonical(ps2_stubs::mcHostPath(0, guest));
+                const auto rel = host.lexically_relative(root);
+                return !rel.empty() && *rel.begin() != "..";
+            };
+            // Climbing, names with trailing dots and spaces, drive and stream names, UNC roots.
+            for (const char* guest :
+                 {"mc0:/.. /.. /escape.txt", "mc0:/a/.../... /b", "mc0:/../../x", "mc0:C:/x", "mc0:/a/C:/x",
+                  "mc0://server/share/x", "mc0:\\server\\share\\x", "mc0:/a/file.txt:stream", "mc0:/a/. ./. ./x"})
+                t.IsTrue(inside(guest), std::string("stays on the card: ") + guest);
+            const std::string dev = ps2_stubs::mcHostPath(0, "mc0:/SAVE/NUL").filename().string();
+            const std::string com = ps2_stubs::mcHostPath(0, "mc0:/SAVE/com1.txt").filename().string();
+            t.IsTrue(dev == "SAVE" && com == "SAVE", "device names are dropped");
+            t.IsTrue(ps2_stubs::mcHostPath(0, "mc0:/SAVE. /x.rsg ").parent_path().filename() == "SAVE" &&
+                         ps2_stubs::mcHostPath(0, "mc0:/SAVE. /x.rsg ").filename() == "x.rsg",
+                     "trailing dots and spaces are dropped as Windows does");
+            t.IsTrue(ps2_stubs::mcHostPath(0, "mc0:/SAVE/icon.sys").filename() == "icon.sys", "plain names stay");
+        });
+
+        tc.Run("guest drive paths open only inside the mounted folders", [](TestCase& t) {
+            TestContext test;
+            const PS2VfsMounts mounts{test.paths.cdRoot, test.paths.cdRoot, test.paths.mcRoot};
+            const std::string base = test.paths.base.generic_string();
+            std::filesystem::path host;
+#ifdef _WIN32 // drive paths ("C:/...") exist only there
+            t.IsTrue(test.runtime.vfs().resolveHostPath(base + "/mcroot/SAVE/x.rsg", mounts, host),
+                     "a drive path on the card is opened");
+            t.IsFalse(test.runtime.vfs().resolveHostPath(base + "/outside.txt", mounts, host),
+                      "a drive path beside the mounts is refused");
+            t.IsFalse(test.runtime.vfs().resolveHostPath(base + "/mcroot/../outside.txt", mounts, host),
+                      "a drive path that climbs out is refused");
+            t.IsFalse(test.runtime.vfs().resolveHostPath("C:/Windows/win.ini", mounts, host), "the system is refused");
+#endif
+            t.IsFalse(test.runtime.vfs().resolveHostPath("host0:../outside.txt", mounts, host), "host0 cannot climb");
+            t.IsFalse(test.runtime.vfs().resolveHostPath("mc0:/../outside.txt", mounts, host), "mc0 cannot climb");
         });
 
         tc.Run("sceMc open write read and close roundtrip through sync", [](TestCase& t) {
