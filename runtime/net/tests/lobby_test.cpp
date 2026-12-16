@@ -208,6 +208,71 @@ void chatFlood() {
     CHECK(first<Chat>(evs)->text == "after the pause");
 }
 
+// A dedicated server (startWhenAllReady): everybody pressing Ready starts the countdown, taking Ready back cancels it,
+// and a lone co-op player can start on their own.
+void readyStart() {
+    ServerOptions o = lobbyOptions();
+    o.startWhenAllReady = true;
+    Rig rig(o);
+    MatchClient& a = rig.addClient("First", 0x10BB);
+    MatchClient& b = rig.addClient("Second", 0x10BB);
+    rig.run(300);
+    CHECK(a.sendReady(true));
+    rig.run(500);
+    uint32_t ms = 0;
+    CHECK(b.countdown(rig.now, ms) == CountdownKind::None); // one of two is ready: nothing yet
+    CHECK(b.sendReady(true));
+    rig.run(500);
+    CHECK(rig.server->phase() == MatchPhase::Lobby);
+    CHECK(a.countdown(rig.now, ms) == CountdownKind::MatchStart);
+    CHECK(b.sendReady(false)); // changed their mind: the countdown stops
+    rig.run(600);
+    CHECK(rig.server->countdown(ms) == CountdownKind::None);
+    CHECK(a.countdown(rig.now, ms) == CountdownKind::None);
+    rig.run(3000);
+    CHECK(rig.server->phase() == MatchPhase::Lobby);
+    CHECK(b.sendReady(true));
+    rig.run(3600);
+    CHECK(rig.server->phase() == MatchPhase::Loading);
+
+    // Co-op alone: one ready player is "everybody".
+    ServerOptions c = lobbyOptions();
+    c.config.mode = MatchMode::Coop;
+    c.startWhenAllReady = true;
+    c.startCountdownMs = 0;
+    Rig solo(c);
+    MatchClient& s = solo.addClient("Solo", 0x10BB);
+    solo.run(300);
+    CHECK(solo.server->phase() == MatchPhase::Lobby);
+    CHECK(s.sendReady(true));
+    solo.run(300);
+    CHECK(solo.server->phase() == MatchPhase::Loading);
+    CHECK(solo.server->coopAuthority() == s.playerId());
+
+    // Off (a listen server): Ready alone starts nothing.
+    Rig listen(lobbyOptions());
+    MatchClient& l = listen.addClient("Guest", 0x10BB);
+    listen.run(300);
+    CHECK(l.sendReady(true));
+    listen.run(4000);
+    CHECK(listen.server->phase() == MatchPhase::Lobby && listen.server->countdown(ms) == CountdownKind::None);
+}
+
+// Server shutdown: disconnectAll() closes every connection at once and empties the roster.
+void shutdownDisconnects() {
+    Rig rig(lobbyOptions());
+    MatchClient& a = rig.addClient("A", 0x10BB);
+    MatchClient& b = rig.addClient("B", 0x10BB);
+    rig.run(300);
+    CHECK(a.connected() && b.connected());
+    rig.server->announce("The server is shutting down");
+    rig.run(100);
+    CHECK(rig.server->disconnectAll() == 2);
+    CHECK(rig.server->players().empty());
+    rig.run(300);
+    CHECK(!a.connected() && !b.connected());
+}
+
 int main() {
     wire();
     chatFlood();
@@ -216,6 +281,8 @@ int main() {
     pings();
     kicks();
     mods();
+    readyStart();
+    shutdownDisconnects();
     std::puts("net_lobby_test ok");
     return 0;
 }

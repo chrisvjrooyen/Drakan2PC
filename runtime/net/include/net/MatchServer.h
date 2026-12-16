@@ -35,7 +35,11 @@ struct ServerOptions {
     uint32_t lobbyCountdownMs = 5000; // countdown once autoStartPlayers have joined
     uint32_t startCountdownMs = 0;    // startMatch(): 0 = Loading at once, else a countdown (Status shows it) first
     bool hostKick = false; // honour Kick from the host (the longest connected player); a listen server sets it
-    std::string mods;      // comma separated mod pack names, reported in ServerInfo (<= kMaxModsLength)
+    // Lobby: once every connected player pressed Ready, start the match (startMatch(), so with its countdown); a player
+    // taking Ready back during that countdown cancels it. A dedicated server has no host to press Start Match, so it
+    // sets this; a listen server leaves it off (its host starts the match).
+    bool startWhenAllReady = false;
+    std::string mods; // comma separated mod pack names, reported in ServerInfo (<= kMaxModsLength)
     // Sanity limits for client claims (all in world units / ms).
     uint32_t respawnProtectionMs = 2000;
     uint16_t maxDamagePerHit = 200;
@@ -155,6 +159,11 @@ public:
     bool setConfig(const MatchConfigData& config);
     // End the current match early (Playing -> Results).
     void endMatch(uint64_t nowMs);
+    // A system chat line to every player (the dedicated server console's `say`, the shutdown notice).
+    void announce(const std::string& text);
+    // Close every connection (a server shutting down): each client is told at once instead of timing out, the roster
+    // empties and the match returns to the lobby. Returns how many players were connected.
+    size_t disconnectAll();
     // v5: the status answer for a LAN / direct query (see UdpTransport::setQueryResponder).
     ServerInfo info() const;
     // The wire answer for a raw Query body (empty when the request does not parse or the version differs).
@@ -228,7 +237,6 @@ private:
     void award(ServerPlayer& p, int32_t points);
     void tickObjectives();
     void resetObjectives();
-    void announce(const std::string& text);
     void sendStatus();
     void beginLoading();
     void resetPickups();
@@ -267,6 +275,7 @@ private:
     uint64_t lobbyCountdownStartMs_ = 0;
     bool countdownActive_ = false;
     bool startPending_ = false; // startMatch() countdown running
+    bool readyStart_ = false;   // that countdown was started by startWhenAllReady (a Ready taken back cancels it)
     uint64_t startPendingAtMs_ = 0;
     uint64_t lastStatusMs_ = 0;
     uint64_t lastSnapshotMs_ = 0;

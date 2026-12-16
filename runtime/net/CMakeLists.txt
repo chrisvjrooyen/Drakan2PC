@@ -1,6 +1,6 @@
 # Multiplayer layer (drakan::net): transport seam, protocol v1, authoritative MatchServer, MatchClient.
 #   drakan_net      std-only public headers; loopback transport everywhere, UDP transport where raw sockets exist
-#   drakan_server   headless dedicated server (no game, no ISO)
+#   drakan_server   headless dedicated server (no game, no ISO); released as DrakanServer.exe
 # See docs/reference/netcode.md.
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR) # standalone configure
     cmake_minimum_required(VERSION 3.21)
@@ -33,6 +33,8 @@ add_library(drakan_net STATIC
     src/MatchClient.cpp
     src/ArenaMaps.cpp
     src/GameModes.cpp
+    src/CampaignLevels.cpp
+    src/ServerConfig.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/ArenaMapsBuiltin.cpp")
 add_library(drakan::net ALIAS drakan_net)
 target_include_directories(drakan_net PUBLIC include)
@@ -64,6 +66,13 @@ if(DRAKAN_BUILD_RUNTIME_TESTS)
     add_executable(net_match_test tests/match_test.cpp)
     target_link_libraries(net_match_test PRIVATE drakan_net drakan::options)
     add_test(NAME net_match_test COMMAND net_match_test)
+
+    add_executable(net_server_config_test tests/server_config_test.cpp)
+    target_link_libraries(net_server_config_test PRIVATE drakan_net drakan::options)
+    add_test(NAME net_server_config_test COMMAND net_server_config_test)
+    # The server.ini shipped in the DrakanServer release zip must load without errors.
+    target_compile_definitions(net_server_config_test PRIVATE
+        DRAKAN_SERVER_INI="${CMAKE_CURRENT_LIST_DIR}/server/server.ini")
 
     add_executable(net_lobby_test tests/lobby_test.cpp)
     target_link_libraries(net_lobby_test PRIVATE drakan_net drakan::options)

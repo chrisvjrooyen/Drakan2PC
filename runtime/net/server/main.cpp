@@ -1,17 +1,20 @@
-// drakan_server: headless dedicated match server. Runs MatchServer over UdpTransport at a fixed tick.
-// No game, no ISO: it only tracks match state (see docs/reference/netcode.md).
-#include "net/ArenaMaps.h"
-#include "net/GameModes.h"
+// drakan_server (shipped as DrakanServer.exe): headless dedicated match server for co-op and deathmatch. Runs
+// MatchServer over UdpTransport at a fixed tick. No game, no ISO: it only tracks match state and relays the players'
+// worlds (see docs/reference/netcode.md "Dedicated server"). Settings come from server.ini, then the command line.
 #include "net/MatchServer.h"
+#include "net/ServerConfig.h"
 #include "net/UdpTransport.h"
 
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -19,42 +22,105 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace {
 
 std::atomic<bool> g_stop{false};
+std::atomic<bool> g_finished{false}; // main has said goodbye to the players (the console close handler waits for it)
 
 void onSignal(int) {
     g_stop = true;
 }
 
+#ifdef _WIN32
+// Closing the console window, logging off or shutting down: Windows ends the process when this returns, so ask the
+// loop to stop and give it a moment to tell the players.
+BOOL WINAPI onConsoleEvent(DWORD type) {
+    g_stop = true;
+    if (type == CTRL_CLOSE_EVENT || type == CTRL_LOGOFF_EVENT || type == CTRL_SHUTDOWN_EVENT) {
+        for (int i = 0; i < 40 && !g_finished; ++i)
+            Sleep(50);
+    }
+    return TRUE;
+}
+#endif
+
+// Console output, copied to the --log file when there is one.
+FILE* g_logFile = nullptr;
+
+void out(const char* fmt, ...) {
+    char buf[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    std::fputs(buf, stdout);
+    std::fflush(stdout);
+    if (g_logFile) {
+        std::fputs(buf, g_logFile);
+        std::fflush(g_logFile);
+    }
+}
+
+void err(const char* fmt, ...) {
+    char buf[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    std::fputs(buf, stderr);
+    std::fflush(stderr);
+    if (g_logFile) {
+        std::fputs(buf, g_logFile);
+        std::fflush(g_logFile);
+    }
+}
+
 void usage() {
-    std::puts("usage: drakan_server [options]\n"
-              "  --port N          UDP port (default 47800; LAN discovery probes 47800..47809)\n"
-              "  --name TEXT       server name shown in server lists\n"
-              "  --password TEXT   require this password to join\n"
-              "  --max-players N   1..16 (default 8)\n"
-              "  --mode dm|tdm|coop deathmatch, team deathmatch or co-op (default dm)\n"
-              "  --level NAME      level name clients should load (default \"\"); a multiplayer map name or id\n"
-              "                    (built in or from --maps) also gives the arena spawn points and pickups\n"
-              "  --maps FILE       extra multiplayer map definitions (the mp_maps.ini format)\n"
-              "  --frag-limit N    kills to win, 0 = none (default 20)\n"
-              "  --time-limit SEC  match length, 0 = none (default 600)\n"
-              "  --auto-start N    start the match once N players joined (default 2, 0 = never)\n"
-              "  --tick-rate HZ    server ticks per second (default 30)\n"
-              "  --profile-hash H  require this disc profile hash (hex, default accept any)\n"
-              "  --damage-scale F  multiplier on accepted hit damage (default 3)\n"
-              "  --respawn-ms N    respawn delay after a death, 500..60000 (default 3000)\n"
-              "  --max-hit-range F melee reach check between the two players, game units (default 900)\n"
-              "  --game-mode ID    custom game mode ([mode <id>] of the built-in list or --maps files): scoring,\n"
-              "                    teams, friendly fire, capture / hold objectives; also sets the limits it names\n"
-              "  --start-countdown SEC  countdown before a started match loads (default 5 with --auto-start)\n"
-              "  --results-sec SEC how long the results stay up before the lobby returns (default 15)\n"
-              "  --host-kick       the longest connected player may kick others and choose on the results screen\n"
-              "  --status-sec N    print the player table (ping, score, team) every N seconds (default 0 = off)\n"
-              "  --help\n"
-              "console commands (stdin): status | kick <id|name> | start | end | help | quit");
+    std::puts(
+        "usage: DrakanServer [options]\n"
+        "Settings are read from server.ini (next to the server, or in the current folder) and then from these\n"
+        "options; every option is also a server.ini key without the dashes (port = 47800).\n"
+        "  --config FILE     read this settings file instead of server.ini\n"
+        "  --no-config       read no settings file\n"
+        "  --port N          UDP port (default 47800; LAN discovery probes 47800..47809)\n"
+        "  --bind ADDR       listen on this IPv4 address only (default every interface)\n"
+        "  --name TEXT       server name shown in server lists\n"
+        "  --password TEXT   require this password to join\n"
+        "  --max-players N   1..16 (default 8)\n"
+        "  --mode dm|tdm|coop deathmatch, team deathmatch or co-op campaign (default dm)\n"
+        "  --level NAME      co-op: the campaign level to start from (1A, Surdana or \"Level 1A - Surdana\"; default\n"
+        "                    the first level). Deathmatch: a multiplayer map name or id (default the first map\n"
+        "                    that fits the mode); it gives the spawn points and pickups\n"
+        "  --maps FILE       extra multiplayer map and mode definitions (the mp_maps.ini format); repeatable\n"
+        "  --frag-limit N    kills to win, 0 = none (default 20)\n"
+        "  --time-limit SEC  match length, 0 = none (default 600)\n"
+        "  --auto-start N    start the match once N players joined (default 2, 0 = never)\n"
+        "  --ready-start yes|no  start the match once every player pressed Ready (default yes)\n"
+        "  --start-countdown SEC  countdown before a started match loads (default 5)\n"
+        "  --lobby-countdown SEC  countdown of --auto-start (default 5)\n"
+        "  --results-sec SEC how long the results stay up before the lobby returns (default 15)\n"
+        "  --game-mode ID    custom game mode ([mode <id>] of the built-in list or --maps files): scoring,\n"
+        "                    teams, friendly fire, capture / hold objectives; also sets the limits it names\n"
+        "  --host-kick       the longest connected player may kick others and choose on the results screen\n"
+        "  --tick-rate HZ    server ticks per second (default 30)\n"
+        "  --profile-hash H  require this disc profile hash (hex, default accept any)\n"
+        "  --mods LIST       mod pack names shown in server lists (comma separated)\n"
+        "  --damage-scale F  multiplier on accepted hit damage (default 3)\n"
+        "  --respawn-ms N    respawn delay after a death, 500..60000 (default 3000)\n"
+        "  --max-hit-range F melee reach check between the two players, game units (default 900)\n"
+        "  --status-sec N    print the player table (ping, score, team) every N seconds (default 0 = off)\n"
+        "  --log FILE        also append everything the console shows to FILE\n"
+        "  --help\n"
+        "console commands: status | say <text> | kick <id|name> | start | end | help | quit (or Ctrl+C)");
 }
 
 const char* phaseText(drakan::net::MatchPhase p) {
@@ -65,6 +131,11 @@ const char* phaseText(drakan::net::MatchPhase p) {
                                       : "results";
 }
 
+const char* modeText(drakan::net::MatchMode m) {
+    using drakan::net::MatchMode;
+    return m == MatchMode::Deathmatch ? "deathmatch" : m == MatchMode::Coop ? "co-op" : "team deathmatch";
+}
+
 // The player table of the console `status` command: id, name, team, ready, score, kills / deaths, ping.
 std::string playerTable(const drakan::net::MatchServer& server) {
     using namespace drakan::net;
@@ -72,9 +143,12 @@ std::string playerTable(const drakan::net::MatchServer& server) {
     uint32_t ms = 0;
     const CountdownKind kind = server.countdown(ms);
     o << "phase " << phaseText(server.phase()) << ", " << server.players().size() << "/"
-      << static_cast<int>(server.config().maxPlayers) << " players, level '" << server.config().level << "'";
+      << static_cast<int>(server.config().maxPlayers) << " players, " << modeText(server.config().mode) << ", level '"
+      << server.config().level << "'";
     if (!server.config().modeId.empty())
         o << ", mode " << server.config().modeId;
+    if (server.config().mode == MatchMode::Coop && server.coopAuthority() != kNoPlayer)
+        o << ", world owner " << static_cast<int>(server.coopAuthority());
     if (kind != CountdownKind::None)
         o << ", " << (kind == CountdownKind::MatchStart ? "match starts in " : "next match in ") << (ms + 999) / 1000
           << " s";
@@ -103,183 +177,153 @@ std::string playerTable(const drakan::net::MatchServer& server) {
     return o.str();
 }
 
-bool parseUint(const char* s, unsigned long long maxValue, unsigned long long& out, int base = 10) {
-    char* end = nullptr;
-    out = std::strtoull(s, &end, base);
-    return end != s && *end == '\0' && out <= maxValue;
+bool readFile(const std::filesystem::path& path, std::string& text) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        return false;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    text = ss.str();
+    return true;
+}
+
+// The settings file to read when --config names none: server.ini in the current folder, else next to the server.
+std::filesystem::path defaultConfigPath(const char* argv0) {
+    std::error_code ec;
+    if (std::filesystem::is_regular_file("server.ini", ec))
+        return "server.ini";
+    if (argv0 && *argv0) {
+        const std::filesystem::path beside = std::filesystem::path(argv0).parent_path() / "server.ini";
+        if (std::filesystem::is_regular_file(beside, ec))
+            return beside;
+    }
+    return {};
+}
+
+std::string wallClock() {
+    const std::time_t t = std::time(nullptr);
+    char buf[32];
+    std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", std::localtime(&t));
+    return buf;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
     using namespace drakan::net;
-    ServerOptions opt;
-    opt.autoStartPlayers = 2;
-    applyDrakanPvpTuning(opt);
-    unsigned long long port = kDefaultPort;
-    unsigned long long tickRate = 30;
-    std::string gameMode;
-    unsigned long long statusSec = 0;
-    bool startCountdownGiven = false;
 
-    std::vector<std::string> mapFiles;
+    // The command line as key / value pairs; --config, --no-config and --help are handled here.
+    std::vector<std::pair<std::string, std::string>> cli;
+    std::string configPath;
+    bool noConfig = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        const auto value = [&]() -> const char* {
-            if (i + 1 >= argc) {
-                std::fprintf(stderr, "missing value for %s\n", a.c_str());
-                std::exit(2);
-            }
-            return argv[++i];
-        };
-        unsigned long long v = 0;
-        if (a == "--help" || a == "-h") {
+        if (a == "--help" || a == "-h" || a == "/?") {
             usage();
             return 0;
-        } else if (a == "--port") {
-            if (!parseUint(value(), 65535, port))
-                return std::fprintf(stderr, "bad --port\n"), 2;
-        } else if (a == "--max-players") {
-            if (!parseUint(value(), kMaxPlayers, v) || v < 1)
-                return std::fprintf(stderr, "bad --max-players (1..%zu)\n", kMaxPlayers), 2;
-            opt.config.maxPlayers = static_cast<uint8_t>(v);
-        } else if (a == "--mode") {
-            const std::string m = value();
-            if (m == "dm")
-                opt.config.mode = MatchMode::Deathmatch;
-            else if (m == "tdm")
-                opt.config.mode = MatchMode::TeamDeathmatch;
-            else if (m == "coop")
-                opt.config.mode = MatchMode::Coop;
-            else
-                return std::fprintf(stderr, "bad --mode (dm|tdm|coop)\n"), 2;
-        } else if (a == "--name") {
-            opt.config.serverName = std::string(value()).substr(0, kMaxServerNameLength);
-        } else if (a == "--password") {
-            opt.password = value();
-            if (opt.password.size() > kMaxPasswordLength)
-                return std::fprintf(stderr, "--password too long\n"), 2;
-        } else if (a == "--level") {
-            opt.config.level = value();
-            if (opt.config.level.size() > kMaxLevelLength)
-                return std::fprintf(stderr, "--level too long\n"), 2;
-        } else if (a == "--frag-limit") {
-            if (!parseUint(value(), 65535, v))
-                return std::fprintf(stderr, "bad --frag-limit\n"), 2;
-            opt.config.fragLimit = static_cast<uint16_t>(v);
-        } else if (a == "--time-limit") {
-            if (!parseUint(value(), 65535, v))
-                return std::fprintf(stderr, "bad --time-limit\n"), 2;
-            opt.config.timeLimitSec = static_cast<uint16_t>(v);
-        } else if (a == "--auto-start") {
-            if (!parseUint(value(), kMaxPlayers, v))
-                return std::fprintf(stderr, "bad --auto-start\n"), 2;
-            opt.autoStartPlayers = static_cast<uint8_t>(v);
-        } else if (a == "--tick-rate") {
-            if (!parseUint(value(), 240, tickRate) || tickRate < 1)
-                return std::fprintf(stderr, "bad --tick-rate (1..240)\n"), 2;
-        } else if (a == "--profile-hash") {
-            if (!parseUint(value(), ~0ULL, v, 16))
-                return std::fprintf(stderr, "bad --profile-hash\n"), 2;
-            opt.profileHash = v;
-        } else if (a == "--damage-scale") {
-            opt.damageScale = static_cast<float>(std::atof(value()));
-            if (!(opt.damageScale >= 0.1f && opt.damageScale <= 100.0f))
-                return std::fprintf(stderr, "bad --damage-scale (0.1..100)\n"), 2;
-        } else if (a == "--respawn-ms") {
-            if (!parseUint(value(), 60000, v) || v < 500)
-                return std::fprintf(stderr, "bad --respawn-ms (500..60000)\n"), 2;
-            opt.config.respawnDelayMs = static_cast<uint16_t>(v);
-        } else if (a == "--game-mode") {
-            gameMode = value();
-        } else if (a == "--start-countdown") {
-            if (!parseUint(value(), 60, v))
-                return std::fprintf(stderr, "bad --start-countdown (0..60)\n"), 2;
-            opt.startCountdownMs = static_cast<uint32_t>(v) * 1000u;
-            startCountdownGiven = true;
-        } else if (a == "--results-sec") {
-            if (!parseUint(value(), 600, v) || v < 1)
-                return std::fprintf(stderr, "bad --results-sec (1..600)\n"), 2;
-            opt.resultsDurationMs = static_cast<uint32_t>(v) * 1000u;
-        } else if (a == "--host-kick") {
-            opt.hostKick = true;
-        } else if (a == "--status-sec") {
-            if (!parseUint(value(), 3600, statusSec))
-                return std::fprintf(stderr, "bad --status-sec\n"), 2;
-        } else if (a == "--maps") {
-            mapFiles.emplace_back(value());
-        } else if (a == "--max-hit-range") {
-            opt.maxHitRange = static_cast<float>(std::atof(value()));
-        } else {
-            std::fprintf(stderr, "unknown option %s\n", a.c_str());
+        }
+        if (a.size() < 3 || a.compare(0, 2, "--") != 0) {
+            std::fprintf(stderr, "unexpected argument '%s' (options start with --; --help lists them)\n", a.c_str());
+            return 2;
+        }
+        const std::string key = a.substr(2);
+        if (key == "no-config") {
+            noConfig = true;
+            continue;
+        }
+        if (serverSettingIsSwitch(key)) {
+            cli.emplace_back(key, "yes");
+            continue;
+        }
+        if (i + 1 >= argc) {
+            std::fprintf(stderr, "missing value for %s\n", a.c_str());
+            return 2;
+        }
+        if (key == "config")
+            configPath = argv[++i];
+        else
+            cli.emplace_back(key, argv[++i]);
+    }
+
+    DedicatedServerConfig cfg = defaultDedicatedServerConfig();
+    std::vector<std::string> startupNotes;
+    if (!noConfig) {
+        const std::filesystem::path path =
+            configPath.empty() ? defaultConfigPath(argc > 0 ? argv[0] : nullptr) : std::filesystem::path(configPath);
+        if (!path.empty()) {
+            std::string text;
+            if (!readFile(path, text)) {
+                std::fprintf(stderr, "cannot read the settings file %s\n", path.string().c_str());
+                return 2;
+            }
+            std::vector<std::string> errors;
+            if (!applyServerConfigText(cfg, text, path.string(), errors)) {
+                for (const std::string& e : errors)
+                    std::fprintf(stderr, "%s\n", e.c_str());
+                return 2;
+            }
+            startupNotes.push_back("settings from " + path.string());
+        }
+    }
+    for (const auto& [key, value] : cli) {
+        std::string error;
+        if (!applyServerSetting(cfg, key, value, error)) {
+            std::fprintf(stderr, "--%s: %s\n", key.c_str(), error.c_str());
             usage();
             return 2;
         }
     }
-    opt.tickRateHz = static_cast<uint8_t>(tickRate);
-    if (!startCountdownGiven && opt.autoStartPlayers > 0)
-        opt.startCountdownMs = 5000; // the console `start` and the lobby show a countdown like the listen server's
-    ModeCatalog modeCatalog;
 
-    { // multiplayer maps: the built-in list, then the --maps files (a later definition of an id wins)
-        ArenaCatalog maps;
-        std::vector<std::string> errors;
-        maps.add(builtinArenaText(), "built-in", &errors);
-        modeCatalog.add(builtinArenaText(), "built-in", &errors);
-        for (const std::string& f : mapFiles) {
-            std::ifstream in(f, std::ios::binary);
-            if (!in) {
-                std::fprintf(stderr, "cannot read --maps %s\n", f.c_str());
-                return 2;
-            }
-            std::stringstream ss;
-            ss << in.rdbuf();
-            maps.add(ss.str(), f, &errors);
-            modeCatalog.add(ss.str(), f, &errors);
+    if (!cfg.logFile.empty()) {
+        g_logFile = std::fopen(cfg.logFile.c_str(), "ab");
+        if (!g_logFile) {
+            std::fprintf(stderr, "cannot open the log file %s\n", cfg.logFile.c_str());
+            return 2;
         }
-        for (const std::string& e : errors)
-            std::fprintf(stderr, "maps: %s\n", e.c_str());
-        opt.rotation = maps.arenas(); // "Next map" on the results screen walks through the whole list
-        opt.modes = modeCatalog.modes();
-        if (!gameMode.empty()) {
-            const ModeDef* mode = modeCatalog.find(gameMode);
-            if (!mode)
-                return std::fprintf(stderr, "unknown --game-mode '%s'\n", gameMode.c_str()), 2;
-            applyModeToConfig(*mode, opt.config);
-            std::printf("drakan_server: game mode '%s' (%s): score_kill %d, score_death %d, limit %u, %u teams, %zu "
-                        "objectives\n",
-                        mode->id.c_str(), mode->name.c_str(), mode->scoreKill, mode->scoreDeath, mode->fragLimit,
-                        mode->teamCount(), mode->objectives.size());
+        std::fprintf(g_logFile, "---- DrakanServer started %s\n", wallClock().c_str());
+    }
+    for (const std::string& n : startupNotes)
+        out("drakan_server: %s\n", n.c_str());
+
+    std::vector<MapDefinitions> extraMaps;
+    for (const std::string& f : cfg.mapFiles) {
+        MapDefinitions m;
+        m.origin = f;
+        if (!readFile(f, m.text)) {
+            err("cannot read the maps file %s\n", f.c_str());
+            return 2;
         }
-        if (const ArenaDef* arena = maps.find(opt.config.level)) {
-            if (const ModeDef* mode = modeCatalog.find(gameMode); mode && !modeFitsArena(*mode, *arena)) {
-                std::string why;
-                modeFitsArena(*mode, *arena, &why);
-                std::fprintf(stderr, "map '%s' does not fit game mode '%s': %s\n", arena->name.c_str(),
-                             mode->id.c_str(), why.c_str());
-                return 2;
-            }
-            if (opt.config.mode == MatchMode::Coop ||
-                (gameMode.empty() && ((opt.config.mode == MatchMode::TeamDeathmatch && !arena->teamDeathmatch) ||
-                                      (opt.config.mode == MatchMode::Deathmatch && !arena->deathmatch)))) {
-                std::fprintf(stderr, "map '%s' does not support this mode\n", arena->name.c_str());
-                return 2;
-            }
-            opt.hasArena = true;
-            opt.arena = *arena;
-            opt.config.level = arena->name;
-            if (!(opt.config.modeId.size() && modeCatalog.find(opt.config.modeId) &&
-                  modeCatalog.find(opt.config.modeId)->startHealth))
-                opt.config.startHealth = arena->startHealth;
-            opt.config.maxPlayers = std::min<uint8_t>(opt.config.maxPlayers, arena->maxPlayers);
-            std::printf("drakan_server: multiplayer map '%s' (%s): %zu spawn points, %zu pickups\n",
-                        arena->name.c_str(), arena->level.c_str(), arena->spawns.size(), arena->pickups.size());
+        extraMaps.push_back(std::move(m));
+    }
+    {
+        std::vector<std::string> notes;
+        std::string error;
+        const bool ok = finalizeServerConfig(cfg, extraMaps, notes, error);
+        for (const std::string& n : notes)
+            out("drakan_server: %s\n", n.c_str());
+        if (!ok) {
+            err("drakan_server: %s\n", error.c_str());
+            return 2;
         }
     }
+    ServerOptions& opt = cfg.options;
+    opt.tickRateHz = static_cast<uint8_t>(cfg.tickRate);
+    opt.serverId = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count() ^
+                                         static_cast<uint64_t>(std::time(nullptr)));
 
     UdpTransport transport;
-    if (!transport.available() || !transport.listen(static_cast<uint16_t>(port))) {
-        std::fprintf(stderr, "cannot listen on UDP port %llu\n", port);
+    const uint16_t port = cfg.port ? cfg.port : basePort();
+    if (!transport.available()) {
+        err("cannot start networking on this PC\n");
+        return 1;
+    }
+    if (!transport.setBindAddress(cfg.bindAddress)) {
+        err("bad bind address '%s' (an IPv4 address such as 192.168.1.10)\n", cfg.bindAddress.c_str());
+        return 2;
+    }
+    if (!transport.listen(port)) {
+        err("cannot listen on UDP port %u%s%s (another server running?)\n", port, cfg.bindAddress.empty() ? "" : " of ",
+            cfg.bindAddress.c_str());
         return 1;
     }
 
@@ -292,19 +336,22 @@ int main(int argc, char** argv) {
     MatchServer server(transport, opt);
     transport.setQueryResponder([&server](const std::vector<uint8_t>& req) { return server.answerQuery(req); });
     server.onLog = [&](const std::string& line) {
-        std::printf("[%8.3f] %s\n", static_cast<double>(elapsedMs()) / 1000.0, line.c_str());
-        std::fflush(stdout);
+        out("[%8.3f] %s\n", static_cast<double>(elapsedMs()) / 1000.0, line.c_str());
     };
-    std::printf("drakan_server: protocol v%u, UDP port %u, %s, max %u players, tick %llu Hz\n", kProtocolVersion,
-                transport.localPort(),
-                opt.config.mode == MatchMode::Deathmatch ? "deathmatch"
-                : opt.config.mode == MatchMode::Coop     ? "co-op"
-                                                         : "team deathmatch",
-                opt.config.maxPlayers, tickRate);
-    std::fflush(stdout);
+    out("drakan_server: protocol v%u, UDP %s%s%u, %s, max %u players, tick %u Hz%s%s\n", kProtocolVersion,
+        cfg.bindAddress.empty() ? "port " : cfg.bindAddress.c_str(), cfg.bindAddress.empty() ? "" : ":",
+        transport.localPort(), modeText(opt.config.mode), opt.config.maxPlayers, cfg.tickRate,
+        opt.password.empty() ? "" : ", password", opt.startWhenAllReady ? ", starts when everyone is ready" : "");
+    out("drakan_server: type `help` for the console commands, `quit` or Ctrl+C to stop\n");
 
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
+#ifdef SIGBREAK
+    std::signal(SIGBREAK, onSignal);
+#endif
+#ifdef _WIN32
+    SetConsoleCtrlHandler(onConsoleEvent, TRUE);
+#endif
 
     // Console: lines from stdin, handled on the server thread (the MatchServer is not thread safe). The reader is
     // detached and may still sit in getline() when main returns, so the queue it fills is shared ownership, not a local
@@ -322,10 +369,7 @@ int main(int argc, char** argv) {
         }
     });
     consoleThread.detach();
-    const auto say = [&](const std::string& text) {
-        std::printf("%s", text.c_str());
-        std::fflush(stdout);
-    };
+    const auto say = [&](const std::string& text) { out("%s", text.c_str()); };
     const auto handleConsole = [&](const std::string& line) {
         std::istringstream in(line);
         std::string cmd;
@@ -334,6 +378,11 @@ int main(int argc, char** argv) {
         std::getline(in >> std::ws, rest);
         if (cmd == "status" || cmd == "players") {
             say(playerTable(server));
+        } else if (cmd == "say") {
+            if (rest.empty())
+                say("usage: say <text>\n");
+            else
+                server.announce(rest.substr(0, kMaxChatLength));
         } else if (cmd == "kick") {
             if (rest.empty()) {
                 say("usage: kick <id|name>\n");
@@ -358,10 +407,10 @@ int main(int argc, char** argv) {
             server.endMatch(elapsedMs());
         } else if (cmd == "lobby") {
             say("the results screen's Back to lobby is the host's button; use `end` and wait for the results timer\n");
-        } else if (cmd == "quit" || cmd == "exit") {
+        } else if (cmd == "quit" || cmd == "exit" || cmd == "stop") {
             g_stop = true;
         } else if (cmd == "help" || cmd == "?") {
-            say("commands: status | kick <id|name> | start | end | quit\n");
+            say("commands: status | say <text> | kick <id|name> | start | end | quit\n");
         } else if (!cmd.empty()) {
             say("unknown command '" + cmd + "' (help)\n");
         }
@@ -370,7 +419,7 @@ int main(int argc, char** argv) {
     int lastCountdownSec = -1;
     CountdownKind lastCountdownKind = CountdownKind::None;
 
-    const auto period = std::chrono::microseconds(1000000 / tickRate);
+    const auto period = std::chrono::microseconds(1000000 / cfg.tickRate);
     auto next = std::chrono::steady_clock::now();
     while (!g_stop) {
         server.tick(elapsedMs());
@@ -389,14 +438,14 @@ int main(int argc, char** argv) {
             const int sec = kind == CountdownKind::None ? -1 : static_cast<int>((ms + 999) / 1000);
             if (kind != lastCountdownKind || sec != lastCountdownSec) {
                 if (kind != CountdownKind::None)
-                    std::printf("[%8.3f] %s in %d s\n", static_cast<double>(elapsedMs()) / 1000.0,
-                                kind == CountdownKind::MatchStart ? "match starts" : "next match (lobby)", sec),
-                        std::fflush(stdout);
+                    out("[%8.3f] %s in %d s\n", static_cast<double>(elapsedMs()) / 1000.0,
+                        kind == CountdownKind::MatchStart ? "match starts" : "next match (lobby)", sec);
                 lastCountdownKind = kind;
                 lastCountdownSec = sec;
             }
         }
-        if (statusSec > 0 && elapsedMs() - lastStatusPrintMs >= statusSec * 1000 && !server.players().empty()) {
+        if (cfg.statusSec > 0 && elapsedMs() - lastStatusPrintMs >= cfg.statusSec * 1000ull &&
+            !server.players().empty()) {
             lastStatusPrintMs = elapsedMs();
             say(playerTable(server));
         }
@@ -406,6 +455,25 @@ int main(int argc, char** argv) {
             next = now; // fell behind; do not burst
         std::this_thread::sleep_until(next);
     }
-    std::puts("drakan_server: shutting down");
+
+    // Shutdown: tell the players (a chat line, then the transport's disconnect) instead of leaving them to time out.
+    out("drakan_server: shutting down\n");
+    if (!server.players().empty()) {
+        server.announce("The server is shutting down");
+        const uint64_t until = elapsedMs() + 300;
+        while (elapsedMs() < until) {
+            server.tick(elapsedMs());
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    const size_t dropped = server.disconnectAll();
+    if (dropped)
+        out("drakan_server: disconnected %zu player(s)\n", dropped);
+    if (g_logFile) {
+        std::fprintf(g_logFile, "---- DrakanServer stopped %s\n", wallClock().c_str());
+        std::fclose(g_logFile);
+        g_logFile = nullptr;
+    }
+    g_finished = true;
     return 0;
 }

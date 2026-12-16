@@ -105,6 +105,20 @@ void MatchServer::tick(uint64_t nowMs) {
 
     switch (phase_) {
         case MatchPhase::Lobby:
+            if (options_.startWhenAllReady) {
+                if (!startPending_ && allReady()) {
+                    log("every player is ready");
+                    if (startMatch(now_))
+                        readyStart_ = startPending_;
+                } else if (startPending_ && readyStart_ && !allReady()) {
+                    startPending_ = false;
+                    readyStart_ = false;
+                    lastStatusMs_ = 0; // the clients' countdown goes away at once
+                    log("start countdown cancelled (a player is no longer ready)");
+                }
+                if (phase_ != MatchPhase::Lobby)
+                    break;
+            }
             if (startPending_) {
                 if (players_.empty())
                     startPending_ = false;
@@ -360,6 +374,22 @@ void MatchServer::announce(const std::string& text) {
     broadcast(encode(c), Channel::Reliable);
 }
 
+size_t MatchServer::disconnectAll() {
+    size_t players = 0;
+    std::vector<PeerId> ids;
+    ids.reserve(peers_.size());
+    for (const auto& kv : peers_)
+        ids.push_back(kv.first);
+    for (PeerId id : ids) {
+        if (peers_[id].player != kNoPlayer)
+            ++players;
+        removePlayer(id);
+        transport_.disconnect(id);
+        peers_.erase(id);
+    }
+    return players;
+}
+
 void MatchServer::onHello(PeerId peer, Peer& state, const std::vector<uint8_t>& data) {
     Hello h;
     if (!decode(data, h)) {
@@ -528,6 +558,7 @@ void MatchServer::setPhase(MatchPhase p, bool byHost, EndReason reason) {
     phaseStartMs_ = now_;
     countdownActive_ = false;
     startPending_ = false;
+    readyStart_ = false;
     PhaseChange pc;
     pc.phase = p;
     pc.serverTimeMs = serverTimeMs();
@@ -582,6 +613,7 @@ bool MatchServer::startMatch(uint64_t nowMs) {
     if (options_.startCountdownMs > 0) {
         if (!startPending_) {
             startPending_ = true;
+            readyStart_ = false;
             startPendingAtMs_ = now_;
             log("start countdown " + std::to_string(options_.startCountdownMs) + " ms");
             lastStatusMs_ = 0; // tell the clients now

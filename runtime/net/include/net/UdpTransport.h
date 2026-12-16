@@ -26,6 +26,10 @@ public:
     bool available() const;
 
     bool listen(uint16_t port) override;
+    // Listen on one IPv4 address ("192.168.1.10") instead of every interface; "" / "0.0.0.0" = every interface. Call
+    // before listen(). False when the text is not an IPv4 address or the socket is already open. A server bound to one
+    // address may miss LAN discovery broadcasts on some systems; players can still add it by address.
+    bool setBindAddress(const std::string& ipv4);
     PeerId connect(const std::string& host, uint16_t port) override;
     void disconnect(PeerId peer) override;
     using Transport::send;

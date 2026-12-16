@@ -159,6 +159,7 @@ struct UdpTransport::Impl {
     bool started = false;
     SocketHandle sock = kBadSocket;
     uint16_t port = 0;
+    uint32_t bindAddr = 0; // network order; 0 = INADDR_ANY (setBindAddress)
     bool listening = false;
     PeerId nextPeer = 1;
     std::unordered_map<PeerId, Peer> peers;
@@ -202,7 +203,7 @@ struct UdpTransport::Impl {
             return false;
         sockaddr_in a{};
         a.sin_family = AF_INET;
-        a.sin_addr.s_addr = htonl(INADDR_ANY);
+        a.sin_addr.s_addr = bindAddr ? bindAddr : htonl(INADDR_ANY);
         a.sin_port = htons(bindPort);
         if (::bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || !setNonBlocking(s)) {
             closeSocket(s);
@@ -570,6 +571,20 @@ bool UdpTransport::poll(TransportEvent& out) {
     }
     out = std::move(impl_->events.front());
     impl_->events.pop_front();
+    return true;
+}
+
+bool UdpTransport::setBindAddress(const std::string& ipv4) {
+    if (impl_->sock != kBadSocket)
+        return false; // the socket is already bound
+    if (ipv4.empty() || ipv4 == "0.0.0.0" || ipv4 == "*") {
+        impl_->bindAddr = 0;
+        return true;
+    }
+    in_addr a{};
+    if (inet_pton(AF_INET, ipv4.c_str(), &a) != 1)
+        return false;
+    impl_->bindAddr = a.s_addr;
     return true;
 }
 
