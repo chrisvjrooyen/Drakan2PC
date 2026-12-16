@@ -25,71 +25,223 @@
     <button class="motion" type="button" aria-label="Pause scene" title="Pause scene" hidden></button>
   </section>
 
-  <section id="features" class="band split" aria-labelledby="hd-title">
+  <section id="features" class="band whats-new" aria-labelledby="features-title">
     <header class="band-head">
-      <h2 id="hd-title">HD textures</h2>
-      <p>Compare the original textures with the HD pack built from your disc. Drag the divider or choose a different scene.</p>
-      <a href="guides/extras.html">Set up HD textures</a>
+      <h2 id="features-title">What’s new on PC</h2>
+      <p>The same story, levels and saves as your disc, rebuilt for modern hardware. Every change is optional, so you can still play it the PS2 way.</p>
     </header>
-    <!-- media:hd-compare -->
-  </section>
+    <div class="explorer" data-explorer>
+      <div class="explorer-tabs" role="tablist" aria-label="What’s new on PC" aria-orientation="vertical">
+        <p class="explorer-group" role="presentation">Look</p>
+        <button type="button" role="tab" id="tab-hd" aria-controls="new-hd" aria-selected="true"><b>HD textures</b><small>Generated from your disc</small></button>
+        <button type="button" role="tab" id="tab-fps" aria-controls="new-fps" aria-selected="false"><b>Frame rate</b><small>30, 60 or uncapped</small></button>
+        <button type="button" role="tab" id="tab-rt" aria-controls="new-rt" aria-selected="false"><b>Ray tracing and DLSS</b><small>Water, shadows, upscaling</small></button>
+        <button type="button" role="tab" id="tab-display" aria-controls="new-display" aria-selected="false"><b>Widescreen and settings</b><small>Up to 4K, F1 anywhere</small></button>
+        <button type="button" role="tab" id="tab-movies" aria-controls="new-movies" aria-selected="false"><b>Movies and subtitles</b><small>4× upscaled, narration captions</small></button>
+        <p class="explorer-group" role="presentation">Play</p>
+        <button type="button" role="tab" id="tab-controls" aria-controls="new-controls" aria-selected="false"><b>Mouse and keyboard</b><small>Direct look, WASD, any key</small></button>
+        <button type="button" role="tab" id="tab-bow" aria-controls="new-bow" aria-selected="false"><b>Bow aiming</b><small>Crosshair while you move</small></button>
+        <button type="button" role="tab" id="tab-dual" aria-controls="new-dual" aria-selected="false"><b>Dual wielding</b><small>A weapon in each hand</small></button>
+        <button type="button" role="tab" id="tab-inventory" aria-controls="new-inventory" aria-selected="false"><b>Inventory and map</b><small>Over the live game</small></button>
+        <button type="button" role="tab" id="tab-saves" aria-controls="new-saves" aria-selected="false"><b>Saves</b><small>Quicksave and previews</small></button>
+        <p class="explorer-group" role="presentation">Beyond the PS2</p>
+        <button type="button" role="tab" id="tab-platforms" aria-controls="new-platforms" aria-selected="false"><b>Play anywhere</b><small>Windows, Linux, Android, browser</small></button>
+        <button type="button" role="tab" id="tab-multiplayer" aria-controls="new-multiplayer" aria-selected="false"><b>Multiplayer</b><small>Arenas and campaign co-op</small></button>
+        <button type="button" role="tab" id="tab-editor" aria-controls="new-editor" aria-selected="false"><b>Level and mod editor</b><small>Build your own campaign</small></button>
+        <button type="button" role="tab" id="tab-save-editor" aria-controls="new-save-editor" aria-selected="false"><b>Save Game Editor</b><small>Items, skills and quests</small></button>
+        <button type="button" role="tab" id="tab-ootf" aria-controls="new-ootf" aria-selected="false"><b>Order of the Flame</b><small>The first game, in this engine</small></button>
+      </div>
 
-  <section class="band" aria-labelledby="controls-title">
-    <header class="band-head"><h2 id="controls-title">Mouse and keyboard</h2><p>Direct mouse look, WASD and a crosshair for the bow.</p></header>
-    <div class="clip-grid">
-      <!-- media:mouse-look -->
-      <!-- media:bow-aim -->
+      <div class="explorer-panels">
+        <article class="explorer-panel" role="tabpanel" id="new-hd" aria-labelledby="tab-hd" tabindex="0">
+          <div class="explorer-copy">
+            <h3>HD textures</h3>
+            <p class="was-now"><span>PS2</span>Original textures <span>PC</span>An HD pack generated on your PC from your own disc, or live upscaling</p>
+            <p>Drag the divider to compare the same frame, or choose another scene.</p>
+            <a href="guides/extras.html">Set up HD textures</a>
+          </div>
+          <!-- media:hd-compare -->
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-fps" aria-labelledby="tab-fps" tabindex="0">
+          <div class="explorer-copy">
+            <h3>30, 60 or uncapped</h3>
+            <p class="was-now"><span>PS2</span>30 FPS <span>PC</span>30, 60 or uncapped, with the game running at the same speed</p>
+            <p>Choose the rate under PC Settings → Display. F2 shows the world rate and presented frames.</p>
+            <a href="guides/settings.html">Graphics and PC settings</a>
+          </div>
+          <!-- media:frame-rate -->
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-rt" aria-labelledby="tab-rt" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Ray tracing and DLSS</h3>
+            <p class="was-now"><span>PS2</span>Original lighting and water <span>PC</span>Modern water, ray-traced reflections and soft shadows, DLSS and DLAA on NVIDIA RTX</p>
+            <p>Direct3D 11 traces in hardware on a DirectX Raytracing GPU; the WebGPU renderer traces in compute shaders.</p>
+            <a href="guides/enhancements.html#ray-tracing-and-dlss">How the effects work</a>
+          </div>
+          <!-- media:rt-compare -->
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-display" aria-labelledby="tab-display" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Widescreen and PC Settings</h3>
+            <p class="was-now"><span>PS2</span>Standard definition, 4:3, console menus <span>PC</span>Up to 4K widescreen, with PC Settings on F1 in every menu and level</p>
+            <p>Display, audio, controls and gameplay options, most of them live while you play.</p>
+            <a href="guides/settings.html">Every setting explained</a>
+          </div>
+          <!-- media:pc-settings-windows -->
+          <ul class="spec-list">
+            <li><!-- media:clip-widescreen --></li>
+            <li><!-- media:clip-pc-settings --></li>
+          </ul>
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-movies" aria-labelledby="tab-movies" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Movies and subtitles</h3>
+            <p class="was-now"><span>PS2</span>512×512 movies, subtitles for dialogue only <span>PC</span>4× upscaled intro, ending and logo, with narration subtitles</p>
+            <p>The upscaled movies and subtitles are built locally from your disc.</p>
+            <a href="guides/extras.html">HD textures, video and subtitles</a>
+          </div>
+          <div class="explorer-media">
+            <!-- media:movie-compare -->
+            <!-- media:narration-subtitles -->
+          </div>
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-controls" aria-labelledby="tab-controls" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Mouse and keyboard</h3>
+            <p class="was-now"><span>PS2</span>DualShock 2 <span>PC</span>Direct mouse look, WASD, rebindable keys, XInput controllers and touch on Android</p>
+            <p>The mouse turns Rynn and tilts the camera directly, with no stick emulation. F10 releases the pointer.</p>
+            <a href="guides/controls.html">Controls and combat</a>
+          </div>
+          <!-- media:mouse-look -->
+          <ul class="spec-list">
+            <li><!-- media:clip-rebind --></li>
+          </ul>
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-bow" aria-labelledby="tab-bow" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Bow aiming</h3>
+            <p class="was-now"><span>PS2</span>Stand still and use the sight <span>PC</span>Hold to draw and aim at a crosshair, release to shoot, while walking, strafing or jumping</p>
+            <p>The Order of the Flame style is the default. Classic keeps the original controls.</p>
+            <a href="guides/controls.html">Bow aiming styles</a>
+          </div>
+          <!-- media:bow-aim -->
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-dual" aria-labelledby="tab-dual" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Dual wielding</h3>
+            <p class="was-now"><span>PS2</span>Weapon and shield <span>PC</span>An optional second one-handed weapon in Rynn’s left hand</p>
+            <p>Turn it on under PC Settings → Gameplay → Combat.</p>
+            <a href="guides/controls.html">Controls and combat</a>
+          </div>
+          <!-- media:dual-wield -->
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-inventory" aria-labelledby="tab-inventory" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Inventory and map</h3>
+            <p class="was-now"><span>PS2</span>Paused inventory pages <span>PC</span>A mouse-driven Tab inventory, a full-screen M map and an I quick strip</p>
+            <p>Each screen opens over the live game and can be switched back to the original on its own.</p>
+            <a href="guides/enhancements.html#inventory-map-and-menus">Inventory, map and menus</a>
+          </div>
+          <div class="explorer-media">
+            <!-- media:tab-inventory -->
+            <!-- media:map-view -->
+            <!-- media:inventory-strip -->
+          </div>
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-saves" aria-labelledby="tab-saves" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Saves</h3>
+            <p class="was-now"><span>PS2</span>Memory card slots <span>PC</span>F5 quicksave, F8 quickload, and a picture of where you left off in every save</p>
+            <p>Saves stay on your PC. PAL and USA English saves convert in either direction.</p>
+            <a href="guides/saves.html">Saves and updates</a>
+          </div>
+          <!-- media:load-game -->
+          <ul class="spec-list">
+            <li><!-- media:clip-quicksave --></li>
+            <li><!-- media:clip-save-previews --></li>
+          </ul>
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-platforms" aria-labelledby="tab-platforms" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Play anywhere</h3>
+            <p class="was-now"><span>PS2</span>PlayStation 2 <span>PC</span>Windows, Linux, Android and desktop Chrome or Edge, from a PAL or USA disc</p>
+            <p>Each player is built on your own machine from your own disc image. Options vary by platform.</p>
+            <a href="get-started.html">Get started</a>
+          </div>
+          <div class="explorer-media">
+            <!-- media:linux-gameplay -->
+            <!-- media:browser-gameplay -->
+          </div>
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-multiplayer" aria-labelledby="tab-multiplayer" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Multiplayer</h3>
+            <p class="was-now"><span>PS2</span>Single player only <span>PC</span>Deathmatch, team deathmatch and campaign co-op</p>
+            <p>Host from the title screen and play over your local network or a private VPN. No account or online service.</p>
+            <a href="guides/multiplayer.html">Host or join a game</a>
+          </div>
+          <ul class="fact-grid">
+            <li><b>2 to 12</b><span>players per match</span></li>
+            <li><b>Deathmatch</b><span>kills and time limits</span></li>
+            <li><b>Teams</b><span>two-team deathmatch</span></li>
+            <li><b>Co-op</b><span>play the campaign together</span></li>
+            <li><b>Custom arenas</b><span>made in the editor</span></li>
+            <li><b>LAN or VPN</b><span>no account needed</span></li>
+          </ul>
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-editor" aria-labelledby="tab-editor" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Level and mod editor</h3>
+            <p class="was-now"><span>PS2</span>No modding <span>PC</span>Place creatures, write dialogue, connect levels and share mod packs</p>
+            <p>The editor reads your own disc image in the browser or on the desktop. Nothing is uploaded.</p>
+            <a href="guides/editor-tasks.html">Editor task guides</a>
+          </div>
+          <!-- media:editor-start -->
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-save-editor" aria-labelledby="tab-save-editor" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Save Game Editor</h3>
+            <p class="was-now"><span>PS2</span>No save editing <span>PC</span>Change health, gold, skills, items and quest progress in a local save</p>
+            <p>Every change waits under Pending changes until you save, and a backup is kept.</p>
+            <a href="guides/save-editor.html">Save Game Editor guide</a>
+          </div>
+          <!-- media:save-editor-tour -->
+        </article>
+
+        <article class="explorer-panel" role="tabpanel" id="new-ootf" aria-labelledby="tab-ootf" tabindex="0">
+          <div class="explorer-copy">
+            <h3>Order of the Flame</h3>
+            <p class="was-now"><span>PS2</span>The Ancients’ Gates only <span>PC</span>Also the 1999 PC original, converted from your own copy</p>
+            <p>Select your Order of the Flame folder in Setup. The builder converts its campaign into a local pack that runs in this engine next to The Ancients’ Gates. The conversion is still being played through and tested.</p>
+            <a href="guides/enhancements.html#order-of-the-flame">Add Order of the Flame</a>
+          </div>
+          <ul class="fact-grid">
+            <li><b>Your copy</b><span>converted on your PC, nothing downloaded</span></li>
+            <li><b>Switch Campaigns</b><span>choose either game from the menus</span></li>
+            <li><b>Own saves</b><span>each campaign keeps its own card</span></li>
+            <li><b>Its controls</b><span>original bow handling and twin-stick layout</span></li>
+          </ul>
+        </article>
+      </div>
     </div>
   </section>
 
-  <section class="band split reverse" aria-labelledby="fps-title">
-    <header class="band-head"><h2 id="fps-title">30, 60 or uncapped</h2><p>The world runs at the frame rate you choose.</p></header>
-    <!-- media:frame-rate -->
-  </section>
-
-  <section class="band split" aria-labelledby="rt-title">
-    <header class="band-head"><h2 id="rt-title">Ray tracing and DLSS</h2><p>Reflective water, soft shadows and DLSS / DLAA on supported GPUs.</p></header>
-    <!-- media:rt-compare -->
-  </section>
-
-  <section class="band" aria-labelledby="ui-title">
-    <header class="band-head"><h2 id="ui-title">Inventory and map</h2><p>Mouse-friendly screens that open over the live game.</p></header>
-    <div class="clip-grid">
-      <!-- media:tab-inventory -->
-      <!-- media:map-view -->
-      <!-- media:inventory-strip -->
-      <!-- media:dual-wield -->
-    </div>
-  </section>
-
-  <section class="band" aria-labelledby="more-title">
-    <header class="band-head"><h2 id="more-title">Also new on PC</h2><p>Click a feature to watch how it works.</p></header>
-    <div class="showcase-grid">
-      <!-- media:movie-compare -->
-      <!-- media:narration-subtitles -->
-    </div>
-    <ul class="spec-list">
-      <li><!-- media:clip-widescreen --></li>
-      <li><!-- media:clip-rebind --></li>
-      <li><!-- media:clip-quicksave --></li>
-      <li><!-- media:clip-save-previews --></li>
-      <li><!-- media:clip-pc-settings --></li>
-    </ul>
-  </section>
-
-  <section class="band" aria-labelledby="make-title">
-    <header class="band-head"><h2 id="make-title">Make your own</h2><p>A level and mod editor, a save game editor and multiplayer, all working from your own disc.</p></header>
-    <div class="clip-grid">
-      <!-- media:editor-start -->
-      <!-- media:save-editor-tour -->
-    </div>
-    <ul class="spec-list">
-      <li><a href="guides/editor.html">Level &amp; mod editor</a></li>
-      <li><a href="guides/editor-tasks.html">Editor task guides</a></li>
-      <li><a href="guides/save-editor.html">Save Game Editor</a></li>
-      <li><a href="guides/mods.html">Install &amp; share mods</a></li>
-      <li><a href="guides/multiplayer.html">Multiplayer</a></li>
-    </ul>
+  <section class="band star-band" aria-labelledby="star-title">
+    <header class="band-head"><h2 id="star-title">Enjoying it?</h2><p>Star Drakan2PC on GitHub. It helps other Drakan fans find the project and keeps it going.</p></header>
+    <a class="button" href="https://github.com/chrisvjrooyen/Drakan2PC/stargazers"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m12 2 3 6.6 7.2.8-5.4 4.9 1.5 7.1L12 17.8l-6.3 3.6 1.5-7.1L1.8 9.4 9 8.6Z"/></svg>Star on GitHub</a>
   </section>
 
   <nav class="guide-strip" id="guides" aria-label="Guides">

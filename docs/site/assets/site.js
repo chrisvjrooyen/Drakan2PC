@@ -123,6 +123,69 @@ document.querySelectorAll('.media-loop video').forEach(video => {
   video.controls = true;
 });
 
+// Home "What's new" explorer: vertical tabs. Without JavaScript every panel stays visible in order.
+document.querySelectorAll('[data-explorer]').forEach(explorer => {
+  const tabs = [...explorer.querySelectorAll('[role="tab"]')];
+  const panelOf = tab => document.getElementById(tab.getAttribute('aria-controls'));
+  const panels = explorer.querySelector('.explorer-panels');
+  const list = explorer.querySelector('.explorer-tabs');
+  // Scroll only the tab list (scrollIntoView would also move the page).
+  function reveal(tab) {
+    const top = tab.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    if (top < 0 || top + tab.offsetHeight > list.clientHeight) list.scrollTop += top - list.clientHeight / 3;
+  }
+  explorer.classList.add('js-explorer');
+  function select(tab, focus) {
+    tabs.forEach(other => {
+      const on = other === tab;
+      other.setAttribute('aria-selected', String(on));
+      other.tabIndex = on ? 0 : -1;
+      const panel = panelOf(other);
+      panel.hidden = !on;
+      panel.querySelectorAll('.media-loop video').forEach(video => {
+        if (!on) video.pause();
+        else if (!reduceMotion) video.play().catch(() => {});
+      });
+      if (!on) panel.querySelectorAll('.media-video video').forEach(video => video.pause());
+    });
+    if (focus) {
+      tab.focus({preventScroll: true});
+      reveal(tab);
+    }
+  }
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => {
+      select(tab);
+      // The panel area scrolls on its own; start each newly opened panel at its top.
+      panels.scrollTop = 0;
+      if (explorer.getBoundingClientRect().top < 0) explorer.scrollIntoView({block: 'start', behavior: reduceMotion ? 'auto' : 'smooth'});
+    });
+    tab.addEventListener('keydown', event => {
+      const step = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[event.key];
+      let next = step === undefined ? null : tabs[(i + step + tabs.length) % tabs.length];
+      if (event.key === 'Home') next = tabs[0];
+      if (event.key === 'End') next = tabs[tabs.length - 1];
+      if (!next) return;
+      event.preventDefault();
+      select(next, true);
+    });
+  });
+  const linked = tabs.find(tab => '#' + tab.getAttribute('aria-controls') === location.hash);
+  select(linked || tabs[0]);
+  if (linked) {
+    // The browser's own jump to the hash lands inside the panel; frame the whole explorer instead, once loaded too.
+    const frame = () => {
+      explorer.scrollIntoView();
+      panels.scrollTop = 0;
+      reveal(linked);
+      // The hash jump focuses the panel; drop that so no focus ring sits around it.
+      if (document.activeElement === panelOf(linked)) document.activeElement.blur();
+    };
+    frame();
+    addEventListener('load', frame, {once: true});
+  }
+});
+
 const mediaDialog = document.querySelector('.media-dialog');
 const enlarged = mediaDialog.querySelector('img');
 const clip = mediaDialog.querySelector('video');

@@ -16,6 +16,10 @@
   <a href="https://chrisvjrooyen.github.io/Drakan2PC/browser.html">Browser player</a>
 </p>
 
+<p align="center">
+  Enjoying Drakan2PC? <a href="https://github.com/chrisvjrooyen/Drakan2PC/stargazers">⭐ Star it on GitHub</a> so more Drakan fans can find it.
+</p>
+
 ## Get started
 
 Make a plain `.iso` from your **PAL (SCES-500.06)** or [**USA (SCUS-971.28, English only)**](docs/guides/install.md#usa-disc-support)
@@ -41,38 +45,66 @@ The downloads contain the tools to build the game locally. Keep your built games
 [builder]: https://github.com/chrisvjrooyen/Drakan2PC/releases/latest/download/DrakanPC-Builder.zip
 [player]: https://chrisvjrooyen.github.io/Drakan2PC/browser.html
 
-## Explore
+## What Drakan2PC adds
 
 <p align="center">
   <a href="docs/guides/linux.md"><img src="https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/linux-gameplay.jpg" width="42%" alt="Rynn in Surdana in the native Linux player"></a>
-  <a href="https://chrisvjrooyen.github.io/Drakan2PC/#ui-title"><img src="https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/modern-inventory.jpg" width="56%" alt="The mouse-driven inventory in the Windows player"></a>
+  <a href="https://chrisvjrooyen.github.io/Drakan2PC/#new-inventory"><img src="https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/modern-inventory.jpg" width="56%" alt="The mouse-driven inventory in the Windows player"></a>
   <br>
   <sub>Surdana on Linux &nbsp;◆&nbsp; The new inventory on Windows</sub>
 </p>
 
-### Play your way
+Drakan2PC runs the original game code, recompiled for your machine, so the story, levels and saves are the ones on
+your disc. Everything it adds is optional. [See each addition in action](https://chrisvjrooyen.github.io/Drakan2PC/#features).
 
-- **Graphics.** Keep the original 30 FPS, switch to 60 or uncap the frame rate.
-  [Compare the PC enhancements](https://chrisvjrooyen.github.io/Drakan2PC/guides/enhancements.html)
-  and [build HD textures and movies](docs/guides/extras.md) from your disc.
-- **Controls.** Use mouse look and WASD, remap keys or connect a controller.
-  The [controls guide](docs/guides/controls.md) covers movement on foot and flight with Arokh.
-- **Co-op and arenas.** [Play the campaign together or host a match](docs/guides/multiplayer.md)
-  on a trusted LAN or private VPN. Everyone needs the same release and disc region.
+### Graphics
 
-Press **F1** to open [PC settings](docs/guides/settings.md). Available options [vary by platform](docs/reference/portability.md).
+- **HD textures** generated on your PC from your own disc, or live upscaling. [Set up HD extras](docs/guides/extras.md)
+- **30, 60 or uncapped** frame rate, with the game running at the same speed.
+- **Up to 4K widescreen.**
+- **Modern water, ray-traced reflections and soft shadows**, plus DLSS and DLAA on NVIDIA RTX cards.
+- **4× upscaled movies** for the intro, ending and logo, and **subtitles** for the narration.
 
-### Build a campaign
+### Gameplay
 
-Use the [level editor](docs/guides/editor.md) to place creatures, write dialogue and connect levels.
-Follow the [editor task guides](https://chrisvjrooyen.github.io/Drakan2PC/guides/editor-tasks.html)
-to build a puzzle or an arena, then [share your mod pack](docs/guides/mods.md).
-The [Save Game Editor](docs/guides/save-editor.md) can change items, skills and quest progress in a local save.
+- **Mouse and keyboard**: direct mouse look, WASD and rebindable keys. Controllers work too, and touch on Android.
+  [Controls guide](docs/guides/controls.md)
+- **Crosshair bow aiming**: hold to draw, release to shoot, while you walk, strafe or jump.
+- **Dual wielding**: an optional second one-handed weapon instead of the shield.
+- **Inventory and map** that open over the live game: a mouse-driven Tab inventory, an M map and an I quick strip.
+- **F5 quicksave, F8 quickload** and a preview picture in every save.
+- **PC Settings on F1**, anywhere in the game. [Every setting](docs/guides/settings.md)
 
-### Work on Drakan2PC
+### Beyond the original
+
+- **Play anywhere**: Windows, Linux, Android and desktop Chrome or Edge, from a PAL or USA disc.
+  Options [vary by platform](docs/reference/portability.md).
+- **Multiplayer**: deathmatch, team deathmatch and campaign co-op. [Host or join](docs/guides/multiplayer.md)
+  on a trusted LAN or private VPN; everyone needs the same release and disc region.
+- **Level and mod editor**: place creatures, write dialogue and connect levels, follow the
+  [editor task guides](https://chrisvjrooyen.github.io/Drakan2PC/guides/editor-tasks.html) to build a puzzle or an
+  arena, then [share your mod pack](docs/guides/mods.md). [Editor guide](docs/guides/editor.md)
+- **Save Game Editor**: change items, skills and quest progress in a local save. [Guide](docs/guides/save-editor.md)
+- **Order of the Flame**: play the first Drakan in the same engine, [converted from your own copy](#order-of-the-flame).
+
+To play it the original way, choose 30 FPS, the original menus and inventory and classic bow aiming in PC Settings.
+
+### Order of the Flame
+
+*Drakan: Order of the Flame* (1999) is the PC game that came before The Ancients' Gates. If you own it, Setup can
+convert its campaign from your install folder into a local campaign pack that runs in this engine. Pick your Order of
+the Flame folder in Setup (or pass `--ootf-source` on [Linux](docs/guides/linux.md#order-of-the-flame)), then choose
+**Switch Campaigns → Drakan: Order of the Flame** in the game. Both campaigns keep separate saves, and the
+Order of the Flame bow handling and twin-stick layout work in The Ancients' Gates too.
+
+The conversion is still being played through and tested; see the [Order of the Flame status](docs/status/ootf-port.md).
+No files from either game are included, and the pack you create stays on your computer.
+
+## Get involved
 
 [Build from source](BUILDING.md) · [Developer documentation](docs/README.md) ·
-[Report an issue](https://github.com/chrisvjrooyen/Drakan2PC/issues/new/choose)
+[Report an issue](https://github.com/chrisvjrooyen/Drakan2PC/issues/new/choose) ·
+[Star the project](https://github.com/chrisvjrooyen/Drakan2PC/stargazers)
 
 ## Licenses
 

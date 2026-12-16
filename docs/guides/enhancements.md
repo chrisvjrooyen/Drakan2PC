@@ -20,6 +20,10 @@ Everything here is optional. Windows has the full set; Linux and browser builds 
 | Movies | 512×512 | 4× upscaled intro, ending and logo |
 | Subtitles | Dialogue only | Intro and ending narration too |
 | Saves | Memory card | F5 quicksave, F8 quickload, save previews |
+| Platforms | PlayStation 2 | Windows, Linux, Android and desktop Chrome or Edge |
+| Multiplayer | Single player only | Deathmatch, team deathmatch and campaign co-op ([Multiplayer](multiplayer.md)) |
+| Modding | None | Level and mod editor, mod packs and custom arenas ([editor](editor.md)) |
+| Campaigns | The Ancients' Gates | Also Order of the Flame, converted from your own PC copy ([below](#order-of-the-flame)) |
 
 ## HD textures
 
@@ -80,6 +84,14 @@ The intro, ending and logo movies can be replaced with 4× upscaled versions bui
 ![A dragon illustration in the locally upscaled intro movie](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/hd-movie.jpg)
 
 ![Intro narration with the added subtitle overlay](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/narration-subtitles.jpg)
+
+## Order of the Flame
+
+*Drakan: Order of the Flame* (1999) is the PC game that came before The Ancients' Gates. If you own it, Setup converts its campaign from your install folder into a local campaign pack that runs in this engine. Select your Order of the Flame folder in Setup, or pass `--ootf-source` on [Linux](linux.md#order-of-the-flame) and `-ModDirectory` for an [Android APK](android.md#include-order-of-the-flame). In the game, choose **Switch Campaigns → Drakan: Order of the Flame**. Each campaign keeps its own saves.
+
+The Order of the Flame bow handling is the default in both campaigns, and its twin-stick controller layout can be used in The Ancients' Gates too ([Controls & combat](controls.md)). Scene captions and [HD textures](extras.md) can be added for the converted levels as well.
+
+The conversion is still being played through and tested. No files from either game are included, and the pack you create stays on your computer.
 
 ## Playing it the original way
 
