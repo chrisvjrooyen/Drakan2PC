@@ -123,6 +123,10 @@ constexpr int64_t kHalfOpenTimeoutMs = kConnectTimeoutMs + kKeepAliveMs;
 constexpr double kQueryBurst = 8.0;
 constexpr double kQueryPerSec = 2.0;
 constexpr size_t kMaxQuerySources = 4096;
+// And no reply is larger than its query: a Query datagram is the encoded net::Query followed by zero padding up to
+// kQueryDatagramBytes (a ServerInfo answer is at most ~220 bytes), and an answer that would not fit in the query's size
+// is not sent. A spoofed query therefore reflects at most as many bytes as it costs.
+constexpr size_t kQueryDatagramBytes = 256;
 // And all sources together (spoofed queries from many addresses): bounds what the server reflects in total.
 constexpr double kQueryGlobalBurst = 64.0;
 constexpr double kQueryGlobalPerSec = 32.0;
@@ -185,6 +189,7 @@ struct UdpTransport::Impl {
     struct InFlight {
         uint32_t seq = 0;
         std::vector<uint8_t> packet;
+        int64_t firstSent = 0;
         int64_t lastSent = 0;
     };
     struct Peer {
@@ -332,7 +337,7 @@ struct UdpTransport::Impl {
         putU32(f.packet, f.seq);
         if (!payload.empty())
             f.packet.insert(f.packet.end(), payload.begin(), payload.end());
-        f.lastSent = nowMs();
+        f.firstSent = f.lastSent = nowMs();
         rawSend(p.addr, f.packet);
         p.lastSend = f.lastSent;
         p.inflight.push_back(std::move(f));
@@ -424,9 +429,10 @@ struct UdpTransport::Impl {
         const uint8_t* body = d + kHeaderSize;
         const size_t bodyLen = n - kHeaderSize;
         if (type == kQuery) {
-            if (listening && queryResponder && allowQuery(from.sin_addr.s_addr)) {
-                const std::vector<uint8_t> answer = queryResponder(std::vector<uint8_t>(body, body + bodyLen));
-                if (!answer.empty()) {
+            static const size_t kQueryBytes = encode(Query{}).size();
+            if (n >= kQueryDatagramBytes && listening && queryResponder && allowQuery(from.sin_addr.s_addr)) {
+                const std::vector<uint8_t> answer = queryResponder(std::vector<uint8_t>(body, body + kQueryBytes));
+                if (!answer.empty() && kHeaderSize + answer.size() <= n) {
                     auto pkt = header(kQueryReply);
                     pkt.insert(pkt.end(), answer.begin(), answer.end());
                     rawSend(from, pkt);
@@ -571,7 +577,11 @@ struct UdpTransport::Impl {
                 }
                 continue;
             }
-            if (now - p.lastRecv > kTimeoutMs || (!p.confirmed && now - p.connectStart > kHalfOpenTimeoutMs)) {
+            // A peer that keeps its keep-alives coming but never acknowledges a reliable packet would be sent the whole
+            // window again every kResendMs for ever: once the oldest packet is kTimeoutMs old the link is broken.
+            const bool stalled = !p.inflight.empty() && now - p.inflight.front().firstSent > kTimeoutMs;
+            if (now - p.lastRecv > kTimeoutMs || stalled ||
+                (!p.confirmed && now - p.connectStart > kHalfOpenTimeoutMs)) {
                 dead.push_back(p.id);
                 continue;
             }
@@ -775,6 +785,7 @@ struct ServerBrowser::Impl {
         auto pkt = std::vector<uint8_t>{kMagic0, kMagic1, kQuery};
         const auto body = encode(q);
         pkt.insert(pkt.end(), body.begin(), body.end());
+        pkt.resize(std::max(pkt.size(), kQueryDatagramBytes)); // see kQueryDatagramBytes
         sockaddr_in to{};
         to.sin_family = AF_INET;
         to.sin_addr.s_addr = ip;

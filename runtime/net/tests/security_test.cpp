@@ -695,6 +695,67 @@ void cookieHandshake() {
     sendRaw(right);
     pumpFor(100, connected, replies);
     CHECK(connected == 1 && replies.size() == 1 && replies[0].size() == 3 && replies[0][2] == 2); // ConnectAck
+
+    // A peer that sends keep-alives but never acknowledges a reliable packet is dropped once the oldest unacknowledged
+    // packet is the link timeout old (it would otherwise be sent the whole window every 150 ms for ever).
+    PeerId peer = kInvalidPeer;
+    {
+        TransportEvent ev;
+        while (server.poll(ev)) {
+        }
+    }
+    int disconnected = 0;
+    {
+        const std::vector<uint8_t> msg(1000, 0x42);
+        const auto start = std::chrono::steady_clock::now();
+        size_t resent = 0;
+        bool queued = false;
+        while (std::chrono::steady_clock::now() - start < std::chrono::seconds(13) && !disconnected) {
+            TransportEvent ev;
+            while (server.poll(ev)) {
+                if (ev.type == TransportEventType::Disconnected)
+                    ++disconnected;
+            }
+            if (!queued) {
+                // UdpTransport numbers its peers from 1: the only peer is ours.
+                peer = 1;
+                for (int i = 0; i < 64; ++i)
+                    CHECK(server.send(peer, Channel::Reliable, msg));
+                queued = true;
+            }
+            sendRaw({'D', 'K', 6, 1, 0, 0, 0}); // "I expect sequence 1": a keep-alive that acknowledges nothing
+            uint8_t buf[2048];
+            while (::recv(s, reinterpret_cast<char*>(buf), sizeof buf, 0) > 0)
+                ++resent;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        CHECK(disconnected == 1 && resent > 64);
+        CHECK(!server.send(peer, Channel::Reliable, msg));
+    }
+
+    // Discovery: an unpadded Query (as small as 9 bytes) gets no answer; a padded one gets an answer no larger.
+    server.setQueryResponder([](const std::vector<uint8_t>& req) {
+        Query q;
+        if (!decode(req, q))
+            return std::vector<uint8_t>{};
+        ServerInfo i;
+        i.token = q.token;
+        i.name = std::string(kMaxServerNameLength, 'n');
+        i.level = std::string(kMaxLevelLength, 'l');
+        i.mods = std::string(kMaxModsLength, 'm');
+        return encode(i);
+    });
+    std::vector<uint8_t> query = {'D', 'K', 7};
+    const auto body = encode(Query{kProtocolVersion, 77});
+    query.insert(query.end(), body.begin(), body.end());
+    replies.clear();
+    sendRaw(query);
+    pumpFor(100, connected, replies);
+    CHECK(replies.empty());
+    query.resize(256);
+    sendRaw(query);
+    pumpFor(100, connected, replies);
+    CHECK(replies.size() == 1 && replies[0][2] == 8 && replies[0].size() <= query.size());
     closeSock(s);
 }
 #endif
