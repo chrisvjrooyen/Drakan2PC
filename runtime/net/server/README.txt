@@ -186,7 +186,8 @@ is showing, else when the current match is over); restart (server restart).
   server-saves        yes            now         co-op: keep the world owner's saves on the server (see Co-op
                                                  saves).
   saves-folder        saves          now         where the co-op saves are kept (one folder per campaign).
-  saves-max           50             now         saves kept per campaign, 1 to 1000; the oldest go first.
+  saves-max           50             now         uploaded saves kept per campaign, 1 to 1000; the oldest go
+                                                 first (renamed and imported saves stay).
   log                 (empty)        now         also write the server log to this file.
   status-sec          0              now         print the player table every N seconds (0 = only on request).
   command-file        (empty)        now         run console commands written to this file, then empty it (for a
@@ -241,7 +242,8 @@ players may pick in the lobby. The game's lobby only offers the allowed ones; a 
 plays as Rynn and is told why.
 
 Co-op saves: with `server-saves = yes` the server keeps co-op saves in `saves-folder`/<campaign> as .dsave files (at
-most 4 MB each, `saves-max` per campaign; the oldest go first). The network side is ready for the world owner's game to
+most 4 MB each, `saves-max` uploads per campaign; the oldest go first, saves you renamed or imported and the
+launched one stay). The network side is ready for the world owner's game to
 send each save it makes and to receive one back, but this version of the game does not send or load server saves yet:
 saves arrive only through `saves import <file>`, and a launched save starts the next match at the save's level, not at
 the saved moment. Only the world owner may send saves, a few at a time; a game that sends anything malformed is

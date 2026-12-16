@@ -1551,7 +1551,9 @@ The earlier Sevoth host-only pass remains historical evidence, not the basis for
 
 ## Security (protocol v18, 2026-12-16)
 
-Review: [the 2026-12-16 journal](../journal/2026-12-16/network-security-review.md). Regression tests: `net_security_test`.
+Review: [the 2026-12-16 journal](../journal/2026-12-16/network-security-review.md), audit:
+[server-security-audit.md](../journal/2026-12-16/server-security-audit.md). Regression tests: `net_security_test`; hostile
+input at length: `net_fuzz_test` (see "Hardening and fuzzing" below).
 
 **Threat model.** Anyone who can send UDP to the server (a player, a stranger on the internet, a spoofed source), a
 player running a modified client, and for the client side a hostile server or a LAN host answering discovery. Out of
@@ -1562,10 +1564,13 @@ scope: an attacker on the path between a player and the server (see "Not protect
 * Transport (`UdpTransport.cpp`). The cookie handshake above: a spoofed source address never becomes a peer, so it cannot
   take a player slot, cannot guess passwords from addresses it does not own, and cannot make the server stream snapshots
   to a victim. Connect is padded to the size of the Challenge (no amplification). At most 256 peers, 32 per IP address,
-  64 half open (4 per address, dropped after 6 s). Discovery replies (about 24 times the query) are rate limited per
-  source address (burst 8, 2 per second) and in total (burst 64, 32 per second). Datagrams above 1,287 bytes, unknown
+  64 half open (4 per address, dropped after 6 s). Discovery: the browser pads its Query datagram to 256 bytes and the
+  server answers only a padded query, never with more bytes than it received (no amplification); replies are also rate
+  limited per source address (burst 8, 2 per second) and in total (burst 64, 32 per second). Datagrams above 1,287 bytes, unknown
   types, wrong lengths, acks outside the window and packets from unknown addresses are dropped; a receive pass reads at
-  most 512 datagrams; a peer whose reliable backlog passes 2,048 messages or 512 KiB is disconnected.
+  most 512 datagrams; a peer whose reliable backlog passes 2,048 messages or 512 KiB is disconnected, and so is one that
+  keeps sending keep-alives without acknowledging its oldest reliable packet for 10 s (it would otherwise be sent the
+  whole window every 150 ms for ever).
 * Decoders (`Protocol.cpp`). Every read is bounds checked and latches a failure; strings and counts have fixed maxima
   (names 24, chat 128, level 64, map vote 96 bytes; 16 players, 45 creatures, 3 vote candidates); floats must be finite;
   enums are range checked; trailing bytes fail the message. Since v17 every player id field is 1..16 (0 where it means
@@ -1586,8 +1591,11 @@ scope: an attacker on the path between a player and the server (see "Not protect
 * Game (`drakan_*.cpp`). Player ids, pickup and spawn indices, characters and co-op keys are only looked up in maps or
   checked against table sizes (none indexes a fixed array or becomes a guest address). A ghost's hand record must be a
   melee or bow class record (`holdableRecord`): a hostile peer cannot make every client spawn creatures, dragons or chests
-  in its hand. Remote clip times are clamped to 0..10,000. Co-op: creature deaths and the chest spew count only from the
-  authority, and the chest gold budget is clamped to 0..5,000. Level names from the server must be disc levels, mod levels
+  in its hand. Remote clip ids are allow-listed: a Rynn ghost plays only Rynn's own clips (the generated clip table,
+  `isRynnClip`, in the disc's 0x2 or the level's SYSTEM database), a dragon ghost only a record below 0x1000 of Arokh's
+  database (the high half is always the local one); any other id leaves the channel as it was. Remote clip times are
+  clamped to 0..10,000. Co-op: creature deaths and the chest spew count only from the authority, and the chest gold
+  budget is clamped to 0..5,000 and its carry to 0..65,535. Level names from the server must be disc levels, mod levels
   or local maps; preview file names keep only `[A-Za-z0-9_-]`. The preview cache and the effect spawn queue are bounded.
 * Match control (v18). `MatchConfigData` allowed characters (at most 32) and campaign (at most 32 bytes, no control
   characters); `Hello::mods` (at most 32 ids, 1..64 bytes each, no control characters; the count is checked before
@@ -1598,10 +1606,14 @@ scope: an attacker on the path between a player and the server (see "Not protect
   server stores the bytes and sends them back; it never parses a save. `SaveStore` makes every file name itself (date
   and level code) or takes an admin's name of `[A-Za-z0-9 _-]` (1..48), canonicalises the path and refuses anything
   outside the saves folder, symbolic links and Windows reparse points, writes `<name>.part` then renames, creates folders
-  0700 and files 0600 (`O_EXCL | O_NOFOLLOW`) on Linux, keeps at most `saves-max` per campaign and reads at most 4 MiB
+  0700 and files 0600 (`O_EXCL | O_NOFOLLOW`) on Linux, keeps at most `saves-max` uploads per campaign (only names it made
+  itself are pruned: a world owner uploading as often as its budget allows never deletes a save the admin renamed or
+  imported, or the one the next match starts from) and reads at most 4 MiB
   plus a 4 KiB header. `saves import` reads only a file the admin named and checks its header and campaign. The mods
   folder scan reads only a pack's manifest (at most 64 KiB) through the zip central directory, never extracts, never
-  follows a path from inside a zip, skips links and caps the count at 256 and every manifest field's length. Nothing
+  follows a path from inside a zip, skips links and caps the count at 256 and every manifest field's length; a zip that
+  names a member twice lists only the one that is read, and a `mod.json` nests at most 32 deep (a file of brackets
+  overflowed the stack before). The command file is refused above 64 KiB. Nothing
   received from the network runs a console command; console commands come only from the console, the window and the
   local command file.
 * Dedicated server process. Untrusted text reaches the console only as `%s` arguments; the password is never printed
@@ -1618,11 +1630,46 @@ scope: an attacker on the path between a player and the server (see "Not protect
   play over the internet with people you do not trust, use a VPN (WireGuard, Tailscale, ZeroTier) between the players.
 * A player's client is trusted with its own world: positions are checked for speed only, hit claims within the limits
   above are believed, and a co-op peer can send any object event the relay rules allow. Co-op is for friends.
-* Remote animation clip ids are passed to the engine as sent (`drakan_ghost.cpp` `writeAnim`); whether an unknown id is
-  harmless to the engine was not verified.
+* A dragon ghost's clip record is bounded (below 0x1000, the highest in use is about 0x900) rather than checked against
+  the count of the SYSTEM.ADB the level loaded (where the engine keeps that count was not found).
 * `LevelChange` in deathmatch is accepted from the lowest player id (a listen server's host); on a dedicated server
   that is any player.
 * Duplicate player names are allowed (the console's `kick <name>` takes the last match).
+
+### Hardening and fuzzing
+
+**Build mitigations** (`cmake/CompilerOptions.cmake`, `drakan_harden()`; the standalone server build applies them to
+everything it links). `python scripts/buildtool/check_hardening.py [--require server] <exe>` reads them back from a PE
+or ELF file; `package_server.py` refuses to pack a server without them. Measured 2026-12-16:
+
+| Binary | Mitigations |
+| --- | --- |
+| `DrakanServer.exe`, `DrakanServerConsole.exe` (MSVC 14.29) | /GS cookie, /sdl, Control Flow Guard (instrumented), ASLR with high entropy, DEP, CET shadow stack compatible |
+| `DrakanServer` (Linux, GCC 11, Ubuntu 22.04) | PIE, full RELRO (BIND_NOW), stack not executable, stack protector, fortified libc calls, stack clash protection, CET (IBT + SHSTK) |
+| `drakan.exe` (the game) | /GS cookie, ASLR with high entropy, DEP (the linker's defaults); no Control Flow Guard and no CET flag |
+
+The game gets no Control Flow Guard: it checks every indirect call, and the recompiled code dispatches guest functions
+through function pointers on its hottest path; CET shadow stacks were left off as well until the guest thread switching
+has been checked under them. The network code inside the game (`drakan_net`) is compiled with /sdl and /guard:cf all the
+same.
+
+**Fuzzing.** `net_fuzz_test` (ctest runs it for 2 s) feeds random, mutated and spliced input to every protocol decoder,
+a MatchServer in four game types (a hostile co-op world owner and host included), a MatchClient behind a hostile server,
+raw datagrams at a listening UdpTransport, mod pack zips (central directory, inflate, `mod.toml` / `mod.json`, the mods
+folder scan), server.ini, map and mode texts and `.dsave` files, and checks that the honest party still works.
+`net_fuzz_test --seconds 600 --seed 7 [--target decoders|server|client|udp|zip|text|saves]` runs longer. The runs that
+count use sanitizers; in WSL:
+
+```sh
+cmake -S runtime/net -B ~/drakan-fuzz-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" \
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined" -DDRAKAN_COMPILER_WARNINGS=OFF
+cmake --build ~/drakan-fuzz-asan -j 16
+cd ~/drakan-fuzz-asan && setarch -R ctest -j 8 && setarch -R ./net_fuzz_test --seconds 600 --seed 20261216
+```
+
+`setarch -R` turns address randomisation off for the run: Ubuntu 22.04's clang 14 AddressSanitizer crashes at random
+on start-up under the WSL 6.x kernel's larger mmap randomisation (an empty segfault, not a finding).
 
 ## Tests
 

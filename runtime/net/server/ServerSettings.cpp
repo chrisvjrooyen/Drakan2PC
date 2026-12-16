@@ -146,7 +146,8 @@ const std::vector<SettingInfo>& serverSettings() {
         {"saves-folder", "Saves folder", "Co-op saves", K::Folder, A::Now, "saves",
          "Where the server keeps co-op saves (one folder per campaign)."},
         {"saves-max", "Saves kept per campaign", "Co-op saves", K::Number, A::Now, "50",
-         "How many saves the server keeps per campaign, 1 to 1000; the oldest go first."},
+         "How many uploaded saves the server keeps per campaign, 1 to 1000; the oldest go first (saves renamed or "
+         "imported by the admin and the one the next match starts from stay)."},
         {"log", "Log file", "Admin", K::File, A::Now, "",
          "Also write everything the server log shows to this file (empty = no file)."},
         {"status-sec", "Player table every (seconds)", "Admin", K::Number, A::Now, "0",

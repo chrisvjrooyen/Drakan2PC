@@ -60,6 +60,12 @@ RestrictSUIDSGID=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 SystemCallArchitectures=native
+# Only the system calls of an ordinary service (sockets, files, threads, timers); anything else fails with EPERM.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# The server needs well under this (16 players, at most 16 co-op uploads of 4 MiB in flight).
+MemoryMax=1G
+TasksMax=64
 
 [Install]
 WantedBy=multi-user.target
