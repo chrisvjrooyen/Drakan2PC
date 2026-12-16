@@ -39,7 +39,8 @@ units)" (bug 3). Solo run `campcheck-solo`: 11/11, Alpha walks 1,576 units with 
 2. **Fixed (5ceecee7): co-op HUD showed a deathmatch clock.** A co-op match on a server with the default limits showed
    "5:49 left   First to 20" at the top of the HUD. The server ignores both limits in co-op. The scoreboard now
    reports no frag or time limit in co-op (screenshots from the current build show no banner).
-3. **Open: co-op players start stacked and cannot move.** In the Ruined Village, both players are placed at the same
+3. **Fixed in 347d085a (was open): co-op players start stacked and cannot move.** Rerun `campcheck-pass` after the
+   fix: 23/23, Alpha walks 1,650 units and Bravo 6,677 with the partner's ghost logged as overlapping. Original finding: In the Ruined Village, both players are placed at the same
    point (Alpha 218998.48 / 170293.84, Bravo 218998.30 / 170294.33). Each game files the other's ghost in the collision
    cells (`drakan_ghost.cpp` `refileHandle`, which PvP blade sweeps need). After the opening scene, neither player moves:
    0 units with S, A or W in 4 of 4 tries (`campcheck3`, `campcheck5`). Only the idle animation changes. Alone, the same

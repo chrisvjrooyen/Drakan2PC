@@ -618,7 +618,16 @@ through the factory, and the partner's dragon body itself are remote-made for 10
 While the local player rides a dragon, co-op counts damage sent by the breath's own actors (fireball `0x10008`, flame
 stream `0x10015`, flame chunk `0x1006a` FX `0x29e5`, Flame Breath Burn Effect `0x10005` FX `0x2874`) as his attack
 (`drakan_coop` `isLocalBreath`). A guest's breath hit on a host creature becomes a claim, and the host's breath on a
-partner's body is not friendly fire. In the two-instance runs no breath hit a creature, so that is not seen in game yet.
+partner's body is not friendly fire. In real play (journal 2026-12-16/real-play-breath-brightness.md) the host's breath and
+the guest's breath both killed a host creature, but no claim was sent: the kill came from the burn effect that the
+host's copy of the guest's breath left on the creature, which is not marked remote-made. So the guest's breath does hurt
+host creatures through the copy, not through a claim; the guest's fireball (which could then count twice) is not tried.
+
+**Ghosts on the local player.** A remote player's ghost is filed in the collision cells (blade sweeps and projectiles
+find it there), so it is solid. Co-op players start on one spot and held each other in place. Within 64 units of the
+local player (and 200 vertically) the ghost is kept out of the cells during simulation and filed only while a world
+renders, so it stays drawn; past 96 units it is solid again (`drakan_ghost` `overlapsLocalPlayer`, log line "overlaps:
+passes through the local player" with `DRAKAN_GHOST_LOG=1`; `DRAKAN_GHOST_SOLID=1` turns it off).
 
 The host and guests can write local saves and quicksaves. The pause menu and F8 block user-initiated loads while playing
 co-op, leaving the native level-transition and death mechanisms available to the campaign. The saved file restores a

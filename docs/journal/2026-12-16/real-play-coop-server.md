@@ -24,6 +24,11 @@ against a headless `drakan_server` by `scripts/harness/server_coop_play_check.py
   known, so campaign and required-mods servers refused it (found by the campaign check's agent; the list is published
   even when empty and the session waits for it).
 
+* Two co-op players start on one spot and neither could move: each game's ghost of the other is a solid actor in the
+  collision cells. Found by the campaign check (Ruined Village), fixed in 347d085a: a ghost on the local player passes
+  through and is still drawn. The chars case stands Bravo on Alpha's start: 7,020 units walked in 3 s with the fix, 0
+  with `DRAKAN_GHOST_SOLID=1` (pictures `chars_passable_ghost_drawn.png`).
+
 ## Harness notes
 
 * Recipe times are offsets from the last `sync`, not delays between lines; a first draft that used delays fired every
@@ -31,7 +36,8 @@ against a headless `drakan_server` by `scripts/harness/server_coop_play_check.py
 * `DRAKAN_LEVELCHANGE_IN_CONTROL=1` (new): the probe's `@frames` count only frames the player controls. Without it the
   probe took Surdana's exit during the opening scene and the player arrived in the City without control, which a real
   player cannot do.
-* The W key does not move the player in these runs; moves use `place`. The City's arrival marker is a lift grate in a
+* `place` holds the player on the point for 240 frames (terrain streaming), so keys pressed right after it do nothing
+  useful; the chars case shortens the hold with `DRAKAN_PLAYTEST_HOLD=10`. The City's arrival marker is a lift grate in a
   small tower room, so the City save is taken on the marker.
 
 ## Not covered
