@@ -87,6 +87,18 @@ def build(work: Path, jobs: int) -> Path:
     raise SystemExit(f"drakan_server was not built under {tree}")
 
 
+def hardened(exes: list[Path]) -> None:
+    """Every shipped program has the exploit mitigations of cmake/CompilerOptions.cmake (check_hardening.py)."""
+    from check_hardening import SERVER_ELF, SERVER_PE, mitigations
+
+    for exe in exes:
+        kind, found = mitigations(exe)
+        missing = [k for k in (SERVER_PE if kind == "pe" else SERVER_ELF) if not found[k]]
+        print(f"{exe.name}: " + "  ".join(f"{k}={'yes' if v else 'NO'}" for k, v in found.items()), flush=True)
+        if missing:
+            raise SystemExit(f"{exe} lacks the mitigations {', '.join(missing)}")
+
+
 def window_exe(console_exe: Path) -> Path:
     """The window build next to the console build (Windows)."""
     exe = console_exe.with_name("drakan_server_window.exe")
@@ -154,6 +166,7 @@ def main() -> int:
         window = a.window_exe if a.window_exe else window_exe(exe)
         smoke(window)
     smoke(exe)
+    hardened([exe] + ([window] if window else []))
     package(exe, a.output_directory.resolve(), a.release_tag, window=window)
     return 0
 

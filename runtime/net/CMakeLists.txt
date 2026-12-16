@@ -8,6 +8,13 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR) # standalone configure
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/DrakanComponents.cmake")
 drakan_component_begin(net)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    # The standalone build is the shipped dedicated server: every library it links (common, hle, imgui) and the tests
+    # get the exploit mitigations too (cmake/CompilerOptions.cmake).
+    add_compile_options(${DRAKAN_HARDENING_COMPILE_OPTIONS})
+    add_link_options(${DRAKAN_HARDENING_LINK_OPTIONS})
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 drakan_component_require(common)
 
 # The multiplayer maps (configs/mp_maps.ini) are compiled in as the defaults; the player's own mp_maps.ini and mod packs
@@ -40,6 +47,7 @@ add_library(drakan_net STATIC
 add_library(drakan::net ALIAS drakan_net)
 target_include_directories(drakan_net PUBLIC include)
 target_link_libraries(drakan_net PRIVATE drakan::common drakan::options)
+drakan_harden(drakan_net)
 
 # Raw UDP does not exist in the browser; a WebSocket / WebRTC Transport joins here for the web build.
 if(NOT EMSCRIPTEN)
@@ -57,9 +65,11 @@ if(NOT EMSCRIPTEN)
                                           server/ModFolder.cpp server/SaveStore.cpp)
     target_include_directories(drakan_server_host PUBLIC server)
     target_link_libraries(drakan_server_host PUBLIC drakan_net drakan::common PRIVATE drakan::hle drakan::options)
+    drakan_harden(drakan_server_host)
 
     add_executable(drakan_server server/main.cpp)
     target_link_libraries(drakan_server PRIVATE drakan_server_host drakan::options)
+    drakan_harden(drakan_server)
     if(WIN32)
         # Two programs from server/main.cpp, both with the window: drakan_server (console subsystem, shipped as
         # DrakanServerConsole.exe: terminals, scripts, the harness) and drakan_server_window (GUI subsystem, shipped as
@@ -68,6 +78,7 @@ if(NOT EMSCRIPTEN)
         add_executable(drakan_server_window WIN32 server/main.cpp)
         target_link_libraries(drakan_server_window PRIVATE drakan_server_host drakan::options)
         target_compile_definitions(drakan_server_window PRIVATE DRAKAN_SERVER_GUI_SUBSYSTEM=1)
+        drakan_harden(drakan_server_window)
         if(MSVC)
             target_link_options(drakan_server_window PRIVATE /ENTRY:mainCRTStartup) # keep main(), no WinMain
         endif()
