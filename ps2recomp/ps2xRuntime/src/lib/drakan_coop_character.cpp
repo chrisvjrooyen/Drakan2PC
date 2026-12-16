@@ -1,6 +1,8 @@
 // Drakan co-op character roster and clip mapping (drakan_coop_character.h). Portable: no guest access.
 #include "drakan_coop_character.h"
 
+#include "net/CoopCharacters.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -116,10 +118,11 @@ const std::vector<Entry>& roster() {
     static const std::vector<Entry> list = [] {
         std::vector<Entry> v;
         v.push_back({0, kRynnRecord, "Rynn", kRynnModel});
-        for (uint16_t id : kSelectableCharacters)
-            if (id)
-                if (const CharacterRow* r = findRow(id); r && r->usable && r->humanoid)
-                    v.push_back({id, 0x50000u | id, r->name, r->model, true});
+        // The ids and their order are shared with the dedicated server (net/CoopCharacters.h).
+        for (const drakan::net::CoopCharacter& c : drakan::net::coopCharacters())
+            if (c.id)
+                if (const CharacterRow* r = findRow(c.id); r && r->usable && r->humanoid)
+                    v.push_back({c.id, 0x50000u | c.id, r->name, r->model, true});
         return v;
     }();
     return list;

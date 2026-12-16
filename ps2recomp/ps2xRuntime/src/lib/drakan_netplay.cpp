@@ -140,10 +140,15 @@ std::vector<ChatLine> g_chat;
 std::atomic<bool> g_inSession{false};
 std::string g_unavailableWhy = "not installed";
 std::mutex g_modsM;
-std::string g_mods; // setLoadedMods
+std::string g_mods;                // setLoadedMods
+std::vector<std::string> g_modIds; // setLoadedModIds
 std::string loadedMods() {
     std::lock_guard<std::mutex> l(g_modsM);
     return g_mods;
+}
+std::vector<std::string> loadedModIds() {
+    std::lock_guard<std::mutex> l(g_modsM);
+    return g_modIds;
 }
 std::mutex g_partyM;
 std::vector<CoopPartnerInfo> g_party;
@@ -166,8 +171,9 @@ bool g_launchPending = false;
 bool g_launchDone = false; // this match already started its New Game
 std::atomic<bool> g_launchTaps{false};
 std::atomic<bool> g_redirectActive{false};
-bool g_launchDirect = false; // g_launchM: the pending / running launch loads the map in place of "Level 0 - Intro"
-std::string g_redirectFrom;  // g_launchM: the level name the file redirect replaces (what the lifecycle hooks report)
+bool g_launchDirect = false;  // g_launchM: the pending / running launch loads the map in place of "Level 0 - Intro"
+std::string g_launchCampaign; // g_launchM: co-op: the server's campaign (v18 MatchConfig.campaign, "" = the disc's)
+std::string g_redirectFrom;   // g_launchM: the level name the file redirect replaces (what the lifecycle hooks report)
 constexpr const char* kIntroLevel = "Level 0 - Intro"; // New Game opens this (the movie) before the first level
 std::function<void(const std::string&, const std::string&)> g_redirectFn;
 std::vector<std::string> g_extraLevels;
@@ -322,11 +328,27 @@ bool levelInstalled(const std::string& levelOrMap) {
 
 std::string g_launchError; // guarded by g_launchM
 
-void requestLaunch(const std::string& levelOrMap, bool direct) {
+// The game card index of a co-op campaign id ("" = the disc game), -1 when it is not installed here.
+int campaignGameIndex(const std::string& campaign) {
+    const std::vector<drakan_game::GameInfo> games = drakan_game::games();
+    for (size_t i = 0; i < games.size(); ++i)
+        if (campaign.empty() ? games[i].kind == drakan_game::Game::Drakan : games[i].id == campaign)
+            return static_cast<int>(i);
+    return -1;
+}
+
+void requestLaunch(const std::string& levelOrMap, bool direct, const std::string& campaign = {}) {
     std::lock_guard<std::mutex> l(g_launchM);
     if (g_launchDone)
         return;
     g_launchDone = true;
+    // Co-op on a server that plays a campaign pack: the pack has to be here (the server requires it at join, so this
+    // only trips for a pack turned off since).
+    if (!direct && !campaign.empty() && campaignGameIndex(campaign) < 0) {
+        g_launchError = "This server plays the campaign '" + campaign + "', which is not installed here";
+        netLog("launch refused: %s", g_launchError.c_str());
+        return;
+    }
     std::string level = levelOrMap;
     if (const drakan::net::ArenaDef* arena = drakan_arena::findMap(levelOrMap))
         level = arena->level;
@@ -342,6 +364,7 @@ void requestLaunch(const std::string& levelOrMap, bool direct) {
     g_launchLevel = level;
     g_matchLevel = level;
     g_launchDirect = direct;
+    g_launchCampaign = direct ? std::string() : campaign;
     netLog("launch: New Game with level '%s'%s", level.c_str(), direct ? " (straight into the map, no intro)" : "");
 }
 
@@ -848,7 +871,7 @@ private:
                 g_levelHash.store(0);
         }
         if (!legacy_ && (client_.phase() == MatchPhase::Loading || client_.phase() == MatchPhase::Playing))
-            requestLaunch(client_.config().level, client_.config().mode != MatchMode::Coop);
+            requestLaunch(client_.config().level, client_.config().mode != MatchMode::Coop, client_.config().campaign);
         // LoadDone only once our own level is up (a New Game from the title needs the intro and the load first).
         if (client_.phase() == MatchPhase::Loading && !loadDoneSent_ && g_levelHash.load() != 0)
             loadDoneSent_ = client_.sendLoadDone();
@@ -1117,6 +1140,8 @@ private:
             s.fragLimit = cf.fragLimit;
             s.timeLimitSec = cf.timeLimitSec;
             s.modeId = cf.modeId;
+            s.allowedCharacters.assign(cf.allowedCharacters.begin(), cf.allowedCharacters.end());
+            s.campaign = cf.campaign;
             s.teamCount = client_.teamCount();
             s.hostId = client_.hostPlayer() != kNoPlayer ? client_.hostPlayer() : 1;
             s.selfId = client_.playerId();
@@ -1379,6 +1404,7 @@ void runSession(const Cmd& c, drakan::net::ServerBrowser& browser, uint64_t& las
     co.name = c.name.empty() ? g_name : c.name;
     co.password = hosting ? c.host.password : c.password;
     co.profileHash = g_profileHash;
+    co.mods = loadedModIds(); // v18: a server that requires packs checks these
     co.interpolationDelayMs = 100;
     MatchClient client(clientT, co);
 
@@ -1650,6 +1676,11 @@ void pickCharacter(uint16_t id) {
     drakan_coop_character::setSelected(id);
 }
 
+void setLoadedModIds(const std::vector<std::string>& ids) {
+    std::lock_guard<std::mutex> l(g_modsM);
+    g_modIds = ids;
+}
+
 void setLoadedMods(const std::string& names) {
     std::lock_guard<std::mutex> l(g_modsM);
     g_mods = names;
@@ -1803,6 +1834,20 @@ bool lanScanning() {
 }
 
 bool takeLaunchRequest(std::string& level) {
+    // Co-op: play the server's campaign. Switching the game (redirect, memory card folder, menu skin) is what the
+    // title's game card does; it happens here, on the title's thread, before the New Game.
+    int game = -1;
+    {
+        std::lock_guard<std::mutex> l(g_launchM);
+        if (!g_launchPending)
+            return false;
+        if (!g_launchDirect)
+            game = campaignGameIndex(g_launchCampaign);
+    }
+    if (game >= 0 && game != drakan_game::currentIndex()) {
+        netLog("co-op campaign of the server: switching to game %d", game);
+        drakan_game::select(game);
+    }
     std::lock_guard<std::mutex> l(g_launchM);
     if (!g_launchPending)
         return false;

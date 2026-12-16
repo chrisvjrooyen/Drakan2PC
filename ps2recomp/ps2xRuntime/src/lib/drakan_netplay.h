@@ -106,6 +106,10 @@ struct State {
     int countdownKind = 0;
     double countdownSec = -1;
     double now = 0;
+    // v18: the co-op characters the server allows (empty = all; Rynn always) and the co-op campaign it plays (empty =
+    // the disc's).
+    std::vector<int> allowedCharacters;
+    std::string campaign;
 };
 
 struct LanServer {
@@ -144,6 +148,8 @@ void clearReturnToTitle();
 void pickCharacter(uint16_t id);
 // The mod packs this process runs (names, comma separated); a hosted server reports them in its query answer.
 void setLoadedMods(const std::string& names);
+// Their ids (manifest id, else the pack's file name): sent in the Hello so a server's required-mods can check them.
+void setLoadedModIds(const std::vector<std::string>& ids);
 void sendChat(const std::string& text);
 std::vector<ChatLine> chatLog(); // newest last, at most 64
 // LAN discovery: refreshLan() sends a Query sweep (broadcast to ports 47800..47809 plus loopback); lanServers() returns

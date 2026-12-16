@@ -351,9 +351,8 @@ def main(argv=None):
                 assert len(sounds) <= 8
                 fh.write("    {0x%x, %d, {%s}},\n" % (cid, len(sounds), ", ".join(map(hex, sounds)) or "0"))
             fh.write("};\n")
-            fh.write(
-                "constexpr uint16_t kSelectableCharacters[] = {" + ", ".join(f"0x{x:x}" for x in CHARACTER_IDS) + "};\n"
-            )
+            # The selectable ids and their order live in runtime/net/src/CoopCharacters.cpp (shared with the dedicated
+            # server); scripts/tests/test_coop_characters.py keeps CHARACTER_IDS in step with it.
     print("rynn clips %d, npc classes %d (usable %d)" % (len(rynn_acts), len(rows), sum(1 for r in rows if r[3])))
     return 0
 

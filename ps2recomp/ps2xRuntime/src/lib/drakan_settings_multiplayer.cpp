@@ -5,6 +5,8 @@
 
 #include "gameui/MenuText.h"
 
+#include <algorithm>
+
 namespace drakan_settings_host::detail {
 
 namespace {
@@ -209,7 +211,18 @@ gameui::mp::MpState mpState(bool wantLan) {
         s.roster.push_back(std::move(r));
     }
     s.countdownSec = ns.countdownKind == 1 ? ns.countdownSec : -1.0;
+    // Only the characters the server allows (v18 MatchConfig; empty = all, Rynn always). A pick the server no longer
+    // allows goes back to Rynn here too (the server plays it as Rynn and says why).
+    const auto allowed = [&ns](uint16_t id) {
+        return id == 0 || ns.allowedCharacters.empty() ||
+               std::find(ns.allowedCharacters.begin(), ns.allowedCharacters.end(), static_cast<int>(id)) !=
+                   ns.allowedCharacters.end();
+    };
+    if (ns.inSession && !allowed(drakan_coop_character::selected()))
+        drakan_coop_character::setSelected(0);
     for (const drakan_coop_character::Entry& e : drakan_coop_character::roster()) {
+        if (ns.inSession && !allowed(e.id))
+            continue;
         CharacterEntry c;
         c.classId = e.id;
         c.name = e.name;
