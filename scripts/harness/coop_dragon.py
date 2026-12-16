@@ -27,28 +27,46 @@ from netplay_two_instances import ROOT, game_env, prepare_folder
 
 NL = "\n"
 RAVENSHOLD = "Level 4A - Ravenshold"
+DRAGON_START = (1298635.0, 151325.0, 670020.0)  # both mounted players start here, Arokh facing +z
 
 
-def recipe(shot: str, fly: bool, mouse: bool, breath: str = "", hold_ms: int = 0) -> str:
-    out = "clock milliseconds" + chr(10) + "0 sync play 60" + chr(10)
-    out += f"500 shot {shot}pre{NL}"
+def recipe(
+    shot: str,
+    fly: bool,
+    mouse: bool,
+    breath: str = "",
+    hold_ms: int = 0,
+    climb_ms: int = 0,
+    shot_ms: int = 1500,
+    breath_at: int = 6000,
+    strafe_ms: int = 0,
+) -> str:
+    # The script runs its events in file order (an event waits for the ones above it), so they are sorted by time.
+    ev: list[tuple[int, str]] = [(500, f"shot {shot}pre")]
     t = 2000
-    if breath and hold_ms:  # one long hold from 6 s (runs the breath energy dry)
-        out += f"6000 button down {breath}{NL}{6000 + hold_ms} button up {breath}{NL}"
-    elif breath:  # hold the breath button for 2 s, release for 1 s, from 6 s to 30 s (the dragon hovers)
+    if climb_ms:  # rise above the partner (out of the way of his breath), then hover
+        ev += [(t, "key down SPACE"), (t + climb_ms, "key up SPACE")]
+    if strafe_ms:  # slide left (A strafes a mounted Arokh), to watch the partner from the side
+        ev += [(t, "key down A"), (t + strafe_ms, "key up A")]
+    if breath and hold_ms:  # one long hold (runs the breath energy dry)
+        ev += [(breath_at, f"button down {breath}"), (breath_at + hold_ms, f"button up {breath}")]
+    elif breath:  # hold the breath button for 2 s, release for 1 s, 8 times (the dragon hovers)
         for i in range(8):
-            out += f"{6000 + i * 3000} button down {breath}{NL}{8000 + i * 3000} button up {breath}{NL}"
+            ev += [
+                (breath_at + i * 3000, f"button down {breath}"),
+                (breath_at + 2000 + i * 3000, f"button up {breath}"),
+            ]
     if fly:
-        out += f"{t} key down SPACE{NL}{t + 1500} key up SPACE{NL}"
+        ev += [(t, "key down SPACE"), (t + 1500, "key up SPACE")]
         if mouse:  # then forward and a slow turn, so the partner's dragon is seen from the side as well
-            out += f"{t + 5000} key down W{NL}"
-            for i in range(8):
-                out += f"{t + 6000 + i * 1500} mouse 6 -2 12{NL}"
-            out += f"{t + 19000} key up W{NL}"
-    for i in range(24):
-        out += f"{1500 + i * 1500} shot {shot}{i:02d}{NL}"
-    out += f"{1500 + 24 * 1500 + 2000} quit{NL}"
-    return out
+            ev.append((t + 5000, "key down W"))
+            ev += [(t + 6000 + i * 1500, "mouse 6 -2 12") for i in range(8)]
+            ev.append((t + 19000, "key up W"))
+    n = 36000 // shot_ms
+    ev += [(1500 + i * shot_ms, f"shot {shot}{i:02d}") for i in range(n)]
+    ev.append((1500 + n * shot_ms + 2000, "quit"))
+    lines = ["clock milliseconds", "0 sync play 60"] + [f"{ms} {cmd}" for ms, cmd in sorted(ev, key=lambda e: e[0])]
+    return NL.join(lines) + NL
 
 
 def main() -> int:
@@ -63,6 +81,32 @@ def main() -> int:
     ap.add_argument("--breath-a", default="", help="mouse button A breathes with while hovering (1 left, 2 right)")
     ap.add_argument("--breath-b", default="", help="mouse button B breathes with (B hovers unless --fly-b)")
     ap.add_argument("--hold-ms", type=int, default=0, help="breathe in one hold of this length instead of 2 s pulses")
+    ap.add_argument("--breath-at-ms", type=int, default=6000, help="script time of the first breath press")
+    ap.add_argument("--recipe-a", type=Path, help="use this input script for A instead of the generated one")
+    ap.add_argument("--strafe-a", type=int, default=0, help="A slides left this many ms at 2 s")
+    ap.add_argument("--strafe-b", type=int, default=0, help="B slides left this many ms at 2 s")
+    ap.add_argument("--climb-a", type=int, default=0, help="A climbs this many ms at 2 s, then hovers")
+    ap.add_argument("--climb-b", type=int, default=0, help="B climbs this many ms at 2 s, then hovers")
+    ap.add_argument("--shot-ms", type=int, default=1500, help="screenshot interval (both instances)")
+    ap.add_argument(
+        "--summon",
+        default="",
+        metavar="RES,N",
+        help="host test aid: move N live creatures of resource RES (hex, 0 = any) in front of a dragon "
+        "(DRAKAN_COOP_TEST_SUMMON) once the host has played --summon-at-s seconds",
+    )
+    ap.add_argument(
+        "--side-a",
+        type=float,
+        default=0.0,
+        help="A's dragon moves this far along x from the start (DRAKAN_COOP_TEST_GOTO)",
+    )
+    ap.add_argument("--side-b", type=float, default=0.0, help="B's dragon moves this far along x from the start")
+    ap.add_argument("--summon-at-s", type=float, default=14.0, help="seconds after A starts to trigger --summon")
+    ap.add_argument("--summon-dist", type=float, default=2500.0, help="units in front of the anchor dragon")
+    ap.add_argument("--summon-lift", type=float, default=0.0, help="units above the anchor dragon")
+    ap.add_argument("--summon-to", choices=["local", "ghost"], default="local", help="anchor: A's dragon or B's")
+    ap.add_argument("--summon-pin-ms", type=int, default=30000, help="hold the creature there until hit (ms)")
     ap.add_argument("--exe", type=Path, default=ROOT / "build" / "final-game" / "bin" / "drakan.exe")
     ap.add_argument("--src", type=Path, default=ROOT / "dist" / "DrakanPC")
     ap.add_argument("--timeout", type=int, default=75)
@@ -79,9 +123,13 @@ def main() -> int:
         (out / k).mkdir(parents=True)
     exes = {k: prepare_folder(a.src, a.exe, ROOT / "build" / f"{a.folder}-{k}") for k in keys}
     recipes = {
-        "a": recipe("a_s", not a.hover_a, True, a.breath_a, a.hold_ms),
-        "b": recipe("b_s", a.fly_b, False, a.breath_b, a.hold_ms),
+        "a": recipe(
+            "a_s", not a.hover_a, True, a.breath_a, a.hold_ms, a.climb_a, a.shot_ms, a.breath_at_ms, a.strafe_a
+        ),
+        "b": recipe("b_s", a.fly_b, False, a.breath_b, a.hold_ms, a.climb_b, a.shot_ms, a.breath_at_ms, a.strafe_b),
     }
+    if a.recipe_a:
+        recipes["a"] = a.recipe_a.read_text(encoding="utf-8")
     for k in keys:
         (out / k / "recipe.txt").write_text(recipes[k], encoding="utf-8", newline="\n")
     common = {
@@ -90,6 +138,7 @@ def main() -> int:
         "DRAKAN_NET_TRACE": "1",
         "DRAKAN_DRAGON_PROBE": "1",
         "DRAKAN_START_LEVEL": RAVENSHOLD,
+        "DRAKAN_GAME": "d2",  # no "Choose your game" overlay (it covers the level in every screenshot otherwise)
     }
     env = {
         "a": {
@@ -110,8 +159,26 @@ def main() -> int:
         env["a"][kv.split("=", 1)[0]] = kv.split("=", 1)[1]
     for kv in a.env + a.env_b:
         env["b"][kv.split("=", 1)[0]] = kv.split("=", 1)[1]
+    trigger = out / "summon.go"
+    if a.summon:
+        env["a"].update(
+            {
+                "DRAKAN_COOP_TEST_SUMMON": f"{a.summon}@{trigger}",
+                "DRAKAN_COOP_TEST_SUMMON_DIST": str(a.summon_dist),
+                "DRAKAN_COOP_TEST_SUMMON_LIFT": str(a.summon_lift),
+                "DRAKAN_COOP_TEST_SUMMON_AT": a.summon_to,
+                "DRAKAN_COOP_TEST_SUMMON_PIN": str(a.summon_pin_ms),
+                "DRAKAN_COOP_PROBE": "1",
+            }
+        )
+    goto = out / "goto.go"  # created a few seconds into Ravenshold, before the summon
+    for k, side in (("a", a.side_a), ("b", a.side_b)):
+        if side:
+            x, y, z = DRAGON_START
+            env[k]["DRAKAN_COOP_TEST_GOTO"] = f"{x + side:.0f},{y:.0f},{z:.0f}@{goto}"
     logs = {k: out / k / "stdout_1.log" for k in keys}
     procs = {}
+    level_t = None  # when A's log first shows Ravenshold loaded
     t0 = time.monotonic()
     try:
         for k in keys:
@@ -122,6 +189,16 @@ def main() -> int:
             print(f"started {k.upper()} (pid {procs[k].pid})", flush=True)
             time.sleep(4)
         while any(p.poll() is None for p in procs.values()):
+            if level_t is not None and not goto.exists() and time.monotonic() - level_t > 3:
+                goto.write_text("go", encoding="utf-8")
+            if level_t is None and "level 'Level 4A" in logs["a"].read_bytes().decode("latin-1"):
+                level_t = time.monotonic()
+            if a.summon and not trigger.exists():
+                if level_t is None and "level 'Level 4A" in logs["a"].read_bytes().decode("latin-1"):
+                    level_t = time.monotonic()
+                if level_t is not None and time.monotonic() - level_t > a.summon_at_s:
+                    trigger.write_text("go", encoding="utf-8")
+                    print(f"summon triggered at {time.monotonic() - t0:.0f} s", flush=True)
             if time.monotonic() - t0 > a.timeout + 50:
                 print("timeout: killing the processes this script started", flush=True)
                 for p in procs.values():
@@ -136,7 +213,8 @@ def main() -> int:
     for k in keys:
         for line in text[k].splitlines():
             if re.search(
-                r"link check|dragon of player|ghost of player|spawn refused|is now character|breath|damage msg",
+                r"link check|dragon of player|ghost of player|spawn refused|is now character|breath|damage msg"
+                r"|test: |claim|creature .* (died|dead|killed)",
                 line,
             ):
                 print(f"{k.upper()} {line.strip()}")
