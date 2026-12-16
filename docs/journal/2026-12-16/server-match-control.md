@@ -67,3 +67,50 @@ runtime/net/server/README.txt for the admin view.
   memory card folder of the chosen campaign.
 * The lobby's character filter and the campaign switch were built and the smoke tests pass, but neither was watched in
   a game joined to a dedicated server with those settings.
+
+## Game side of server saves (later the same day)
+
+The "not done yet" item above is done: the co-op world owner's game uploads its slot saves and loads a launched one.
+Reference: docs/reference/netcode.md "Co-op saves on the server" and "Security".
+
+* `runtime/hle` `SaveBundle.{h,cpp}`: the bundle of a slot's files (`DRKSAVE1`, count, name / size / bytes) and every
+  check of a received one (names a slot holds, known level titles, SRSC shape, inflate caps). `save_bundle_test`: round
+  trip and the refusals; with `DRAKAN_SAVE_BUNDLE_SAMPLES=dist/DrakanPC` it also passed all 259 saves on this machine's
+  cards (disc game and Order of the Flame), so the ranges match what the game writes. Genuine saves have 12 entry types,
+  at most about 900 entries, entries up to 22 KiB that inflate to at most about 50 KiB, and 8 of 78 files carry bytes
+  after the index (an older, longer save overwritten in place), which stays allowed.
+* `drakan_coop_saves.{h,cpp}`: the `AfterSaveWrite` hook notes a numbered slot folder; the network thread reads and
+  packs it 1.5 s later and uploads it; a received save is checked on the network thread and written on the title
+  thread into `<card>_coop.server/BESCES-50006Slot1` (`drakan_game::useServerCard`), then the title runs Continue on
+  slot 1. Continue now refreshes the title's Load Game row from the card when it is disabled (the card changed under
+  the title).
+* `drakan_netplay`: the world owner waits up to 1.5 s at a co-op launch for the first slice of a save (60 s for the
+  rest); a save outside its own match's launch is dropped. `takeLaunchRequest(level, loadSlot)`; outside a session the
+  title goes back to the player's own card. `MatchClient::receivingSave()` is the one addition to runtime/net.
+  Test aid `DRAKAN_NET_JOIN=<host:port>`: the menu's join (one try, the title launches the matches), for harnesses
+  against a dedicated server.
+* Memory card layer: a guest path part with a colon is dropped (it could have named a host drive through the card
+  root); `..` was already held at the root.
+
+Decisions: the load happens only at a match start from the title, never in the middle of a level (the native load
+from a running level goes through the pause menu and its question box; a match start already returns everyone to the
+title). The other players start the save's level from its start with a new character: their own state is not in the
+world owner's save. Uploads go out whenever the world owner is joined to a server it does not host, also to a server
+without `server-saves` (it drops them quietly; the game cannot tell).
+
+Checks (2026-12-16):
+
+* `scripts/harness/server_coop_save_check.py --name coopsave3`: 19 of 19. Server log: `kept the co-op save
+  '2026-12-16 17-53-03 1A' (Level 1A - Surdana)`, `the save to start from reached player 1`. Alpha: `slot 33: 3 files,
+  173545 bytes ... packed`, `the server's save ... passed every check`, `the server's save is in
+  ...\mc0_coop.server\BESCES-50006Slot1`, `beforeSaveRestore ... path='BESCES-50006Slot1/Level 1A - Surdana.rsg'`,
+  `afterSaveRestore ... ok=1`. Alpha's pose: start (447902, 171290, 344205), saved at (447127, 171936, 339999), after
+  the load (447127, 171939, 339999). Bravo: `launch: New Game with level 'Level 1A - Surdana'`, plays after the relaunch.
+* ctest in build/net-gui: 60 of 60 (data-dependent tests skip). `run_tests.py`: 702 OK. Game incremental build,
+  `coop_dragon.py --name sv1 --timeout 90` and `arena_two_instances.py --map "Surdana Meadow" --name sv1-arena --fight 30`:
+  all PASS.
+
+Not verified in a game: a save with `.rlt` files (a slot after a level change; the harness save is in the first level,
+so its bundle held the `.rsg`, its pack record and `icon.sys`); a campaign pack's server card (`mc0_ootf_coop.server`);
+a refused save in a real game (only the unit test); a launch where the world owner leaves and the next player becomes
+the world owner while the save is on its way.

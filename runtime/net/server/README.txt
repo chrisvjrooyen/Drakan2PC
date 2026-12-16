@@ -243,11 +243,13 @@ plays as Rynn and is told why.
 
 Co-op saves: with `server-saves = yes` the server keeps co-op saves in `saves-folder`/<campaign> as .dsave files (at
 most 4 MB each, `saves-max` uploads per campaign; the oldest go first, saves you renamed or imported and the
-launched one stay). The network side is ready for the world owner's game to
-send each save it makes and to receive one back, but this version of the game does not send or load server saves yet:
-saves arrive only through `saves import <file>`, and a launched save starts the next match at the save's level, not at
-the saved moment. Only the world owner may send saves, a few at a time; a game that sends anything malformed is
-removed. `saves` lists them; `saves launch <name>` makes the next co-op match start from that save; `saves fresh`
+launched one stay). The world owner's game (the first player in, who runs
+the level's creatures) sends every save it makes into a save slot (Save Game, F5, the save offered at a level exit)
+while the match is playing; `saves import <file>` adds one by hand. A launched save starts the next match from the saved
+moment: the world owner's game loads it (into a memory card folder of its own, `mc0_coop.server`, never over the
+player's saves), the other players start in the save's level. A game checks a save it receives completely before it
+writes it, and refuses one that is not a save of its own kind. Only the world owner may send saves, a few at a time; a
+game that sends anything malformed is removed. `saves` lists them; `saves launch <name>` makes the next co-op match start from that save; `saves fresh`
 starts from the level again. The server never looks inside a save; it only stores the bytes and sends them back.
 
 Mod packs

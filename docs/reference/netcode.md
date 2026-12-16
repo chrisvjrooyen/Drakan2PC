@@ -337,13 +337,56 @@ token (burst 3, one per 20 s); out-of-order or malformed slices drop the peer. A
 `<saves-folder>/<campaign>/<YYYY-MM-DD HH-MM-SS code>.dsave` (a text header and the bytes), at most `saves-max` per
 campaign. `saves launch <name>` (`MatchServer::setLaunchSave`) makes the next co-op match load the save's level and send
 the save back to the world owner in SaveChunks (16 KiB per tick, again to a new world owner); the client assembles it in
-`MatchClient::takeReceivedSave()`. The game does not yet upload its saves or load a received one (see the 2026-12-16
-journal note); `drakan_netbot --upload-save` stands in for it in the harness.
+`MatchClient::takeReceivedSave()`.
+
+The game side (`drakan_coop_saves.{h,cpp}`, the bundle format and its checks in `runtime/hle` `SaveBundle.{h,cpp}`):
+
+* Upload. Only the co-op world owner joined to a server it does not host (a menu join; not the `DRAKAN_NET_*`
+  shortcuts) uploads, and only in the Playing phase. The `AfterSaveWrite` lifecycle event of a save into a numbered slot
+  folder (`<card>/BESCES-50006Slot<n>`: a manual save, F5 into Slot33, the save offered at a level exit) notes the
+  folder on the EE thread; the level-start save at the card root is not uploaded. The network thread waits 1.5 s after
+  the last such write and for no save write, save restore or level load to be running, then reads the folder: only the
+  names a slot holds (`<level>.rsg`, `<level>.rlt`, their `.mods` pack records, `icon.sys`; never the preview PNGs or
+  `FolderIcon.ico`), each checked as on receipt, exactly one `.rsg`. It packs them into one bundle (below), and
+  `MatchClient::uploadSave` sends it with the save's full level title and a label ("Quicksave", "Save slot 3"). A server
+  without `server-saves` drops it quietly; the server's token bucket (3, then one per 20 s) applies.
+* Bundle (`hle::saves::pack` / `unpack`): `DRKSAVE1`, u32 file count, then per file u16 name length, name, u32 size,
+  bytes; nothing may follow the last file; at most 4 MiB, 64 files, 1 MiB per save file, 4 KiB per record.
+* Launch. At a co-op Loading (or a Playing phase it joins first), the world owner waits up to 1.5 s for the first slice
+  of a save (the server sends it a tick after the phase change), then up to 60 s for the rest, before it starts the
+  match; with nothing on the way it starts the New Game as before. The received save is used only when this game is
+  the world owner, the match's launch has not started yet, and the server sent it during that match's Loading or
+  Playing phase; any other save from the server is dropped unread. It is checked completely (`hle::saves::unpack`: see
+  Security) and its save's level must be the match's level. On the title thread `takeLaunchRequest` then switches to the
+  server card (`drakan_game::useServerCard`: `<card of the campaign>_coop.server`, for example `mc0_coop.server` or
+  `mc0_ootf_coop.server`; a campaign's save folder suffix cannot contain a dot, so no campaign card can be that folder;
+  the options folder is copied from the player's card), deletes the files of its slot 1 (refusing if the folder holds
+  a link or a folder), writes the bundle's files there, clears the level redirect and the intro taps, and the title
+  runs Continue on slot 1: the native Load Game path (`0x16adb8` through the Load screen), with the pack record check of
+  `drakan_save_guard` like any other load. Continue refreshes the title's Load Game row from the card first, since the
+  card changed under the title. The other players start the save's level through their New Game redirect (the server
+  made the save's level the match level) and play from the level start. A save that fails a check is refused with a
+  chat line, and the world owner starts the save's level by New Game like the others.
+* The server card stays in use for the rest of the session, so later saves of the match land there and are uploaded
+  again; the next launch without a save, and the first title frame after the session ends, go back to the player's
+  own card. The player's own slots are never written by a server save.
+
+What a launched save restores: everything the native save holds for the world owner: Rynn (position, health, mana,
+inventory, equipment, spells and gold), Arokh, the level's objects and creatures, and the states of the levels left
+earlier (the `.rlt` files). The other players' characters are not in it: they start at the level start with a new
+character, as in any co-op New Game. The world owner's creature stream then drives the creatures in their worlds as
+usual.
 
 `scripts/harness/server_match_control_check.py` (20 checks): a headless server started empty reaches and keeps Playing, a
 late bot drops in, `set password` during the match refuses a bot without it (and never echoes it) and admits one with
 it, `required-mods` refuses a bot without the pack, a frag limit changes live, a disallowed character plays as Rynn and
 is told, an allowed one is kept, the world owner uploads a save, `saves launch` sends it back at the next match.
+
+`scripts/harness/server_coop_save_check.py` runs the same path with two real games: a headless co-op server with
+server saves, Alpha (the world owner) and Bravo join as the menu does (test aid `DRAKAN_NET_JOIN=<host:port>`), `start`,
+Alpha moves away from the start and quick saves, the game uploads the slot and the server keeps it, `saves` lists it,
+`saves launch` and `restart` start the next match from it: Alpha writes it into its server card and loads it through
+Continue, Bravo starts the save's level, and Alpha's position after the load is where it saved.
 
 ## Vitals (2026-11-01, no version bump)
 
@@ -550,7 +593,9 @@ partner's body is not friendly fire. In the two-instance runs no breath hit a cr
 
 The host and guests can write local saves and quicksaves. The pause menu and F8 block user-initiated loads while playing
 co-op, leaving the native level-transition and death mechanisms available to the campaign. The saved file restores a
-local game. Session roster and authority are held by the network match.
+local game. Session roster and authority are held by the network match. On a dedicated server with server saves the
+world owner's slot saves also go to the server, and a co-op match can start from one of them (see "Co-op saves on the
+server" under the dedicated server).
 
 ### Late co-op joins
 
@@ -1616,6 +1661,27 @@ scope: an attacker on the path between a player and the server (see "Not protect
   overflowed the stack before). The command file is refused above 64 KiB. Nothing
   received from the network runs a console command; console commands come only from the console, the window and the
   local command file.
+* A co-op save from the server (game side, `hle/SaveBundle.h`, `drakan_coop_saves.cpp`). It is untrusted data and
+  nothing in it is ever run: it is written into one slot folder of the server card and read by the original game's
+  load code. Before a byte reaches the disk: the bundle (magic, 1..64 files, every length inside the blob, nothing after
+  the last file, at most 4 MiB); every name is one a save slot holds, `<level>.rsg` (exactly one), `<level>.rlt`,
+  their `.mods` records or `icon.sys`, where `<level>` is a level title this game knows (disc levels and the mod layer's
+  levels; the game's cut of a long title is accepted), with no path separators, drive colons, `..`, wildcards, quotes,
+  control or non-ASCII characters, no leading dot or space, no Windows device name, each name once (case ignored), a
+  record only beside its save or level state; contents: `icon.sys` exactly 964 bytes starting `PS2D`, a record at most
+  4 KiB of printable text, a save or level state an SRSC container of the shape the game writes (`SRSC`, version
+  0x101, header pad 0, the index inside the file, 1..4,096 entries, each of the 12 entry types genuine saves hold, its
+  data after the header and before the index, entries not overlapping, one 0x21, 0x22 and 0x24 table each, a 0x23
+  screenshot only in a save, every entry a zlib stream that inflates to at most 256 KiB and all of a file's to at most
+  8 MiB), at most 1 MiB each. These ranges were checked against 259 saves the game wrote (`save_bundle_test` with
+  `DRAKAN_SAVE_BUNDLE_SAMPLES`). The write itself only goes to `<server card>/<saveId>Slot1/<name>`, after checking
+  that the joined path stays in that folder; the folder's old files are deleted only when it holds nothing but files.
+  Residual risk: the records inside the entries (object states, inventories, counts) are read by the original PS2 code,
+  which trusts them; a crafted record can still crash or confuse that code. In this port guest code can only read and
+  write the emulated 32 MB of PS2 memory (every guest address is masked into it or handled as a device) and only run
+  recompiled game functions, so such a record can corrupt the game session but not run code of its own. The memory
+  card layer drops path parts with a colon, so a corrupted game cannot name a host drive (`C:`) through a card path;
+  `..` was already held at the card root.
 * Dedicated server process. Untrusted text reaches the console only as `%s` arguments; the password is never printed
   (the settings error for a bad password leaves the value out). `max-hit-range` must be a finite number. The systemd unit
   runs as an unprivileged user with a read-only system, no new privileges and a private /tmp; the journal note lists

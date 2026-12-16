@@ -42,7 +42,7 @@ A player who joins after the host has moved on starts at the match's starting le
 
 Each player mounts and controls their own Arokh wherever the campaign lets them. Other players see the dragon and rider. When a player dismounts, their dragon stays at its last position. If a selected character is unavailable in a level, other players see Rynn in their place.
 
-Save Game and F5 save to your own local slots. To load a save, leave the match and use Load Game or F8 from the title. A save restores your local campaign. To play together again, set up a new co-op match and select a starting level.
+Save Game and F5 save to your own local slots. To load a save, leave the match and use Load Game or F8 from the title. A save restores your local campaign. To play together again, set up a new co-op match and select a starting level. On a [dedicated server](#co-op-campaigns-and-saves-on-a-server) the saves of the player who runs the level are also kept by the server, and the next match can start from one.
 
 If the host quits, the game ends for everyone. To keep a session running while players come and go, use a [dedicated server](#run-a-dedicated-server).
 
@@ -127,9 +127,12 @@ setting also works as a command line option, for example `DrakanServer.exe --mod
   zip file there; the server only reads its description). `set campaign ootf` then `mode coop` plays it; every player
   needs that pack and their game switches to the campaign when the match starts.
 * `characters` lists the co-op characters, `characters deny Monk Boss` takes one out of the lobby.
-* With `server-saves = yes` (the default) the server keeps the saves of the player who runs the level's creatures, in
-  the `saves` folder. `saves` lists them, `saves launch <name>` starts the next co-op match from one. In this version the
-  game does not send its saves to the server yet, so the list fills only with saves you import (`saves import <file>`).
+* With `server-saves = yes` (the default) the server keeps the saves of the player who runs the level's creatures (the
+  first player in), in the `saves` folder: every time that player saves into a slot (Save Game, F5, or the save offered
+  at a level exit), the game sends the save to the server as well. `saves` lists them, `saves launch <name>` starts the
+  next co-op match from one (`restart` starts it now): that player's game loads the save, the others start in the
+  save's level. The save goes into a separate memory card folder (`mc0_coop.server`), so nobody's own saves are
+  touched. You can also bring a save in with `saves import <file>`.
 
 ### On Linux
 
