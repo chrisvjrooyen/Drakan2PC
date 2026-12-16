@@ -43,6 +43,8 @@ if(DRAKAN_BUILD_RUNTIME_TESTS)
     target_link_libraries(libsd_test PRIVATE drakan_spu2)
     drakan_enable_asserts(libsd_test)
     add_test(NAME libsd COMMAND libsd_test)
+    # A Windows path's backslashes would be read as escapes in the string literal: pass it with forward slashes.
+    file(TO_CMAKE_PATH "${Python3_EXECUTABLE}" SPU2_TEST_PYTHON_PATH)
     add_executable(spu2_test tests/spu2_test.cpp)
     target_link_libraries(spu2_test PRIVATE drakan_spu2 drakan::options)
     target_compile_definitions(spu2_test PRIVATE
@@ -50,7 +52,7 @@ if(DRAKAN_BUILD_RUNTIME_TESTS)
         SPU2_DEFAULT_LIBSD="${DRAKAN_ROOT_DIR}/iso/IOP/MODULES/LIBSD.IRX"
         SPU2_DEFAULT_OUT="${CMAKE_CURRENT_BINARY_DIR}/test-output"
         SPU2_TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests"
-        SPU2_TEST_PYTHON="${Python3_EXECUTABLE}"
+        SPU2_TEST_PYTHON="${SPU2_TEST_PYTHON_PATH}"
         $<$<BOOL:${MSVC}>:NOMINMAX>)
     add_test(NAME spu2_test COMMAND spu2_test)
     # Needs SOUND.SDB from the disc (iso/sample/... or --sdb); exits 77 (skipped) without it.

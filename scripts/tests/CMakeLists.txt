@@ -144,8 +144,10 @@ endforeach()
 
 find_package(Threads REQUIRED)
 add_executable(character_roster_test character_roster_test.cpp
-  "${PS2X_RUNTIME_SOURCE}/ps2xRuntime/src/lib/drakan_coop_character.cpp")
-target_include_directories(character_roster_test PRIVATE "${PS2X_RUNTIME_SOURCE}/ps2xRuntime/src/lib")
+  "${PS2X_RUNTIME_SOURCE}/ps2xRuntime/src/lib/drakan_coop_character.cpp"
+  "${DRAKAN_ROOT}/runtime/net/src/CoopCharacters.cpp") # the roster's ids and order (shared with the server)
+target_include_directories(character_roster_test PRIVATE "${PS2X_RUNTIME_SOURCE}/ps2xRuntime/src/lib"
+  "${DRAKAN_ROOT}/runtime/net/include")
 target_compile_features(character_roster_test PRIVATE cxx_std_20)
 drakan_enable_asserts(character_roster_test)
 add_test(NAME character_roster COMMAND character_roster_test)
