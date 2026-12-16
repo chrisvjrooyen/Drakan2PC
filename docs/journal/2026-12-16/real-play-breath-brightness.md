@@ -107,7 +107,7 @@ set `DRAKAN_GAME=d2` (or `game = d2`).
    (`bc16` to `bc20`) placed 808f8 and 80e77 creatures by B's dragon with `DRAKAN_COOP_TEST_FORCE_GHOST`, but none hurt
    the ghost. A likely cause is the new rule that leaves a remote ghost within 64 units of the local player out of
    collision (both dragons start on one spot); with B moved aside the creatures still did not attack.
-3. Open: with both players mounted, each player's camera follows the partner's dragon ghost (runs `cam2` to `cam4`:
+3. Fixed 2026-12-17 (was open; see the end of this note): with both players mounted, each player's camera followed the partner's dragon ghost (runs `cam2` to `cam4`:
    A holds W and its own dragon flies out of view while the camera stays on B's ghost; B's camera follows A over the
    town). The follow camera reads its target id at camera data +0x25a (`FUN_0041f848`). Writing the local id back
    when it pointed at a ghost (logged as working on A) did not change the picture, so that attempt was removed. Needs
@@ -130,3 +130,19 @@ set `DRAKAN_GAME=d2` (or `game = d2`).
 - Guest fireball (button 1) on a creature, and whether it double-counts with the host copy's burn.
 - `netcode.md` still says no breath hit a creature in two-instance runs; that file had another session's uncommitted
   edits, so it was not touched here.
+
+## Follow-up 2026-12-17: the mounted camera bug (3)
+
+Cause: an Arokh body's init in camera mode 7 (the spawn recipe for a dragon ghost) does not just return. It calls the
+dragon controller's `+0xf4` (`0x456de0`), which makes that dragon the controlled actor (`ctx+0x4b0`; the spawn already
+put that back) and attaches the camera to it with `0x44d6c8`, which rewrites the camera actor's attach list (`+0x90`
+array of registry refs, `+0x98` count). The list held the partner's dragon ghost (ref 4340), so the flight camera
+followed the ghost: A's camera stayed behind B's hovering dragon while A flew 37,000 units away, and B's camera followed
+A's ghost. The rider body ghost's spawn rewrote the list the same way. The follow target at camera data `+0x25a` also
+named the ghost but is not what the flight camera follows: putting the controlled actor back there changed nothing.
+
+Fix (`drakan_ghost` `spawnStage1` / `spawnStage2`): the camera's attach list is saved before every spawn and restored
+after it, with a log line "the spawn attached the camera to itself (first ref N): restored". Run `cam20`: A's camera
+follows A's own dragon to the town, B's stays behind B's hovering dragon while A's ghost flies off. Pictures:
+`build/review/dragon-camera/` (before and after). `coop_dragon.py` checks for the restore line in both games.
+

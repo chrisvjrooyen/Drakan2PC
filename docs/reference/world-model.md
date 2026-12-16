@@ -393,7 +393,10 @@ the level data (`lvl_objects.py`), ids from the ODB; nothing here was changed in
 
 **Co-op consequence.** A second dragon created with the factory (record `0x20a60`) runs this init: without the mode-7 trick it
 would take over `ctx+0x4b0` and link to the *first* Rynn-class actor (the local player, or a ghost). With camera mode 7 the
-init inserts the body and returns before both, which is the recipe `drakan_ghost::spawnDragon` uses. What this gives is a
+init inserts the body and returns before both, which is the recipe `drakan_ghost::spawnDragon` uses. Before returning,
+the mode-7 path calls the controller's `+0xf4` (`0x456de0`): it writes `ctx+0x4b0` = this dragon and attaches the camera
+to it (`0x44d6c8`, the camera actor's attach list at `+0x90`, refs, count `+0x98`); the spawn restores both, or the
+flight camera follows the new body (journal 2026-12-16/real-play-breath-brightness.md, follow-up). What this gives is a
 **visual dragon** (own skeleton, clips driven by the partner's pose); a second *flyable* dragon needs a second controlled actor
 and is not possible with the single `ctx+0x4b0` design (the partner flies on their own machine).
 
