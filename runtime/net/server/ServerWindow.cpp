@@ -2089,6 +2089,20 @@ bool serverWindowAvailable() {
     return true;
 }
 
+namespace {
+// A self test picture is only ever written to a .png file: whoever sets the variable cannot have the window overwrite
+// server.ini, a save or a program with its picture.
+bool pngName(const std::string& item) {
+    const std::string file = item.substr(item.find('@') + 1);
+    if (file.size() < 5)
+        return false;
+    std::string ext = file.substr(file.size() - 4);
+    for (char& c : ext)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".png";
+}
+} // namespace
+
 int runServerWindow(ServerHost& host) {
     Window w(host);
     g_window = &w;
@@ -2102,7 +2116,7 @@ int runServerWindow(ServerHost& host) {
                 w.testKick = item.substr(5);
             else if (item.rfind("tab=", 0) == 0)
                 w.testTab = item.substr(4);
-            else if (item.rfind("shot=", 0) == 0 && item.find('@') != std::string::npos)
+            else if (item.rfind("shot=", 0) == 0 && item.find('@') != std::string::npos && pngName(item))
                 w.testShots.emplace_back(std::atof(item.c_str() + 5), item.substr(item.find('@') + 1));
             else if (item.rfind("focus=", 0) == 0)
                 w.testFocus = item.substr(6);
