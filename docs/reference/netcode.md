@@ -384,6 +384,13 @@ late bot drops in, `set password` during the match refuses a bot without it (and
 it, `required-mods` refuses a bot without the pack, a frag limit changes live, a disallowed character plays as Rynn and
 is told, an allowed one is kept, the world owner uploads a save, `saves launch` sends it back at the next match.
 
+`scripts/harness/server_campaign_check.py` checks campaigns and required packs with real games: a headless co-op
+server with `campaign = ootf` (the play folder's `ootf-levels` pack) refuses a game with an empty mods folder with
+"Missing mod packs: ootf-levels", shown on the Join Game page; two games with the pack switch their game card to the
+campaign, New Game into `OotF 00 - Intro` (then the Ruined Village), see each other's ghost and must walk (2026-12-16 they cannot: both start on the same point and block each other); a game with the
+Order of the Flame card chosen joins a server without a campaign and plays Surdana. Results:
+`docs/journal/2026-12-16/real-play-campaign-mods.md`.
+
 `scripts/harness/server_coop_save_check.py` runs the same path with two real games: a headless co-op server with
 server saves, Alpha (the world owner) and Bravo join as the menu does (test aid `DRAKAN_NET_JOIN=<host:port>`), `start`,
 Alpha moves away from the start and quick saves, the game uploads the slot and the server keeps it, `saves` lists it,
