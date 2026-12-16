@@ -1568,13 +1568,15 @@ uint32_t recordIndex(drakan_input::IGuest& guest, uint32_t ctx, uint32_t rec) {
 // The record ids come from the network: only a weapon (melee or bow class, the items a hand holds) may be spawned into
 // a ghost's hand, not a creature, a dragon or a chest of the level's resource table.
 bool holdableRecord(drakan_input::IGuest& guest, uint32_t ctx, uint32_t idx) {
-    constexpr uint32_t kClassMelee = 0x1000eu, kClassBow = 0x1004fu;
+    // The classes the player's equip table puts in the two hands (combat-controls.md "Equipment slots": controller
+    // vtable +0x24): right hand 0x1000e / 0x10095, bow hand 0x1004f / 0x10026.
+    constexpr uint32_t kClassMelee = 0x1000eu, kClassMeleeAlt = 0x10095u, kClassBow = 0x1004fu, kClassBowAlt = 0x10026u;
     const uint32_t db = guest.read32(ctx + 0x320);
     const uint32_t records = guest::isHeapPtr(db) ? guest.read32(db + 8) : 0;
     if (!guest::isHeapPtr(records))
         return false;
     const uint32_t cls = guest.read32(records + idx * 0x24u + 8u);
-    return cls == kClassMelee || cls == kClassBow;
+    return cls == kClassMelee || cls == kClassMeleeAlt || cls == kClassBow || cls == kClassBowAlt;
 }
 
 // EE thread, g_m held, no spawn in flight. Brings one hand of one live ghost in line with its wanted weapon: drops a

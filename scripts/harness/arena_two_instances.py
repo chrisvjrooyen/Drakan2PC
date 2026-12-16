@@ -246,7 +246,16 @@ def main() -> int:
                 f"{k.upper()} world: {before['entities']} -> {after['entities']} entities, creatures with HP "
                 f"{before['creatures']} -> {after['creatures']}, loose items {before['items']} -> {after['items']}"
             )
-            checks[f"{k}: world dump shows no creatures after the filter"] = after["creatures"] == 0
+            # The other player's ghost body (a creature with HP, spawned by drakan_ghost) may already be in the world
+            # when the dump is written; only campaign creatures count.
+            ghosts = set(re.findall(r"\[ghost\] spawned id \d+ handle ([0-9a-f]+)", text[k]))
+            dumped = json.loads(d["after"].read_text(encoding="utf-8")).get("entities", [])
+            campaign = [
+                e
+                for e in dumped
+                if e.get("hpKind") == "creature" and str(e.get("handle", "")).lower().removeprefix("0x") not in ghosts
+            ]
+            checks[f"{k}: world dump shows no creatures after the filter"] = not campaign
             shutil.copy2(d["before"], out / k / "arena_before.json")
             shutil.copy2(d["after"], out / k / "arena_after.json")
         else:
