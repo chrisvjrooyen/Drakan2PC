@@ -242,10 +242,14 @@ static bool parseToml(const std::string& text, Flat& out, std::string& err) {
 }
 
 struct JsonParser {
+    // Arrays and objects nest at most this deep: a manifest is a mod pack's (from anywhere), and each level is a
+    // recursive call (a file of brackets must fail, not overflow the stack).
+    static constexpr int kMaxDepth = 32;
     const std::string& s;
     size_t p = 0;
     std::string err;
     Flat& out;
+    int depth = 0;
     void ws() {
         while (p < s.size() && isspace((unsigned char)s[p]))
             ++p;
@@ -294,10 +298,17 @@ struct JsonParser {
         if (p >= s.size())
             return fail("unexpected end");
         char c = s[p];
+        if ((c == '{' || c == '[') && depth >= kMaxDepth)
+            return fail("nested too deep");
+        struct Level {
+            int& d;
+            explicit Level(int& depthRef) : d(++depthRef) {}
+            ~Level() { --d; }
+        } level(depth);
         if (c == '{') {
             if (sink) { // object inside an array: parse and discard
                 Flat scratch;
-                JsonParser inner{s, p, {}, scratch};
+                JsonParser inner{s, p, {}, scratch, depth};
                 if (!inner.value(std::string(), nullptr))
                     return fail(inner.err.c_str());
                 p = inner.p;

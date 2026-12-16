@@ -1189,6 +1189,16 @@ int main() {
         CHECK(!parseManifest("id = \"a\"\nname = \"unterminated\n", false, m, err));
         CHECK(!parseManifest("{\"id\": ", true, m, err));
         CHECK(!parseManifest("[1]", true, m, err));
+        // Nesting is bounded: a manifest of brackets (a mod pack from anywhere, read by the game and the server) fails
+        // cleanly instead of overflowing the stack.
+        CHECK(!parseManifest("{\"id\": " + std::string(200000, '['), true, m, err) &&
+              err.find("deep") != std::string::npos);
+        std::string objects;
+        for (int i = 0; i < 20000; ++i)
+            objects += "{\"a\":";
+        CHECK(!parseManifest(objects, true, m, err) && err.find("deep") != std::string::npos);
+        std::string fine = "{\"id\": \"a\", \"x\": " + std::string(16, '[') + std::string(16, ']') + "}";
+        CHECK(parseManifest(fine, true, m, err));
         CHECK(compareVersions("1.10", "1.9") > 0 && compareVersions("1.0", "1") == 0 &&
               compareVersions("0.9", "1") < 0);
         CHECK(profileHash("SCES-50006", "BESCES-50006") != profileHash("SCUS-97128", "BASCUS-97128"));
