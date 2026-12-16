@@ -1227,6 +1227,10 @@ int main() {
         writeZip(root / "bad.zip", {bad});
         auto zb = openArchive((root / "bad.zip").string(), err);
         CHECK(zb && !zb->read("c.bin", r));
+        // A duplicate name lists the member read() returns (the first), never a second smaller one.
+        writeZip(root / "dup.zip", {stored("mod.toml", std::string(500, 'x')), stored("mod.toml", "id = \"a\"")});
+        auto zd = openArchive((root / "dup.zip").string(), err);
+        CHECK(zd && zd->list().size() == 1 && zd->list()[0].size == 500 && zd->read("mod.toml", r) && r.size() == 500);
         writeZip(root / "enc.zip", {stored("a", "b")}, true);
         CHECK(!openArchive((root / "enc.zip").string(), err) && err.find("encrypted") != std::string::npos);
         writeText(root / "notzip.zip", "this is not a zip file at all, just text padding.......");

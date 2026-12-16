@@ -663,9 +663,12 @@ public:
         return true;
     }
     std::vector<Item> list() const override {
+        // Only the member read() returns for each name: a later duplicate must not show a size (a small one that a
+        // size check trusts) other than what is read.
         std::vector<Item> v;
-        for (auto& e : ents_)
-            v.push_back({e.path, e.usize, e.crc, true});
+        for (size_t i = 0; i < ents_.size(); ++i)
+            if (index_.at(ents_[i].path) == i)
+                v.push_back({ents_[i].path, ents_[i].usize, ents_[i].crc, true});
         return v;
     }
     // Safe from several threads at once: only taking and returning a file stream is locked, the member is read,
