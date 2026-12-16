@@ -239,12 +239,13 @@ Characters: `allowed-characters` (the window's Co-op tab, or `characters allow|d
 players may pick in the lobby. The game's lobby only offers the allowed ones; a player who picks another one anyway
 plays as Rynn and is told why.
 
-Co-op saves: with `server-saves = yes` the world owner's game sends each save it makes to the server, which keeps it
-in `saves-folder`/<campaign> as a .dsave file (at most 4 MB each, `saves-max` per campaign; the oldest go first).
-Only the world owner may send saves, a few at a time; a game that sends anything malformed is removed. `saves` lists
-them; `saves launch <name>` makes the next co-op match start from that save: the match loads the save's level and the
-world owner's game receives the save. `saves fresh` starts from the level again. The server never looks inside a
-save; it only stores the bytes and sends them back.
+Co-op saves: with `server-saves = yes` the server keeps co-op saves in `saves-folder`/<campaign> as .dsave files (at
+most 4 MB each, `saves-max` per campaign; the oldest go first). The network side is ready for the world owner's game to
+send each save it makes and to receive one back, but this version of the game does not send or load server saves yet:
+saves arrive only through `saves import <file>`, and a launched save starts the next match at the save's level, not at
+the saved moment. Only the world owner may send saves, a few at a time; a game that sends anything malformed is
+removed. `saves` lists them; `saves launch <name>` makes the next co-op match start from that save; `saves fresh`
+starts from the level again. The server never looks inside a save; it only stores the bytes and sends them back.
 
 Mod packs
 ---------

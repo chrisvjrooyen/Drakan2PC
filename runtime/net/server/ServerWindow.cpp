@@ -1290,8 +1290,9 @@ void drawCoop(Window& w) {
     const bool keep = settingValue(s, "server-saves") != "no";
     ImGui::PushTextWrapPos(0);
     ImGui::TextColored(keep ? kMuted : kAmber, "%s",
-                       keep ? "The world owner's game sends each save it makes; the server keeps them per campaign. "
-                              "Launch one to start the next co-op match from it."
+                       keep ? "The server keeps co-op saves per campaign. Launch one to start the next co-op match "
+                              "from it. This version of the game does not send or load server saves yet: import "
+                              "saves here, and a launched save starts the match at its level."
                             : "server-saves is off: the server keeps no new saves (Settings, Co-op saves).");
     ImGui::PopTextWrapPos();
     if (!s.launchSave.empty())

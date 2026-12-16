@@ -72,11 +72,22 @@ players who join later follow the same route.
 
 * **Players**: everyone connected with team, Ready, score, kills / deaths, ping and role (Host, or World owner in
   co-op). **Kick** asks first and can give a reason every player sees. Send a message to everyone below the table.
-* **Match**: start the match now, end it, restart it, go to the next map, and on the results screen Rematch or Back to
-  lobby. Under **Next match** pick the game type (co-op, deathmatch, team deathmatch or a custom mode) and the level or
-  map, then **Apply**. In the lobby it changes at once; during a match it waits until the match is over.
-* **Settings**: every `server.ini` setting with a short explanation. A badge says when a change takes effect: now, next
-  match, or restart (Stop and Start the server). **Save to file** writes `server.ini` and keeps its comments.
+* **Match**: the picture of the map being played, start the match now (also with nobody connected), end it, restart
+  it, go to the next map, and on the results screen Rematch or Back to lobby. Under **Next match** pick the game type
+  (co-op, deathmatch, team deathmatch or a custom mode), the co-op campaign and the level or map, with its picture,
+  then **Apply**. In the lobby it changes at once; during a match it waits until the match is over. Campaign levels
+  show a card with the level's name (their pictures come from the game disc, which the server does not have).
+* **Maps**: the map rotation. Tick the maps that may be played and put them in order with the arrows; the picture and
+  details of the selected map show beside the list. Next map and the map vote only use the ticked maps.
+* **Co-op**: the campaign (the disc's, or a campaign pack such as Order of the Flame from the `mods` folder), the
+  characters players may pick in the lobby (Rynn is always allowed), and the co-op saves the server keeps: **Launch**
+  starts the next co-op match from one, **Start fresh**, **Rename**, **Delete** and **Import** (pick a `.dsave` file).
+* **Mods**: the mod packs in the server's `mods` folder. Tick **Required** for the packs every player must have turned
+  on; a player without one cannot join and is told which pack is missing. **Rescan** reads the folder again.
+* **Settings**: every `server.ini` setting with a short explanation. A badge says when a change takes effect: now (also
+  during a match: kills to win, match length, slots, the password, the server name and the other rules), next match,
+  or restart (Stop and Start the server). Settings that take a file or a folder have a **Browse** button.
+  **Save to file** writes `server.ini` and keeps its comments; **Save as** and **Load from** pick another file.
 * **Server log**: what happens on the server, and a command line for the console commands below.
 
 Closing the window stops the server; players are told it is closing.
@@ -92,9 +103,33 @@ Every button in the window is also a console command, so you can run the server 
 
 The commands: `help`, `status`, `players`, `kick <id|name> [reason]`, `say <text>`, `start`, `end`, `nextmap`,
 `rematch`, `lobby`, `restart`, `mode <coop|dm|tdm|game mode> [level]`, `level <name>`, `levels`, `maps`, `modes`,
-`set <setting> <value>`, `get [setting]`, `save [file]`, `load [file]`, `server <start|stop|restart>` and `quit`.
+`rotation`, `characters`, `mods`, `campaigns`, `saves`, `set <setting> <value>`, `get [setting]`, `save [file]`,
+`load [file]`, `server <start|stop|restart>` and `quit`.
 `help <command>` explains one; `README.txt` in the zip describes every command and setting with examples. Every
 setting also works as a command line option, for example `DrakanServer.exe --mode dm --port 47801`.
+
+### Always-on servers, passwords and rules during a match
+
+* `start` (or **Start match now**) works with nobody connected: the match runs empty and players who join later drop
+  straight in. For a server that is always in a match, set `start-empty = yes` and `keep-running = yes`: the first
+  match starts with the server, the match does not fall back to the lobby when the last player leaves, and after the
+  results the next one starts by itself, on the next map of the rotation. This works headless too:
+  `DrakanServerConsole.exe --headless --start-empty yes --keep-running yes`.
+* `set password <text>` during a match keeps new players out at once; players already in stay. `set password ""` opens
+  the server again. The server never shows or logs the password, and the server list shows "password required" at once.
+* Kills to win, match length, slots, damage, respawn delay, allowed characters, required mod packs and the map
+  rotation change the running match at once (`set frag-limit 30`); the game type, level and campaign wait for the next
+  match.
+
+### Co-op campaigns and saves on a server
+
+* `campaigns` lists the campaigns: the disc's, and every campaign pack in the server's `mods` folder (copy the pack's
+  zip file there; the server only reads its description). `set campaign ootf` then `mode coop` plays it; every player
+  needs that pack and their game switches to the campaign when the match starts.
+* `characters` lists the co-op characters, `characters deny Monk Boss` takes one out of the lobby.
+* With `server-saves = yes` (the default) the server keeps the saves of the player who runs the level's creatures, in
+  the `saves` folder. `saves` lists them, `saves launch <name>` starts the next co-op match from one. In this version the
+  game does not send its saves to the server yet, so the list fills only with saves you import (`saves import <file>`).
 
 ### On Linux
 

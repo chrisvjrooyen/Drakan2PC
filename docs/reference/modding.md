@@ -759,6 +759,18 @@ What the runtime does with it (`drakan_game.cpp`):
   title and the Mods page ("New packs", Game choice explained).
   `scripts/harness/ootf_level_run.py --campaign ...` converts the level as a campaign pack and runs with `DRAKAN_GAME=d1`.
 
+### Campaigns on a dedicated server
+
+A dedicated server (`DrakanServer`, docs/reference/netcode.md "Match control") plays a campaign pack in co-op when the
+pack sits in its `mods-folder` and `campaign` names the pack's `campaign` id (`campaigns` lists them). The server reads
+only the pack's `mod.toml` / `mod.json` (at most 64 KiB, from the zip's central directory; nothing is extracted or run):
+`id`, `name`, `version`, `description`, `levels`, `campaign`, `campaign_name`, `campaign_start` and
+`campaign_description`. `level` then picks one of the pack's `levels` (by full title, or the code / place part), default
+`campaign_start`. The pack's `id` becomes a required mod pack: a player whose game has not loaded a pack with that id
+is refused with "Missing mod packs: <id>". The players' games switch their game card to the campaign before the match
+starts. `required-mods` also works for packs that are not campaigns (a pack every player must run, such as new
+character motions).
+
 ### Level objectives
 
 A pack can ship **`story/objectives.ini`** (at most 64 KiB, UTF-8): per level title the objectives the modern map ("M")

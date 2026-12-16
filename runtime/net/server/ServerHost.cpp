@@ -1639,7 +1639,8 @@ void ServerHost::cmdSaves(const std::vector<std::string>& a) {
         }
         if (saves.empty())
             out += std::string("  (none yet") +
-                   (settings_.get("server-saves") == "yes" ? "; the world owner's saves arrive here" : "") + ")\n";
+                   (settings_.get("server-saves") == "yes" ? "; saves the world owner's game sends arrive here" : "") +
+                   ")\n";
         reply(out);
         return;
     }

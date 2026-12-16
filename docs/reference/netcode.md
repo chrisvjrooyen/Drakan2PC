@@ -1,4 +1,4 @@
-# Netcode: protocol v17, authority model, `runtime/net`
+# Netcode: protocol v18, authority model, `runtime/net`
 
 Status 2026-10-31 (later): protocol v6 adds the **co-op game mode** and a real `LevelChange` message (see "Co-op mode
 (protocol v6)"); co-op rides the same session as deathmatch and the hidden `@@LC` chat line is gone. Earlier the same day: the protocol, match state machine, transports and the headless `drakan_server` exist and are tested;
@@ -135,6 +135,13 @@ server. The shipped `runtime/net/server/server.ini` lists every key with a comme
 | `start-countdown`, `results-sec`, `host-kick` | 5 s, 15 s, no | match start countdown, results time, host kick and results buttons |
 | `log`, `status-sec`, `tick-rate`, `profile-hash`, `mods` | | log file, periodic player table, ticks per second, required disc profile, mods text in ServerInfo |
 | `command-file` | off | console commands for a server without a console (see "Admin command layer") |
+| `campaign` | the disc's | co-op: the `campaign` id of a campaign pack in `mods-folder` (see "Match control") |
+| `map-rotation` | every map | deathmatch: the maps Next map, the vote and `nextmap` may use, in order |
+| `friendly-fire` | no | team deathmatch: team mates can hurt each other |
+| `allowed-characters` | all | co-op characters players may pick (`net/CoopCharacters.h`), Rynn always |
+| `required-mods`, `mods-folder` | none, `mods` | mod pack ids every player must have; where the server finds packs |
+| `keep-running`, `start-empty` | no, no | the match never falls back to the lobby; the first match starts at server start |
+| `server-saves`, `saves-folder`, `saves-max` | yes, `saves`, 50 | co-op saves the server keeps (see "Match control") |
 
 **Co-op vs PvP.** `finalizeServerConfig` resolves the level once all settings are in:
 
@@ -160,19 +167,31 @@ are connected. The console `start` always works.
 the same lines the text console reads, so the window and the console can do the same things by construction.
 `serverCommands()` is the command table (name, aliases, usage, summary, details, example: `help`, `status`, `players`,
 `kick <id|name> [reason]`, `say`, `start`, `end`, `nextmap`, `rematch`, `lobby`, `restart`, `mode <coop|dm|tdm|id>
-[level]`, `level`, `levels`, `maps`, `modes`, `set <key> <value>`, `get [key]`, `save [file]`, `load [file]`, `server
-<start|stop|restart>`, `quit`); `serverSettings()` lists every server.ini key with its label, group, help, default and
-when a change applies on a running server:
+[level]`, `level`, `levels`, `maps`, `modes`, `rotation`, `characters`, `mods`, `campaigns`, `saves`, `set <key>
+<value>`, `get [key]`, `save [file]`, `load [file]`, `server <start|stop|restart>`, `quit`); `serverSettings()` lists
+every server.ini key with its label, group, help, default and when a change applies on a running server:
 
-* **now**: `log` (reopened), `status-sec`, `command-file`;
-* **next match**: everything that goes into `ServerOptions`. `ServerHost` rebuilds the whole `DedicatedServerConfig` from
-  the settings (`finalizeServerConfig`, so a level that does not fit the mode is refused before anything changes) and
-  calls `MatchServer::applyOptions()` when the phase is Lobby: at once in the lobby, else when the results give way to it.
+* **now** (since 2026-12-16, also during a match): `name`, `password`, `max-players`, the match rules (`frag-limit`,
+  `time-limit`, `damage-scale`, `respawn-ms`, `friendly-fire`, `max-hit-range`, `allowed-characters`,
+  `required-mods`), the start rules, `results-sec`, `host-kick`, `keep-running`, `map-rotation`, the co-op save
+  settings, `log` (reopened), `status-sec`, `command-file`, `profile-hash`, `mods-folder`, `mods`.
+  `ServerHost::applyLiveSettings` builds the config from the settings, keeping the next-match keys at what the running
+  match uses, and calls `MatchServer::applyLive()`, which copies only those fields, never lowers `maxPlayers` below the
+  players connected, re-checks every player's character, broadcasts the `MatchConfig` when a field the clients show
+  changed (limits, name, slots, allowed characters) and checks the match end at once (a frag limit lowered below the
+  leader ends the match). A password set during a match applies to the next Hello; players already in stay;
+* **next match**: `mode`, `campaign`, `level`, `maps`, `game-mode`. `ServerHost` rebuilds the whole
+  `DedicatedServerConfig` from the settings (`finalizeServerConfig`, so a level that does not fit the mode is refused
+  before anything changes) and calls `MatchServer::applyOptions()` when the phase is Lobby: at once in the lobby, else
+  when the results give way to it.
   `applyOptions` (lobby only) swaps the options, keeps `serverId`, raises `maxPlayers` to the connected count, broadcasts
   the `MatchConfig` (`setConfig`) and drops the old map vote; teams are placed for the new mode when the match loads
   (`fixTeams`). `MatchServer::resultsChoice()` is the host's results screen buttons for the admin (`nextmap`, `rematch`,
   `lobby`, `restart`);
-* **restart**: `port`, `bind`, `tick-rate` (`server restart` closes and reopens the listener).
+* **restart**: `port`, `bind`, `tick-rate`, `start-empty` (`server restart` closes and reopens the listener).
+
+The replies of `set` and `get` say which of the three applies; the password's value is never shown or logged (`set
+password` answers "password set" / "password cleared", `commandForLog()` hides it in the command-file and window echo).
 
 `save` merges the values into the settings file it was read from: comments, order and unknown lines stay, a key missing
 from the file is appended under a heading, a value with spaces at its ends is quoted; with no file it writes a commented
@@ -216,13 +235,28 @@ ImGui `drakan::imgui_dx11`, the Gelasio faces from `third_party/fonts`, Consolas
 `DrakanServer.rc`). The host runs on its own thread; the window only posts commands and reads snapshots. Header: state,
 phase, mode, level, players, uptime, Start / Stop, and the join addresses (`localAddresses()`: this PC's IPv4 addresses,
 private ranges first, or `bind`) with Copy. Tabs: **Players** (table, Kick with a confirmation and reason, message to
-everyone), **Match** (start, end, restart, next map, rematch, back to lobby; next match game type and level / map picker
-filtered by what fits, then `mode <x> [level]`), **Settings** (every `serverSettings()` entry with help and a now / next
-match / restart badge; Apply posts `set`, Save posts `save`). The **Server log** panel shows `logSince()` and takes
+everyone), **Match** (the picture of the running map, start (also with nobody), end, restart, next map, rematch, back to
+lobby; next match game type, co-op campaign and level / map picker filtered by what fits, with the picture, then `set
+campaign` / `mode <x> [level]`), **Maps** (the rotation: tick, order, picture and details of the selected map; posts
+`rotation add|remove|move|clear`, `level`), **Co-op** (campaign picker, allowed characters as `characters
+allow|deny|all`, the server's co-op saves with `saves launch|fresh|rename|delete|import`), **Mods** (the packs of
+`mods-folder` with `mods require|optional`, `mods rescan`, Browse for the folder), **Settings** (every
+`serverSettings()` entry with help and a now / next match / restart badge; Apply posts `set`, Save posts `save`; file
+and folder settings have a Browse button, the toolbar Save as / Load from).
+
+Map pictures: CMake writes `MapPictures.rc` (one `RCDATA` resource per `scripts/buildtool/kit/art/maps/*.png`, named after
+the file in capitals, every other character `_`) into `drakan_server_window` only; the window looks a map's name up the
+same way ("Hill of Fire (ground)" -> `HILL_OF_FIRE__GROUND_`), decodes it with WIC (`IWICImagingFactory`, scaled to 640
+wide) into a Direct3D texture on first use. Campaign levels (their pictures come from the disc, which the server does not
+have) and maps without a picture get a drawn card with the level code and name. The console program's window has no
+pictures. Browse runs `IFileOpenDialog` / `IFileSaveDialog` (`FOS_PICKFOLDERS` for folders) on a thread of its own with
+COM, so the window keeps drawing; the chosen path (relative when inside the server's folder) goes out as the normal
+`set` / `save` / `load` / `saves import` line. The **Server log** panel shows `logSince()` and takes
 commands (Tab completes, Up / Down history). Closing with players connected asks first; then the host stops the listener
 (players told) and the process exits. The exe needs only Windows system DLLs (`d3d11`, `d3dcompiler_47`, ...); it stays
-one static file. `DRAKAN_SERVER_WINDOW_SELFTEST="kick=<name>;tab=<match|settings>;close=<sec>"` drives the window's own
-kick dialog and close path for screenshots (`build/server-gui/`).
+one static file. `DRAKAN_SERVER_WINDOW_SELFTEST="kick=<name>;tab=<match|maps|coop|mods|settings>;focus=<setting>;
+map=<name>;shot=<sec>@<file.png>;close=<sec>"` drives the window's own kick dialog and close path and writes its back
+buffer to a PNG (works with the screen off) for screenshots (`build/server-gui/`).
 
 **Tests.** `net_server_host_test` walks the command table (every command has usage, help and an example that parses to
 it, aliases are unique, `help <cmd>` shows the usage, an unknown command points to `help`, commands that need a running
@@ -262,7 +296,54 @@ server interoperate: `dedicated_server_check.py --wsl-server /path/to/DrakanServ
 Windows bots connecting to the WSL address (2026-12-16: all 9 checks ok).
 
 Check: `scripts/harness/dedicated_server_check.py --bin <dir with drakan_server.exe and drakan_netbot.exe>` (server
-plus two `drakan_netbot` clients over UDP: countdowns, ping, kick, the host's rematch).
+plus two `drakan_netbot` clients over UDP: countdowns, ping, kick, the host's rematch) and
+`scripts/harness/server_match_control_check.py --bin <dir>` (see "Match control").
+
+### Match control (protocol v18, 2026-12-16)
+
+**Empty matches.** `MatchServer::startMatchEvenEmpty()` (the console `start`, `start-empty`) starts from the lobby with
+nobody connected; Loading with no players goes straight to Playing; `checkLastStanding` and the other end checks skip an
+empty match, the time limit runs, and a player joining later drops in as a late joiner does. Without
+`keep-running` the lobby comes back when the last player leaves. `keep-running` keeps Playing when the last player leaves,
+and after the results starts the next match itself (next map of the rotation in deathmatch).
+
+**Map rotation.** `map-rotation` (`ServerOptions::rotation`) replaces the whole catalog as the list Next map, the map vote
+candidates and `nextmap` go through; an explicit `level` must be in it.
+
+**Allowed characters.** `net/CoopCharacters.h` is the one list of selectable co-op characters (wire id = NPC class id, 0 =
+Rynn, and the lobby name); the game's roster (`drakan_coop_character::roster()`) takes its ids from it,
+`analysis/scripts/coop_character_roster.py` writes the clip tables for the same ids (`test_coop_characters.py` keeps
+them in step). `allowed-characters` goes out in `MatchConfigData::allowedCharacters` (v18, at most 32 ids, empty = all);
+the game's lobby offers only those. The server replaces a `Character` pick or a `PlayerState.character` outside the
+list with 0 for everybody and tells the player once in a private system line.
+
+**Required mod packs.** The game sends the ids of its loaded mod packs in `Hello::mods` (v18, at most 32 ids of 1..64
+bytes, no control characters). A server with `required-mods` (or a campaign pack) refuses a Hello that lacks one with
+`RejectReason::MissingMods` and the message "Missing mod packs: a, b"; the game shows it as the join error. The server
+list's mods text falls back to the required ids.
+
+**Campaigns.** `ModFolder.cpp` scans `mods-folder` (at most 256 zips or folders, links skipped) and reads each pack's
+`mod.toml` / `mod.json` only, through `hle::mods::openArchive` (zip central directory) when it is at most 64 KiB; it never
+extracts or opens another entry. A pack with `campaign = "<id>"` is a co-op campaign: `campaign` picks it, `level` then
+names one of its levels (default its `campaign_start`), and its pack id joins the required packs. The id goes out in
+`MatchConfigData::campaign` (v18, at most 32 bytes); a co-op client switches its game card to that campaign before the
+New Game (`drakan_netplay` `takeLaunchRequest`, `drakan_game::select`), and refuses with a launch error when it is not
+installed.
+
+**Co-op saves on the server** (`server-saves`, `SaveStore.{h,cpp}`). `MsgType::SaveChunk` (33) carries a save in slices
+of at most 1,024 bytes: total (1..4 MiB), offset, level, label and the slice; offsets must follow each other and stay
+inside the total. Only the co-op world owner during a co-op Playing phase may send one; a new save (offset 0) spends a
+token (burst 3, one per 20 s); out-of-order or malformed slices drop the peer. A finished save is stored as
+`<saves-folder>/<campaign>/<YYYY-MM-DD HH-MM-SS code>.dsave` (a text header and the bytes), at most `saves-max` per
+campaign. `saves launch <name>` (`MatchServer::setLaunchSave`) makes the next co-op match load the save's level and send
+the save back to the world owner in SaveChunks (16 KiB per tick, again to a new world owner); the client assembles it in
+`MatchClient::takeReceivedSave()`. The game does not yet upload its saves or load a received one (see the 2026-12-16
+journal note); `drakan_netbot --upload-save` stands in for it in the harness.
+
+`scripts/harness/server_match_control_check.py` (20 checks): a headless server started empty reaches and keeps Playing, a
+late bot drops in, `set password` during the match refuses a bot without it (and never echoes it) and admits one with
+it, `required-mods` refuses a bot without the pack, a frag limit changes live, a disallowed character plays as Rynn and
+is told, an allowed one is kept, the world owner uploads a save, `saves launch` sends it back at the next match.
 
 ## Vitals (2026-11-01, no version bump)
 
@@ -1468,7 +1549,7 @@ not playtested. USA player cache offsets remain unaudited and are excluded.
 The earlier Sevoth host-only pass remains historical evidence, not the basis for joined acceptance. See
 [the investigation, fixture correction and paired native results](../journal/2026-11-05/issue-1-mp-movement.md).
 
-## Security (protocol v17, 2026-12-16)
+## Security (protocol v18, 2026-12-16)
 
 Review: [the 2026-12-16 journal](../journal/2026-12-16/network-security-review.md). Regression tests: `net_security_test`.
 
@@ -1508,6 +1589,21 @@ scope: an attacker on the path between a player and the server (see "Not protect
   in its hand. Remote clip times are clamped to 0..10,000. Co-op: creature deaths and the chest spew count only from the
   authority, and the chest gold budget is clamped to 0..5,000. Level names from the server must be disc levels, mod levels
   or local maps; preview file names keep only `[A-Za-z0-9_-]`. The preview cache and the effect spawn queue are bounded.
+* Match control (v18). `MatchConfigData` allowed characters (at most 32) and campaign (at most 32 bytes, no control
+  characters); `Hello::mods` (at most 32 ids, 1..64 bytes each, no control characters; the count is checked before
+  anything is read); `SaveChunk` (total 1..4 MiB, slice 1..1,024 bytes, offset + slice checked in 64 bits against the
+  total before the slice is allocated, level and label capped and without control characters). Only an accepted peer
+  that is the co-op world owner in a co-op Playing phase may upload; a new upload costs a token (burst 3, one per 20 s);
+  a slice out of order, past the total or malformed drops the peer; the reliable backlog limits above still apply. The
+  server stores the bytes and sends them back; it never parses a save. `SaveStore` makes every file name itself (date
+  and level code) or takes an admin's name of `[A-Za-z0-9 _-]` (1..48), canonicalises the path and refuses anything
+  outside the saves folder, symbolic links and Windows reparse points, writes `<name>.part` then renames, creates folders
+  0700 and files 0600 (`O_EXCL | O_NOFOLLOW`) on Linux, keeps at most `saves-max` per campaign and reads at most 4 MiB
+  plus a 4 KiB header. `saves import` reads only a file the admin named and checks its header and campaign. The mods
+  folder scan reads only a pack's manifest (at most 64 KiB) through the zip central directory, never extracts, never
+  follows a path from inside a zip, skips links and caps the count at 256 and every manifest field's length. Nothing
+  received from the network runs a console command; console commands come only from the console, the window and the
+  local command file.
 * Dedicated server process. Untrusted text reaches the console only as `%s` arguments; the password is never printed
   (the settings error for a bad password leaves the value out). `max-hit-range` must be a finite number. The systemd unit
   runs as an unprivileged user with a read-only system, no new privileges and a private /tmp; the journal note lists
