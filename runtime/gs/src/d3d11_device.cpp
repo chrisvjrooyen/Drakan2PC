@@ -714,6 +714,10 @@ void D3D11Backend::Impl::applyLive(const LiveSettings& ls) {
         cfg.deinterlace = std::min(ls.deinterlace, 2u);
     if (ls.mask & L::F_SHARP)
         cfg.sharpPresent = ls.sharp;
+    if (ls.mask & L::F_TONE) {
+        cfg.brightness = ls.brightness;
+        cfg.contrast = ls.contrast;
+    }
     if (ls.mask & L::F_TERRAIN) {
         cfg.terrainDetail = ls.terrainDetail;
         cfg.terrainCliffs = ls.terrainCliffs;

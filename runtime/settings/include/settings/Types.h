@@ -51,6 +51,8 @@ struct VideoSettings {
 #else
     bool sharpPresent = true;
 #endif
+    float brightness = 1.0f; // brightness: 0.5 .. 1.5 multiplier of the game picture (1 = original); live
+    float contrast = 1.0f;   // contrast: 0.5 .. 1.5 around mid-gray (1 = original); live
     // ---- new keys (added to drakan.ini by this library; the runtime owner / gs owner consumes them) ----
     int worldRate = 0;               // world_rate: 0 = uncapped (default), 30 original, 60 capped (restart required)
     std::string renderer = "webgpu"; // renderer: webgpu (default) | vulkan | d3d11 (Windows) | sw (restart required)

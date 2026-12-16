@@ -28,6 +28,7 @@ struct HostCaps {
     bool exclusiveFullscreen = false;
     bool frameLimiter = true;
     bool internalResolution = true;
+    bool pictureTone = false; // gs owner: brightness / contrast of the final blit (WebGPU and Direct3D 11)
     std::set<std::string> unavailableSettings;       // Host-specific capabilities outside the common renderer flags.
     std::set<std::string> unavailableBindingActions; // Keep unsupported actions out of the binding editor.
     bool textureUpscale = false;                     // gs owner: texture_upscale / texture_upscale_filter

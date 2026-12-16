@@ -1,6 +1,7 @@
 // The settings schema (settings/Schema.h) both settings UIs draw, and ModernSettings, the modern pages' apply path.
 // In-memory files and a fake host; no window, GPU or ImGui.
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <set>
 #include <string>
@@ -169,6 +170,36 @@ void testCoverage() {
     for (const auto& g : sc.bindings[0].groups)
         n += g.actions.size();
     CHECK(n == gameActions().size());
+}
+
+// Brightness and contrast are live sliders on the Display page (players could only set them in drakan.ini before),
+// greyed out without a renderer that applies them; drakan.ini values outside 0.5 .. 1.5 are clamped.
+void testPictureTone() {
+    Host h;
+    Settings s;
+    {
+        const gameui::SettingsSchema sc = buildSettingsSchema(s, env(h));
+        for (const char* key : {"video.brightness", "video.contrast"}) {
+            const auto* r = sc.find(key);
+            CHECK(r && r->kind == gameui::SettingKind::Slider && !r->restart && !r->enabled);
+            CHECK(r && r->min == 0.5f && r->max == 1.5f && r->value == 1.0f);
+        }
+        bool onDisplay = false;
+        for (const auto& sec : sc.pages[0].sections)
+            for (const auto& row : sec.rows)
+                onDisplay |= row.key == "video.brightness";
+        CHECK(onDisplay);
+    }
+    h.caps.pictureTone = true;
+    bool link = true;
+    CHECK(applySettingChange(s, link, "video.brightness", "1.35"));
+    CHECK(applySettingChange(s, link, "video.contrast", "0.8"));
+    const gameui::SettingsSchema live = buildSettingsSchema(s, env(h));
+    CHECK(live.find("video.brightness")->enabled && std::fabs(live.find("video.brightness")->value - 1.35f) < 1e-5f);
+    CHECK(std::fabs(live.find("video.contrast")->value - 0.8f) < 1e-5f);
+    SettingsStore clamped;
+    clamped.loadFromText("[video]\nbrightness = 4\ncontrast = 0.1\n", "");
+    CHECK(clamped.loaded().video.brightness == 1.5f && clamped.loaded().video.contrast == 0.5f);
 }
 
 void testRoundTrip() {
@@ -478,6 +509,7 @@ int main() {
         CHECK(pauseBinding);
     }
     testCoverage();
+    testPictureTone();
     testRoundTrip();
     testModernApply();
     testControllerLayout();

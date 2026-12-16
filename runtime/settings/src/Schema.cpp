@@ -239,6 +239,19 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
         r.confirm = true;
     }
 
+    pg.sections.push_back({"Picture", {}});
+    b.sec = &pg.sections.back();
+    b.slider("video.brightness", "Brightness",
+             "Brightens or darkens the game picture (1.00 = original). Raise it if caves and night scenes look black "
+             "on your screen. Menus and this overlay keep their own brightness.",
+             v.brightness, 0.5f, 1.5f, "%.2f", 0.05f, caps.pictureTone)
+        .needs = "Needs the WebGPU, Vulkan or Direct3D 11 renderer.";
+    b.slider("video.contrast", "Contrast",
+             "Spreads the picture's tones apart around mid-gray (1.00 = original). Lower values lift dark areas and "
+             "soften bright ones.",
+             v.contrast, 0.5f, 1.5f, "%.2f", 0.05f, caps.pictureTone)
+        .needs = "Needs the WebGPU, Vulkan or Direct3D 11 renderer.";
+
     pg.sections.push_back({"Presentation", {}});
     b.sec = &pg.sections.back();
     b.choice("video.world_rate", "World frame rate",

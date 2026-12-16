@@ -278,6 +278,7 @@ static void runPass(const char* name, const Capture& cap, bool sync, bool warp, 
                     break;
                 case 4:
                     gs->setSharpPresent((rnd() & 1) != 0);
+                    gs->setPictureTone(0.5f + (rnd() % 11) * 0.1f, 0.5f + (rnd() % 11) * 0.1f);
                     break;
                 case 5:
                     gs->setAnisotropic(1u << (rnd() % 5));

@@ -159,6 +159,9 @@ struct Host final : CommonSettingsHost {
         caps.touchControls = true;
         caps.promptStyle = false;
 #endif
+#if defined(__ANDROID__) && defined(PS2X_HAVE_GSR)
+        caps.pictureTone = g_gpuRenderer != nullptr;
+#endif
         caps.dlssStatus = "DLSS is unavailable on this renderer.";
         caps.rayTracingStatus = "Ray tracing is unavailable on this renderer.";
         return caps;
@@ -180,6 +183,8 @@ struct Host final : CommonSettingsHost {
                 g_gpuRenderer->setVsync(n.vsync);
             if (n.sharpPresent != p.sharpPresent)
                 g_gpuRenderer->setSharpPresent(n.sharpPresent);
+            if (n.brightness != p.brightness || n.contrast != p.contrast)
+                g_gpuRenderer->setPictureTone(n.brightness, n.contrast);
             if (n.flickerFilter != p.flickerFilter)
                 g_gpuRenderer->setFlickerFilter(n.flickerFilter);
             g_limit.store(n.frameLimit == dsettings::kFrameLimitAuto ? dsettings::kFrameLimitAuto

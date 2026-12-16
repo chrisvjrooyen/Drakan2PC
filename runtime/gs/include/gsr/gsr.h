@@ -320,6 +320,7 @@ public:
     void setDeinterlace(uint32_t mode);   // 0 weave, 1 bob, 2 blend
     void setFlickerFilter(bool on);
     void setSharpPresent(bool on);
+    void setPictureTone(float brightness, float contrast);    // Config::brightness / contrast, each 0.5 .. 1.5
     void setAnisotropic(uint32_t taps);                       // 0/1 off, 2..16
     void setHardwareTextureFilter(bool on);                   // Config::hardwareTextureFilter
     void setMipBias(float bias, bool autoBias);               // autoBias: -log2(internal scale) (bias ignored)

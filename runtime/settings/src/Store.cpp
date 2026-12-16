@@ -390,6 +390,20 @@ const std::vector<Field>& fields() {
          nullptr},
         {"video", "flicker_filter", false, GETB(video.flickerFilter), SETB(video.flickerFilter), nullptr},
         {"video", "sharp_present", false, GETB(video.sharpPresent), SETB(video.sharpPresent), nullptr},
+        {"video", "brightness", false, GETF(video.brightness, "%.2f"),
+         [](Settings& s, const std::string& v) {
+             float x;
+             if (s2f(v, x) && std::isfinite(x))
+                 s.video.brightness = std::clamp(x, 0.5f, 1.5f);
+         },
+         "brightness multiplier for the game picture, 0.5 .. 1.5 (1 = original); live"},
+        {"video", "contrast", false, GETF(video.contrast, "%.2f"),
+         [](Settings& s, const std::string& v) {
+             float x;
+             if (s2f(v, x) && std::isfinite(x))
+                 s.video.contrast = std::clamp(x, 0.5f, 1.5f);
+         },
+         "contrast around mid-gray for the game picture, 0.5 .. 1.5 (1 = original); live"},
         {"video", "renderer", false, [](const Settings& s) { return s.video.renderer; },
          [](Settings& s, const std::string& v) {
              const std::string u = lower(trim(v));
@@ -978,6 +992,8 @@ std::string settingLabel(const std::string& key) {
         {"video.deinterlace", "Deinterlacing"},
         {"video.flicker_filter", "Flicker filter"},
         {"video.sharp_present", "Sharp scaling"},
+        {"video.brightness", "Brightness"},
+        {"video.contrast", "Contrast"},
         {"video.world_rate", "World frame rate"},
         {"video.frame_limit", "Frame rate limit"},
         {"video.show_fps", "FPS counter"},

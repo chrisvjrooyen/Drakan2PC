@@ -171,8 +171,10 @@ constexpr Entry kEntries[] = {
 #endif
      "1 = area-average downscale / sharp-bilinear upscale in the final blit, 0 = plain bilinear (env "
      "DRAKAN_SHARP_PRESENT)"},
-    {"video", "brightness", "1.0", "brightness multiplier for the game picture (0.5 to 1.5, restart required)"},
-    {"video", "contrast", "1.0", "contrast around mid-gray for the game picture (0.5 to 1.5, restart required)"},
+    {"video", "brightness", "1.0",
+     "brightness multiplier for the game picture (0.5 to 1.5; PC Settings > Display > Picture changes it live)"},
+    {"video", "contrast", "1.0",
+     "contrast around mid-gray for the game picture (0.5 to 1.5; PC Settings > Display > Picture changes it live)"},
 
     {"video", "show_fps", "0",
      "FPS counter: 0 = off, 1 = simple (game fps, presented fps, frame time), 2 = detailed (+ 1% low, worst frame, CPU "

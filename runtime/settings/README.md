@@ -76,6 +76,7 @@ set per build; `video.world_rate` always requires a restart because it is read a
 | `[video] vsync` | 1 | VSync | live | `gsr::Renderer::setVsync` |
 | `[video] filter` | game | Texture filtering | live | `Renderer::setTextureFilter` |
 | `[video] deinterlace`, `flicker_filter`, `sharp_present` | weave, 0, 1 | Presentation | live | `Renderer::setDeinterlace / setFlickerFilter / setSharpPresent` |
+| `[video] brightness`, `contrast` | 1.0, 1.0 (0.5 .. 1.5) | Picture | live | `Renderer::setPictureTone` |
 | `[video] world_rate` | uncapped | World frame rate | restart | `uncapped` (default, no fixed upper limit), `60` (up to 60 FPS), or `30` (original world cadence). CPU optimizations remain enabled in every mode; the guest clock is unchanged. The settings model uses `worldRate = 0` for `uncapped` and serializes it as `uncapped`; numeric `0` and other invalid values fall back to 30. Consumed by startup runtime configuration. VSync and the presentation limiter are separate settings. |
 | `[video] frame_limit` | auto | Frame rate limit | live | Presentation fps cap: `auto` (`kFrameLimitAuto`) = the display refresh while vsync is off, no cap with vsync on; 0 = off; a number = that many fps. Implemented by the host loop. Does not raise the world update rate. |
 | `[video] anisotropic` | 1 | Anisotropic | live | **new key**, 1 2 4 8 16; `Renderer::setAnisotropic` |

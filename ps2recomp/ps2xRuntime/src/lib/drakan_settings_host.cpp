@@ -284,6 +284,7 @@ struct DrakanSettingsHost final : CommonSettingsHost {
         c.exclusiveFullscreen = false;
         c.frameLimiter = true;
         c.textureUpscale = c.anisotropic = c.mipBias = true;
+        c.pictureTone = g_gs != nullptr;
         c.textureDump = true;
         c.textureUpscaleFilters = {"default", "xbrz", "smooth"};
         c.languageSelect = drakan_region::build().languageCount > 1;
@@ -365,6 +366,8 @@ struct DrakanSettingsHost final : CommonSettingsHost {
                                             (n.flickerFilter != p.flickerFilter ? 4u : 0u));
         if (n.sharpPresent != p.sharpPresent)
             g_gs->setSharpPresent(n.sharpPresent);
+        if (n.brightness != p.brightness || n.contrast != p.contrast)
+            g_gs->setPictureTone(n.brightness, n.contrast);
         if (n.anisotropic != p.anisotropic)
             g_gs->setAnisotropic((uint32_t)std::max(0, n.anisotropic));
         if (n.hardwareTextureFilter != p.hardwareTextureFilter)

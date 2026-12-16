@@ -2554,6 +2554,14 @@ void Renderer::setSharpPresent(bool on) {
         p.sharp = on;
     });
 }
+void Renderer::setPictureTone(float brightness, float contrast) {
+    const auto factor = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.5f, 1.5f) : 1.0f; };
+    m_impl->queue([&](LiveSettings& p) {
+        p.mask |= LiveSettings::F_TONE;
+        p.brightness = factor(brightness);
+        p.contrast = factor(contrast);
+    });
+}
 void Renderer::setAnisotropic(uint32_t t) {
     m_impl->queue([&](LiveSettings& p) {
         p.mask |= LiveSettings::F_ANISO;
