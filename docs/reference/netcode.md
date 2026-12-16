@@ -18,8 +18,8 @@ the game side has ghosts, a Multiplayer title menu with host / join / lobby (see
 | `net/LoopbackTransport.h` | In-process; `LoopbackNetwork` has a virtual clock, optional one-way latency and unreliable loss. |
 | `net/ServerBrowser.h` | LAN / direct discovery client: `queryLan()` (broadcast + loopback, ports 47800..47809), `queryHost()`, `poll()` returns merged `ServerEntry`s (v5). |
 | `net/UdpTransport.h` | IPv4 UDP, non-blocking; answers `Query` datagrams through `setQueryResponder` (v5). Winsock on Windows, BSD sockets elsewhere (kept out of headers). Not built for Emscripten. |
-| `runtime/net/server/` | `drakan_server --port --max-players --mode dm\|tdm\|coop --level` (also `--frag-limit --time-limit --auto-start --tick-rate --profile-hash --game-mode --start-countdown --results-sec --host-kick --status-sec`; stdin console: `status`, `kick`, `start`, `end`). No game, no ISO. |
-| `runtime/net/tests/` | `net_protocol_test`, `net_match_test`, `net_coop_test` (v6: relay rules, co-op session, level change, version mismatch), `net_loopback_e2e_test`, `net_udp_smoke_test` (exit 77 = skipped when sockets are unavailable). |
+| `runtime/net/server/` | `drakan_server`, released as `DrakanServer.exe` in `DrakanServer-win64.zip` (see "Dedicated server"): settings from `server.ini` and the command line (`net/ServerConfig.h`), co-op campaign or deathmatch, stdin console. No game, no ISO. |
+| `runtime/net/tests/` | `net_protocol_test`, `net_match_test`, `net_coop_test` (v6: relay rules, co-op session, level change, version mismatch), `net_loopback_e2e_test`, `net_udp_smoke_test` (exit 77 = skipped when sockets are unavailable)., `net_server_config_test` (server.ini, campaign level names, co-op / deathmatch level choice, the shipped `server.ini`). |
 
 A browser build needs a WebSocket / WebRTC `Transport` in `src/`; nothing above `Transport` may rely on more than the
 two channel guarantees. Unwritten.
@@ -98,14 +98,74 @@ vote. A voter that leaves takes the vote with it. Client: `MatchClient::sendMapV
 The cards show the cached map pictures (`ImageKind::LevelPreview`), the drawn sketch for maps without one. Tests:
 `net_map_vote_test`, `gameui_mapvote_test`.
 
-### Dedicated server console
+### Dedicated server
 
-`drakan_server` reads commands from stdin: `status` (phase, countdown, and a table with team, ready, score, k/d and **ping**
-per player, the host marked), `kick <id|name>`, `start`, `end`, `quit`. It prints one line a second while a countdown runs
-(`match starts in N s`, `next match (lobby) in N s`) and the player table every `--status-sec N`. New options: `--game-mode
-<id>`, `--start-countdown SEC` (default 5 with `--auto-start`), `--results-sec SEC`, `--host-kick` (the host may kick over the
-wire and use the results buttons). Check: `scripts/harness/dedicated_server_check.py` (server plus two `drakan_netbot` clients
-over UDP).
+`drakan_server` (CMake target in `runtime/net`; the release ships it as `DrakanServer.exe` in `DrakanServer-win64.zip`) runs
+a `MatchServer` over `UdpTransport` with no game and no disc. It serves both co-op and PvP; the client side is the same
+**Multiplayer > Join Game** (LAN list on ports 47800..47809, or **Add Server** with `address:port`) as for a listen
+server: the client follows the server's `MatchConfig` (mode, level, map) and has no host role, so a guest's lobby shows
+**Ready** but no **Start Match**.
+
+**Settings.** Every option is a `key = value` line of a settings file and a `--key value` command line option
+(`net/ServerConfig.h`: `applyServerSetting`, `applyServerConfigText`, `finalizeServerConfig`). The server reads
+`--config FILE`, else `server.ini` in the current folder, else `server.ini` next to the exe (`--no-config` skips it), then
+the command line on top. In the file, `#` / `;` start a comment line, `[sections]` are ignored, an empty value keeps the
+default, double quotes keep spaces at the ends of a value, and a bad line is reported as `file:line:` and stops the
+server. The shipped `runtime/net/server/server.ini` lists every key with a comment; `net_server_config_test` loads it.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `port` | 47800 (`DRAKAN_MP_PORT`) | UDP port. The LAN list probes 47800..47809 |
+| `bind` | every interface | listen on one IPv4 address (`UdpTransport::setBindAddress`). Some systems then miss LAN broadcasts; Add Server still works |
+| `name`, `password`, `max-players` | | server list name, join password (plaintext, v5), 1..16 |
+| `mode` | `dm` (the shipped ini: `coop`) | `coop`, `dm`, `tdm` |
+| `level` | see below | co-op start level or deathmatch map |
+| `maps` (repeatable), `game-mode` | | extra `mp_maps.ini` files; a custom deathmatch mode (`[mode <id>]`) |
+| `frag-limit`, `time-limit`, `damage-scale`, `respawn-ms`, `max-hit-range` | 20, 600, 3, 3000, 900 | deathmatch rules |
+| `ready-start` | yes | start when every connected player is Ready (`ServerOptions::startWhenAllReady`) |
+| `auto-start`, `lobby-countdown` | 2, 5 s | also start once N players are connected (0 = never) |
+| `start-countdown`, `results-sec`, `host-kick` | 5 s, 15 s, no | match start countdown, results time, host kick and results buttons |
+| `log`, `status-sec`, `tick-rate`, `profile-hash`, `mods` | | log file, periodic player table, ticks per second, required disc profile, mods text in ServerInfo |
+
+**Co-op vs PvP.** `finalizeServerConfig` resolves the level once all settings are in:
+
+* `mode = coop`: the level must be a campaign level, named in full, by code (`1A`, `level 4b`, `8`) or by place
+  (`Surdana`, `northern tundra`; `net/CampaignLevels.h`, the same list as the game's `kDiscLevels`). Empty = `Level 1A -
+  Surdana`. A multiplayer map name and a `game-mode` are refused; an unknown name is kept with a note (a mod pack level
+  every player must install). No arena, no rotation. The first player to join owns the creature world; when it leaves the
+  longest-connected player takes over (see "Co-op mode"), so a dedicated co-op session survives any player leaving. The
+  server keeps the exit route (`coopRoute_`) for late joiners.
+* `mode = dm | tdm`: a multiplayer map name or id gives the arena; empty = the first catalog map that fits the mode (or
+  the `game-mode`). A campaign level name (any spelling above) is played with its campaign stripped. The whole catalog is
+  the rotation ("Next map" and the map vote).
+
+Before 2026-12-16 a server started without `--level` advertised an empty level, which every client refused ("Level files
+mismatch"), and a lobby could only start through `--auto-start` or the console (nobody had a Start button).
+
+**Starting.** With `ready-start` the lobby starts the match countdown once every connected player is Ready (one player is
+enough for co-op alone); a player taking Ready back during that countdown cancels it. `auto-start N` starts once N players
+are connected. The console `start` always works.
+
+**Console** (stdin): `status` (phase, mode, level, the co-op world owner, countdown, and a table with team, ready, score,
+k/d and **ping** per player, the host marked), `say <text>` (a system chat line), `kick <id|name>`, `start`, `end`,
+`quit`. It prints one line a second while a countdown runs (`match starts in N s`, `next match (lobby) in N s`) and the
+player table every `status-sec`. `log FILE` appends everything the console shows, between `---- DrakanServer started` /
+`stopped` lines with the local time.
+
+**Shutdown.** `quit`, Ctrl+C, Ctrl+Break, SIGTERM or closing the console window (`SetConsoleCtrlHandler`, Windows only, in
+`main.cpp`) stop the loop; the server sends the chat line "The server is shutting down", ticks 300 ms so it goes out, then
+`MatchServer::disconnectAll()` sends each peer the transport's Disconnect, so clients leave at once instead of timing out
+after 10 s.
+
+**Release asset.** `scripts/buildtool/package_server.py` configures `runtime/net` alone (`DRAKAN_BUILD_RUNTIME_TESTS=OFF`,
+static MSVC runtime `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`, Visual Studio from `vs_toolchain.py`) under
+`build/server-release`, builds `drakan_server`, checks `--help`, and writes `build/release/DrakanServer-win64.zip`
+(`DrakanServer/DrakanServer.exe`, `server.ini`, `README.txt`, `LICENSE.txt`; `--exe PATH` packs an existing build).
+`release.yml` runs it after the builder kit, stages the zip with the Setup (Defender gate, `SHA256SUMS.txt`) and uploads
+it; `release-scan.yml` scans it with the other zips. No ISO, no game data, no generated code goes into it.
+
+Check: `scripts/harness/dedicated_server_check.py --bin <dir with drakan_server.exe and drakan_netbot.exe>` (server
+plus two `drakan_netbot` clients over UDP: countdowns, ping, kick, the host's rematch).
 
 ## Vitals (2026-11-01, no version bump)
 

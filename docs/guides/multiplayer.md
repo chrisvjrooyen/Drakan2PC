@@ -44,12 +44,36 @@ Each player mounts and controls their own Arokh wherever the campaign lets them.
 
 Save Game and F5 save to your own local slots. To load a save, leave the match and use Load Game or F8 from the title. A save restores your local campaign. To play together again, set up a new co-op match and select a starting level.
 
-If the host quits, the game ends for everyone.
+If the host quits, the game ends for everyone. To keep a session running while players come and go, use a [dedicated server](#run-a-dedicated-server).
+
+## Run a dedicated server
+
+A dedicated server keeps a co-op campaign or a deathmatch running on a PC of its own, with nobody playing on it. Download
+`DrakanServer-win64.zip` from the same [release](https://github.com/ChristopherVR/Drakan2PC/releases/latest) as your game. It
+needs no disc image and holds no game files.
+
+1. Unzip it and open `server.ini` in Notepad. Set `mode` to `coop` (the campaign) or `dm` / `tdm` (deathmatch), and set
+   `level`: a campaign level such as `1A`, `Ravenshold` or `Level 3B - Crystal Mine` for co-op, or a multiplayer map name
+   such as `Surdana Meadow` for deathmatch. Leave it empty for the first level or map. Give the server a `name` and, if
+   you like, a `password`.
+2. Run `DrakanServer.exe`. Allow it through the Windows firewall for your private network.
+3. Players choose **Multiplayer > Join Game**. The server appears in the list on the same network; otherwise use **Add
+   Server** with the server PC's address and port (for example `192.168.1.20:47800`).
+4. In the lobby every player presses **Ready**. The match starts when everyone is ready, or once `auto-start` players
+   have joined.
+
+In co-op the first player to join controls the level's creatures for everybody. If that player leaves, the player who
+has been connected longest takes over and the game goes on. The party follows that player through level exits, and
+players who join later follow the same route.
+
+Type `status` in the server window to see the players and their ping, `say` to message everyone, `kick` to remove a
+player and `quit` (or Ctrl+C) to stop; players are told the server is closing. `server.ini` explains every setting, and
+each one also works as a command line option, for example `DrakanServer.exe --mode dm --port 47801`.
 
 ## Hosting over the internet
 
 Multiplayer uses unencrypted UDP. The lobby password travels in plaintext, and players should trust the people they play with.
-For remote games, use a private VPN shared with your group. Allow `drakan.exe` through the firewall for that network and
+For remote games, use a private VPN shared with your group. Allow `drakan.exe` (or `DrakanServer.exe`) through the firewall for that network and
 use **Add Server** with the host's VPN address and UDP port **47800** (or the next free port up to 47809). Leave the
 router's port forwarding disabled. On a trusted local network, use the game's LAN discovery.
 
