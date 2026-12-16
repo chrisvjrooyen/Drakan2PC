@@ -185,21 +185,25 @@ listener stopped when it ends) touches it. Other threads call `post(line)` (a mu
 ping, host and co-op world owner, the join addresses, the settings and the level / map / mode catalogs) and `logSince(seq)`
 (the last 4000 log lines with sequence numbers). `log()` writes stdout (errors to stderr), the `log` file and that ring.
 
-**Window, console, headless** (`main.cpp`). The Windows exe stays a console-subsystem program (so `--console` reads and
-prints in the terminal it was started from, and piped input works as before) and picks:
+**Window, console, headless** (`main.cpp`). Windows builds two programs from `main.cpp`: `drakan_server_window`
+(`WIN32`, GUI subsystem, `/ENTRY:mainCRTStartup`, `DRAKAN_SERVER_GUI_SUBSYSTEM`), shipped as `DrakanServer.exe`, which
+Explorer starts without creating a console (no flash), and `drakan_server` (console subsystem), shipped as
+`DrakanServerConsole.exe` for terminals, scripts and the harness. Both have the window and pick:
 
 | How it starts | Front end |
 | --- | --- |
 | `--window` (or `--gui`) | the window |
 | `--console` | the text console (stdin commands, banner) |
 | `--headless` | no window, no banner; stdin commands still work when there is input, plus `command-file` |
-| none, Windows, stdin is a console | the window |
-| none, stdin piped (harness, scripts), or Linux | the text console |
+| no flag, `DrakanServer.exe` | the window |
+| no flag, `DrakanServerConsole.exe` or Linux | the text console |
 
-When the window or headless mode starts with a console of its own (`GetConsoleProcessList` returns 1: started from
-Explorer or a scheduled task), `FreeConsole()` closes it, so only the window remains (a console may flash for a moment
-at start) and a headless task shows nothing; started from a terminal, the terminal keeps showing the log. Linux has no
-window (`--window` exits 2 with a message); the systemd unit runs `--headless`.
+Given any argument, the window program attaches to its parent's console (`AttachConsole(ATTACH_PARENT_PROCESS)`, or
+`AllocConsole` for `--console`) and points the C streams at `CONOUT$` / `CONIN$`, except a standard handle that already
+is a pipe or file, so `--help`, errors and piped scripts work; a terminal does not wait for a GUI program, so the
+interactive console is `DrakanServerConsole.exe`. When the console program starts the window or headless mode with a
+console of its own (`GetConsoleProcessList` returns 1), `FreeConsole()` closes it. Linux has no window (`--window`
+exits 2 with a message); the systemd unit runs `--headless`.
 
 `command-file` is the admin channel of a server without a console: once a second, if the file exists and is not empty,
 it is renamed to `<file>.running`, read, deleted, and each line (not `#`) runs as a command, the replies going to the

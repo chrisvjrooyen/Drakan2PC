@@ -1,8 +1,11 @@
-// drakan_server (shipped as DrakanServer.exe / DrakanServer): the dedicated match server for co-op and deathmatch.
-// No game, no ISO: it only tracks match state and relays the players' worlds (see docs/reference/netcode.md "Dedicated
-// server"). Settings come from server.ini, then the command line. Three ways to run it, one command layer (ServerHost):
-//   window    Windows default: settings, players, match controls and a console in one window (ServerWindow.cpp)
-//   console   a terminal that reads the console commands (Linux default; Windows with --console or piped input)
+// drakan_server (shipped as DrakanServerConsole.exe / DrakanServer) and drakan_server_window (DrakanServer.exe,
+// Windows): the dedicated match server for co-op and deathmatch. No game, no ISO: it only tracks match state and relays
+// the players' worlds (see docs/reference/netcode.md "Dedicated server"). Settings come from server.ini, then the
+// command line. Both programs are this file; the window one is built for the Windows GUI subsystem
+// (DRAKAN_SERVER_GUI_SUBSYSTEM), so Explorer starts it without a console. Three ways to run it, one command layer
+// (ServerHost):
+//   window    DrakanServer.exe default: settings, players, match controls and a console in one window
+//   console   a terminal that reads the console commands (DrakanServerConsole.exe and Linux default; --console)
 //   headless  no window and no prompt (--headless): services and scheduled tasks; stdin commands still work when there
 //             is one, and `command-file` takes commands from a file
 #include "ServerHost.h"
@@ -26,8 +29,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#else
-#include <unistd.h>
 #endif
 
 namespace {
@@ -55,20 +56,41 @@ BOOL WINAPI onConsoleEvent(DWORD type) {
     return TRUE;
 }
 
+#ifdef DRAKAN_SERVER_GUI_SUBSYSTEM
+// The window program has no console of its own. For --console, --headless or --help from a terminal it borrows the
+// terminal it was started from (or opens one for --console), and points the C streams at it; a stream that already
+// goes to a pipe or a file (a script, a scheduled task) is left alone. Note the terminal does not wait for a window
+// program: DrakanServerConsole.exe is the one to type commands into.
+bool handleIsUsable(DWORD which) {
+    const HANDLE h = GetStdHandle(which);
+    return h != nullptr && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN;
+}
+
+void useParentConsole(bool openIfNone) {
+    const bool haveIn = handleIsUsable(STD_INPUT_HANDLE), haveOut = handleIsUsable(STD_OUTPUT_HANDLE),
+               haveErr = handleIsUsable(STD_ERROR_HANDLE);
+    if (!AttachConsole(ATTACH_PARENT_PROCESS) && !(openIfNone && AllocConsole()))
+        return;
+    std::FILE* f = nullptr;
+    if (!haveOut)
+        freopen_s(&f, "CONOUT$", "w", stdout);
+    if (!haveErr)
+        freopen_s(&f, "CONOUT$", "w", stderr);
+    if (!haveIn)
+        freopen_s(&f, "CONIN$", "r", stdin);
+    std::ios::sync_with_stdio(true);
+    std::cin.clear();
+    std::cout.clear();
+    std::cerr.clear();
+}
+#endif
+
 // The console was made for this process alone (started from Explorer, not from a terminal).
 bool ownsConsole() {
     DWORD ids[4];
     return GetConsoleWindow() != nullptr && GetConsoleProcessList(ids, 4) <= 1;
 }
 
-bool stdinIsTerminal() {
-    const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
-    return in != nullptr && in != INVALID_HANDLE_VALUE && GetFileType(in) == FILE_TYPE_CHAR;
-}
-#else
-bool stdinIsTerminal() {
-    return isatty(0) != 0;
-}
 #endif
 
 void usage() {
@@ -138,6 +160,18 @@ enum class Ui { Default, Window, Console, Headless };
 
 int main(int argc, char** argv) {
     using namespace drakan::server;
+#ifdef DRAKAN_SERVER_GUI_SUBSYSTEM
+    {
+        bool console = false, other = false;
+        for (int i = 1; i < argc; ++i) {
+            const std::string a = argv[i];
+            console |= a == "--console";
+            other = true;
+        }
+        if (other)
+            useParentConsole(console); // --help, errors and the log reach the terminal it was started from
+    }
+#endif
 
     std::vector<std::pair<std::string, std::string>> cli;
     std::string configPath;
@@ -184,8 +218,13 @@ int main(int argc, char** argv) {
             cli.emplace_back(key, argv[++i]);
     }
 
+#ifdef DRAKAN_SERVER_GUI_SUBSYSTEM
     if (ui == Ui::Default)
-        ui = serverWindowAvailable() && stdinIsTerminal() ? Ui::Window : Ui::Console;
+        ui = Ui::Window; // DrakanServer.exe: the window, also when started from a terminal or a shortcut
+#else
+    if (ui == Ui::Default) // DrakanServerConsole.exe and Linux: the console; --window opens the window
+        ui = Ui::Console;
+#endif
     if (ui == Ui::Window && !serverWindowAvailable()) {
         std::fprintf(stderr, "the server window is in the Windows build only; use --console or --headless\n");
         return 2;

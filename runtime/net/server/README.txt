@@ -38,13 +38,18 @@ Closing the window stops the server; when players are connected it asks first, t
 
 Ways to run it
 --------------
-  DrakanServer.exe                the window (Windows). Started from a terminal, the terminal shows the log too.
-  DrakanServer.exe --console      the text console in the terminal you start it from: type the commands below.
-                                  This is the default on Linux and when the input is piped from another program.
-  DrakanServer.exe --headless     no window and no prompt: for a service, a scheduled task or a remote shell. The
-                                  log goes to the terminal (if any) and to the `log` file. Commands still work
+Windows has two programs in this folder. They are the same server with the same settings and commands:
+  DrakanServer.exe                the window. Double-click it, or start it from a shortcut or a terminal; no
+                                  console window appears.
+  DrakanServerConsole.exe         the text console in the terminal you start it from (Command Prompt, PowerShell,
+                                  Windows Terminal): type the commands below. Use it for scripts too.
+  DrakanServerConsole.exe --headless   no window and no prompt: for a service, a scheduled task or a remote shell.
+                                  The log goes to the terminal (if any) and to the `log` file. Commands still work
                                   from piped input and from the `command-file` setting (see Running as a service).
-  DrakanServer.exe --window       the window, even when the input is piped (Windows only).
+  DrakanServerConsole.exe --window     the window, from a terminal that keeps showing the log.
+DrakanServer.exe also accepts --console and --headless, but a terminal does not wait for a window program, so type
+commands into DrakanServerConsole.exe instead.
+On Linux the program is ./DrakanServer: the text console by default, --headless for services, and no window.
 Ctrl+C, `quit`, closing the window or the terminal, and a service stop all tell the players before the server
 exits.
 
@@ -138,7 +143,7 @@ is showing, else when the current match is over); restart (server restart).
 
 Examples:
   DrakanServer.exe --mode dm --level "Surdana Meadow" --port 47801
-  DrakanServer.exe --config coop-night.ini --console
+  DrakanServerConsole.exe --config coop-night.ini
 Run `DrakanServer --help` for the short list.
 
 Co-op and deathmatch
@@ -181,7 +186,7 @@ A service or scheduled task has nobody at a console. Run it with --headless and 
   the file or its folder. There is no network admin port.
 * Under the Linux service, `save` cannot write server.ini (it belongs to root): edit /opt/drakan-server/server.ini as
   root and restart the service instead.
-* Windows Task Scheduler: action DrakanServer.exe, arguments --headless, start in the server's folder.
+* Windows Task Scheduler: action DrakanServerConsole.exe, arguments --headless, start in the server's folder.
 
 Firewall and ports
 ------------------

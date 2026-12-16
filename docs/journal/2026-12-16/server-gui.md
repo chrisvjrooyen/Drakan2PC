@@ -51,3 +51,14 @@ window can, with adequate documentation.
   the logic was exercised from a terminal and through `--window`.
 * The systemd unit was not started under systemd (WSL here has no systemd session); its keys are standard.
 * The window under a non-100 % DPI change while running (fonts are built for the starting monitor).
+
+## No console flash from Explorer (same day, later)
+
+The single console-subsystem exe closed its own console with `FreeConsole()` after start, so a double-click showed a
+console window for a moment. Windows now gets two programs from `main.cpp`: `drakan_server_window` (`WIN32`, GUI
+subsystem, `/ENTRY:mainCRTStartup`) shipped as `DrakanServer.exe`, and `drakan_server` (console) shipped as
+`DrakanServerConsole.exe`. Checked: the PE subsystem fields read GUI and console; `DrakanServer.exe` started like a
+double-click has no `conhost.exe` child; with arguments it attaches to the parent console or keeps a piped handle
+(`--help` printed through a pipe, `--headless` with piped `status` / `quit` ran and stopped cleanly); the console
+program passes `dedicated_server_check.py` 9/9; ctest 47/47; the Linux zip still builds. The zip holds both programs.
+

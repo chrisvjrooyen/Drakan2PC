@@ -85,8 +85,8 @@ Closing the window stops the server; players are told it is closing.
 
 Every button in the window is also a console command, so you can run the server without the window:
 
-* `DrakanServer.exe --console` runs the text console in the terminal you start it from.
-* `DrakanServer.exe --headless` runs with no window and no prompt, for a scheduled task or a service. Commands still
+* `DrakanServerConsole.exe` (in the same folder) runs the text console in the terminal you start it from.
+* `DrakanServerConsole.exe --headless` runs with no window and no prompt, for a scheduled task or a service. Commands still
   work from piped input, or from a file named by the `command-file` setting (each line is run, then the file is
   emptied; keep that file where only the server's account can write it). The server has no network admin port.
 

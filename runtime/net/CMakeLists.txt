@@ -57,12 +57,23 @@ if(NOT EMSCRIPTEN)
     add_executable(drakan_server server/main.cpp)
     target_link_libraries(drakan_server PRIVATE drakan_server_host drakan::options)
     if(WIN32)
+        # Two programs from server/main.cpp, both with the window: drakan_server (console subsystem, shipped as
+        # DrakanServerConsole.exe: terminals, scripts, the harness) and drakan_server_window (GUI subsystem, shipped as
+        # DrakanServer.exe: Explorer starts it without a console window).
         drakan_component_require(imgui)
-        target_sources(drakan_server PRIVATE server/ServerWindow.cpp server/DrakanServer.rc)
-        target_compile_definitions(drakan_server PRIVATE DRAKAN_SERVER_WINDOW=1)
-        # third_party/fonts: the vendored Gelasio faces (OFL), compressed into sources.
-        target_include_directories(drakan_server PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../third_party/fonts")
-        target_link_libraries(drakan_server PRIVATE drakan::imgui_dx11 d3d11 dxgi)
+        add_executable(drakan_server_window WIN32 server/main.cpp)
+        target_link_libraries(drakan_server_window PRIVATE drakan_server_host drakan::options)
+        target_compile_definitions(drakan_server_window PRIVATE DRAKAN_SERVER_GUI_SUBSYSTEM=1)
+        if(MSVC)
+            target_link_options(drakan_server_window PRIVATE /ENTRY:mainCRTStartup) # keep main(), no WinMain
+        endif()
+        foreach(server_target drakan_server drakan_server_window)
+            target_sources(${server_target} PRIVATE server/ServerWindow.cpp server/DrakanServer.rc)
+            target_compile_definitions(${server_target} PRIVATE DRAKAN_SERVER_WINDOW=1)
+            # third_party/fonts: the vendored Gelasio faces (OFL), compressed into sources.
+            target_include_directories(${server_target} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../third_party/fonts")
+            target_link_libraries(${server_target} PRIVATE drakan::imgui_dx11 d3d11 dxgi)
+        endforeach()
     endif()
 endif()
 

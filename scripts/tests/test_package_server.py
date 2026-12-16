@@ -19,14 +19,20 @@ class PackageServerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "drakan_server.exe"
             exe.write_bytes(b"MZ stand-in")
-            target = package_server.package(exe, Path(tmp) / "out", "v9.9.9", linux=linux)
+            window = Path(tmp) / "drakan_server_window.exe"
+            window.write_bytes(b"MZ window")
+            target = package_server.package(exe, Path(tmp) / "out", "v9.9.9", linux=linux, window=window)
             self.assertEqual(target.name, zip_name)
             with zipfile.ZipFile(target) as z:
                 names = sorted(z.namelist())
                 expected = [f"DrakanServer/{exe_name}", "DrakanServer/server.ini", "DrakanServer/README.txt"]
                 expected += ["DrakanServer/LICENSE.txt"] + [f"DrakanServer/{n}" for n in extra]
                 self.assertEqual(names, sorted(expected))
-                self.assertEqual(z.read(f"DrakanServer/{exe_name}"), b"MZ stand-in")
+                if linux:
+                    self.assertEqual(z.read(f"DrakanServer/{exe_name}"), b"MZ stand-in")
+                else:  # the double-click program is the window build, the console build sits beside it
+                    self.assertEqual(z.read("DrakanServer/DrakanServer.exe"), b"MZ window")
+                    self.assertEqual(z.read("DrakanServer/DrakanServerConsole.exe"), b"MZ stand-in")
                 readme = z.read("DrakanServer/README.txt").decode("utf-8")
                 self.assertIn("Release v9.9.9.", readme)
                 self.assertEqual("\r\n" in readme, not linux)
@@ -39,7 +45,7 @@ class PackageServerTests(unittest.TestCase):
                     self.assertEqual((info.external_attr >> 16) & 0o777, 0o755)
 
     def test_windows_zip_holds_the_server_its_settings_readme_and_license(self):
-        self.check(False, "DrakanServer.exe", "DrakanServer-win64.zip", [])
+        self.check(False, "DrakanServer.exe", "DrakanServer-win64.zip", ["DrakanServerConsole.exe"])
 
     def test_linux_zip_holds_an_executable_server_and_its_service_unit(self):
         self.check(True, "DrakanServer", "DrakanServer-linux-x64.zip", ["drakan-server.service"])
