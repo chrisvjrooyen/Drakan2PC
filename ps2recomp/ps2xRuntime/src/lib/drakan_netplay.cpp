@@ -2358,8 +2358,22 @@ uint8_t heldBreath(const uint8_t* rdram, const world::PlayerPose& pose) {
     const uint32_t inner = m.read32(pose.handle + 0xfc);
     const uint32_t data = inner ? m.read32(inner + 0x10) : 0;
     const uint32_t f = data ? m.read32(data + 0x90) : 0;
-    return static_cast<uint8_t>(((f & 0x2u) ? drakan::net::kBreathPrimary : 0u) |
-                                ((f & 0x20u) ? drakan::net::kBreathAlternate : 0u));
+    const auto held = static_cast<uint8_t>(((f & 0x2u) ? drakan::net::kBreathPrimary : 0u) |
+                                           ((f & 0x20u) ? drakan::net::kBreathAlternate : 0u));
+    // Arokh's breath energy (the gold orb, the float at data+0x6b4): the flame drains it (96 to 0 in about 7 s); with
+    // none left, or while it refills (the engine pauses to recover with the button still held, then breathes again), no
+    // flame comes out. So a held button counts unless the energy is empty or rose in the last 0.3 s. In the arenas the
+    // engine's breath does not fire and the energy stays put, so the held button counts there as before.
+    static float lastEnergy = 0.0f;
+    static double lastRise = -1.0;
+    float energy = 0.0f;
+    const uint32_t raw = data ? m.read32(data + 0x6b4) : 0;
+    std::memcpy(&energy, &raw, sizeof energy);
+    const double t = nowSec();
+    if (energy > lastEnergy + 0.01f)
+        lastRise = t;
+    lastEnergy = energy;
+    return held && energy > 1.0f && t - lastRise >= 0.3 ? held : 0;
 }
 
 void beforePadMgr(const uint8_t* rdram) {

@@ -356,7 +356,8 @@ the receiver uses Rynn's body. A missing rider body leaves the mounted dragon in
 
 Arokh's breath exists only in the rider's own world: the engine creates the fireballs and the flame stream there,
 and the partner's dragon body has no breath of its own. Since protocol v16 the rider's `PlayerState.breath` carries the
-held attack (left mouse) and alternate attack (right mouse). Each receiver launches the same projectile from the
+held attack (left mouse) and alternate attack (right mouse), only while flame comes out: `heldBreath` drops the bits
+when the breath energy (`data+0x6b4`, the gold orb) is empty or refilling. Each receiver launches the same projectile from the
 partner's dragon body through the engine's own launch (`0x49e638`, the call the mounted dragon makes at `0x26d680`;
 `drakan_arena` `remoteBreathTick` and its `launchStage1`/`launchStage2` trampoline): a FireBall (`RESOURES` `0x340a`,
 class `0x10008`) about every 40 updates for the attack, the Flame Breath stream (`0x29e4`, class `0x10015`) every 20 for

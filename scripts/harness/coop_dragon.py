@@ -29,11 +29,13 @@ NL = "\n"
 RAVENSHOLD = "Level 4A - Ravenshold"
 
 
-def recipe(shot: str, fly: bool, mouse: bool, breath: str = "") -> str:
+def recipe(shot: str, fly: bool, mouse: bool, breath: str = "", hold_ms: int = 0) -> str:
     out = "clock milliseconds" + chr(10) + "0 sync play 60" + chr(10)
     out += f"500 shot {shot}pre{NL}"
     t = 2000
-    if breath:  # hold the breath button for 2 s, release for 1 s, from 6 s to 30 s (the dragon hovers)
+    if breath and hold_ms:  # one long hold from 6 s (runs the breath energy dry)
+        out += f"6000 button down {breath}{NL}{6000 + hold_ms} button up {breath}{NL}"
+    elif breath:  # hold the breath button for 2 s, release for 1 s, from 6 s to 30 s (the dragon hovers)
         for i in range(8):
             out += f"{6000 + i * 3000} button down {breath}{NL}{8000 + i * 3000} button up {breath}{NL}"
     if fly:
@@ -59,6 +61,8 @@ def main() -> int:
     ap.add_argument("--hover-a", action="store_true", help="A hovers too (use with DRAKAN_DRAGON_TEST_OFFSET)")
     ap.add_argument("--fly-b", action="store_true", help="B flies too (default: B hovers at the start)")
     ap.add_argument("--breath-a", default="", help="mouse button A breathes with while hovering (1 left, 2 right)")
+    ap.add_argument("--breath-b", default="", help="mouse button B breathes with (B hovers unless --fly-b)")
+    ap.add_argument("--hold-ms", type=int, default=0, help="breathe in one hold of this length instead of 2 s pulses")
     ap.add_argument("--exe", type=Path, default=ROOT / "build" / "final-game" / "bin" / "drakan.exe")
     ap.add_argument("--src", type=Path, default=ROOT / "dist" / "DrakanPC")
     ap.add_argument("--timeout", type=int, default=75)
@@ -74,7 +78,10 @@ def main() -> int:
     for k in keys:
         (out / k).mkdir(parents=True)
     exes = {k: prepare_folder(a.src, a.exe, ROOT / "build" / f"{a.folder}-{k}") for k in keys}
-    recipes = {"a": recipe("a_s", not a.hover_a, True, a.breath_a), "b": recipe("b_s", a.fly_b, False)}
+    recipes = {
+        "a": recipe("a_s", not a.hover_a, True, a.breath_a, a.hold_ms),
+        "b": recipe("b_s", a.fly_b, False, a.breath_b, a.hold_ms),
+    }
     for k in keys:
         (out / k / "recipe.txt").write_text(recipes[k], encoding="utf-8", newline="\n")
     common = {

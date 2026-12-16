@@ -112,3 +112,22 @@ damage in a two-instance arena run.
 Still open: a co-op breath hit on a creature (none of the runs hit one), and a breath that runs out of energy on the
 breather while the receiver keeps launching as long as the button is held.
 
+## Breath energy (same day, later)
+
+* **The energy is `data+0x6b4`.** A scan of the mounted dragon's data during one 24 s hold of the right button (`en2`)
+  found one float that falls while the flame comes out and rises otherwise: `+0x6b4` went 96 to 0 in about 7 s, then
+  the engine paused with the button still held, refilled it to about 20, breathed again until empty, and so on (about
+  1.3 s of flame every 4.2 s). The gold orb on the right of the HUD shows it (the breather's screenshots, `en1`).
+  `drakan_pvp` calls the same float "Arokh's health" and writes the server's dragon health into it on a hit; that is
+  this energy, not his health. Left as it is (PvP arena dragons have no engine breath to run dry), noted here.
+* **The sender stops with the flame.** `drakan_netplay` `heldBreath` now sends a held button only while the energy is
+  above 1 and has not risen in the last 0.3 s. `en4`: `local breath 2` for the first 6.6 s, then 1.3 s on, 2.9 s off,
+  matching the energy. The arenas, where the engine's breath does not fire and the energy stays put, are unchanged.
+  Engine launches were tried first as the signal, but the stream keeps throwing (invisible) pieces with no energy.
+* **Brightness check** (not breath, same runs): the same Ravenshold flight with `[video] brightness = 1.5` gave mean
+  screenshot luminance 160 to 228 against 113 to 161 at 1.0 (`br_b10` / `br_b15`): the slider reaches the presented
+  picture, captures included.
+* **A co-op creature hit** is still not seen. `coop_dragon.py` gained `--breath-b` (the guest breathes) and `--hold-ms`
+  (one long hold); a creature moved in front of the hovering guest's dragon (`DRAKAN_COOP_TEST_SUMMON`) is placed in the
+  air and falls, so it never crossed the flame. That needs a ground-level setup.
+
