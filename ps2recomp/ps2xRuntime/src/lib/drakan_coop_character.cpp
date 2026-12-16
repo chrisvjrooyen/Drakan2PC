@@ -228,6 +228,10 @@ bool actByName(const std::string& name, Act& out) {
     return false;
 }
 
+bool isRynnClip(uint32_t clip) {
+    return findRynn(clip) != nullptr;
+}
+
 Mapped mapClip(uint16_t id, uint32_t rynnClip, float time) {
     Mapped m;
     const RynnClip* r = findRynn(rynnClip);

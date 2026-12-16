@@ -78,6 +78,9 @@ uint32_t mapVoiceSound(uint16_t id, uint32_t sound);
 void setRetargetedMotion(bool enabled);
 // Route live channels by their actual owning node; runtime indices differ from MOD channel definitions.
 bool nodeUsesLower(uint16_t id, uint32_t targetNode);
+// One of Rynn's own clips (the low 16 bits; the generated table holds every clip of her animation set). Clip ids come
+// from the network: a remote Rynn ghost plays only these.
+bool isRynnClip(uint32_t clip);
 // Activity of a Rynn clip (Other when unknown).
 Act activityOf(uint32_t rynnClip);
 // A representative Rynn clip of an activity (0 = none) and its duration in seconds (test aid: DRAKAN_GHOST_ACTS).

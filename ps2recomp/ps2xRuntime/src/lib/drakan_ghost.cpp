@@ -947,6 +947,9 @@ float clipTime(float t) {
     return std::clamp(t, 0.0f, 10000.0f);
 }
 
+// Arokh's clips are SYSTEM.ADB records below this (the highest in use is about 0x900).
+constexpr uint32_t kMaxDragonClipRecord = 0x1000u;
+
 // Caller holds g_m. Position, rotation and the clips of every channel (lower on the mask, upper on the rest).
 void applyPose(Ghost& g, const world::PlayerPose& p) {
     g.animFree = false;
@@ -961,12 +964,15 @@ void applyPose(Ghost& g, const world::PlayerPose& p) {
         // The level's own SYSTEM index wins (Surdana's dragon clips really are 0x2xxxx: no rewrite there).
         const uint32_t lvlHi = g_levelSysHi.load();
         const uint32_t hi = g_dragonClipHiForced || !lvlHi ? g_dragonClipHi : lvlHi;
-        if (q.lower.clip && (q.lower.clip >> 16) == 2u)
-            q.lower.clip = (q.lower.clip & 0xffffu) | hi;
-        if (q.upper.clip && (q.upper.clip >> 16) == 2u)
-            q.upper.clip = (q.upper.clip & 0xffffu) | hi;
+        // The clip id is the network's: the peer picks only a record of Arokh's own database (the high half is
+        // always ours), and a record number no SYSTEM.ADB has (they end near 0x900) is not handed to the engine.
+        for (world::ChannelPose* cp : {&q.lower, &q.upper})
+            if (cp->clip)
+                cp->clip = (cp->clip & 0xffffu) < kMaxDragonClipRecord ? (cp->clip & 0xffffu) | hi : 0u;
         for (uint32_t c = 0; c < world::skel::kMaxChannels; ++c) {
             const world::ChannelPose& cp = (q.lowerMask >> c & 1u) ? q.lower : q.upper;
+            if (!cp.clip)
+                continue; // nothing valid: the channel keeps what it plays
             g.animSet |= 1u << c;
             g.animClip[c] = cp.clip;
             g.animTime[c] = clipTime(cp.time);
@@ -989,8 +995,17 @@ void applyPose(Ghost& g, const world::PlayerPose& p) {
         g.animSet = 1; // writeAnim runs (the mapped clips are computed there)
         return;
     }
+    // Rynn: the clip id is the network's, so only one of her own clips (in this level's SYSTEM database or the
+    // disc's 0x2 prefix) reaches the skeleton; anything else leaves the channel playing what it plays.
+    const uint32_t sysHi = g_levelSysHi.load();
+    const auto rynnClipOk = [&](uint32_t clip) {
+        const uint32_t hi = clip & 0xffff0000u;
+        return drakan_coop_character::isRynnClip(clip) && (hi == 0x20000u || (sysHi && hi == sysHi));
+    };
     for (uint32_t c = 0; c < world::skel::kMaxChannels; ++c) {
         const world::ChannelPose& cp = (p.lowerMask >> c & 1u) ? p.lower : p.upper;
+        if (!rynnClipOk(cp.clip))
+            continue;
         g.animSet |= 1u << c;
         g.animClip[c] = cp.clip;
         g.animTime[c] = clipTime(cp.time);

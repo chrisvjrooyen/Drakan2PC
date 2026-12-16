@@ -1518,7 +1518,7 @@ void drainEvents(drakan_input::IGuest& guest, uint8_t* rdram, uint32_t level) {
             }
         } else if (type == kMsgObjMsg && n >= 4 + 4 + 16 && isSpewMessage(p)) {
             // The host's chest spew (RNG state and gold carry): the client's chest replays it with these.
-            if (!g_host) {
+            if (!g_host && d[5] == drakan_netplay::coopLink().authority) { // the world owner's only (as the server)
                 uint32_t key;
                 int32_t w[4];
                 std::memcpy(&key, p, 4);
@@ -1532,9 +1532,9 @@ void drainEvents(drakan_input::IGuest& guest, uint8_t* rdram, uint32_t level) {
                 ChestSync& cs = g_chest[key];
                 cs.spewKnown = true;
                 cs.seed = static_cast<uint32_t>(w[0]);
-                cs.carry = static_cast<uint32_t>(w[1]);
                 // The host's chest gold is a few hundred at most: a hostile peer must not feed the gold generator a
-                // huge or negative budget.
+                // huge or negative carry or budget.
+                cs.carry = static_cast<uint32_t>(std::clamp<int32_t>(w[1], 0, 0xffff));
                 cs.budget = w[2] == kNoBudget ? kNoBudget : std::clamp<int32_t>(w[2], 0, kMaxChestGold);
                 cs.seq = static_cast<uint32_t>(w[3]);
                 coopLog("client: the host's chest spew for key %08x arrived (rng %08x)", key, cs.seed);
