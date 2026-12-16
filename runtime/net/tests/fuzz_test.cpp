@@ -8,6 +8,7 @@
 //   zip        mod pack archives (the zip directory reader, inflate, the manifest parsers, the mods folder scan)
 //   text       server.ini, mp_maps.ini and game mode texts
 //   saves      .dsave files through SaveStore::import and list
+//   bundle     a co-op save bundle from a hostile server (hle::saves::unpack and its SRSC container checks)
 // The server, client and udp targets also check that an honest party still works afterwards.
 //
 //   net_fuzz_test                       ~2 s, the ctest run
@@ -17,6 +18,7 @@
 #include "SaveStore.h"
 #include "TestUtil.h"
 #include "hle/ModPack.h"
+#include "hle/SaveBundle.h"
 #include "net/ArenaMaps.h"
 #include "net/GameModes.h"
 #include "net/ServerConfig.h"
@@ -781,6 +783,70 @@ void fuzzZip(Rng& rng, Stats& st, const fs::path& scratch) {
     }
 }
 
+// A save of the game's shape (save_bundle_test.cpp builds the same): SRSC 0x101, tables 0x21 / 0x22 / 0x24, records.
+Bytes srscSeed(bool save, size_t records) {
+    std::vector<uint16_t> types = {0x21, 0x22, 0x24, 0x51};
+    if (save)
+        types.push_back(0x23);
+    types.insert(types.end(), records, 0x102);
+    Bytes d = {'S', 'R', 'S', 'C', 0x01, 0x01, 0, 0, 0, 0};
+    put32(d, static_cast<uint32_t>(types.size()));
+    put16(d, 0);
+    std::vector<std::pair<uint32_t, uint32_t>> at;
+    for (size_t i = 0; i < types.size(); ++i) {
+        const Bytes z = hle::mods::zlibStored(Bytes(40 + i, static_cast<uint8_t>(i)));
+        at.emplace_back(static_cast<uint32_t>(d.size()), static_cast<uint32_t>(z.size()));
+        d.insert(d.end(), z.begin(), z.end());
+    }
+    const uint32_t idx = static_cast<uint32_t>(d.size());
+    std::memcpy(&d[6], &idx, 4);
+    for (size_t i = 0; i < types.size(); ++i) {
+        put16(d, types[i]);
+        put16(d, static_cast<uint32_t>(i));
+        put16(d, 0);
+        put32(d, at[i].first);
+        put32(d, at[i].second);
+    }
+    return d;
+}
+
+// A co-op save bundle from a hostile server: unpack() (the bundle, its names and every SRSC container) must refuse or
+// return only files that pass checkFile again, with plain names.
+void fuzzBundle(Rng& rng, Stats& st) {
+    static const std::vector<std::string> levels = {"Level 1A - Surdana", "Level 1B - Kragmor"};
+    static const std::vector<Bytes> seeds = [] {
+        Bytes icon(hle::saves::kIconSysBytes, 0);
+        std::memcpy(icon.data(), "PS2D", 4);
+        std::vector<hle::saves::File> files = {{"Level 1B - Kragmor.rsg", srscSeed(true, 3)},
+                                               {"Level 1B - Kragmor.rsg.mods", bytesOf("format = 1\n")},
+                                               {"Level 1A - Surdana.rlt", srscSeed(false, 5)},
+                                               {"icon.sys", icon}};
+        std::vector<Bytes> out;
+        Bytes blob;
+        std::string err, stem;
+        std::vector<hle::saves::File> back;
+        CHECK(hle::saves::pack(files, blob, err) && hle::saves::unpack(blob, levels, back, stem, err));
+        out.push_back(blob);
+        files.resize(1);
+        CHECK(hle::saves::pack(files, blob, err) && hle::saves::unpack(blob, levels, back, stem, err));
+        out.push_back(blob);
+        return out;
+    }();
+    for (int i = 0; i < 100; ++i, ++st.iterations) {
+        const Bytes b = mutate(seeds[below(rng, seeds.size())], rng, &seeds);
+        std::vector<hle::saves::File> files;
+        std::string stem, err;
+        if (!hle::saves::unpack(b, levels, files, stem, err))
+            continue;
+        CHECK(!files.empty() && files.size() <= hle::saves::kMaxFiles);
+        for (const auto& f : files) {
+            std::string why;
+            CHECK(hle::saves::checkFile(f, levels, why));
+            CHECK(f.name.find_first_of("/\\:") == std::string::npos && f.name.find("..") == std::string::npos);
+        }
+    }
+}
+
 void fuzzText(Rng& rng, Stats& st) {
     static const Bytes maps = bytesOf(builtinArenaText());
     static const Bytes ini = bytesOf("port = 27960\nmax-players = 8\nmode = coop\nlevel = 3B\npassword = \"a b\"\n"
@@ -861,6 +927,7 @@ int main(int argc, char** argv) {
         {"zip", [&](Stats& s) { fuzzZip(rng, s, scratch); }},
         {"text", [&](Stats& s) { fuzzText(rng, s); }},
         {"saves", [&](Stats& s) { fuzzSaves(rng, s, scratch); }},
+        {"bundle", [&](Stats& s) { fuzzBundle(rng, s); }},
     };
     const auto start = std::chrono::steady_clock::now();
     const auto elapsed = [&] {
