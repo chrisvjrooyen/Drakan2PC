@@ -134,6 +134,7 @@ server. The shipped `runtime/net/server/server.ini` lists every key with a comme
 | `auto-start`, `lobby-countdown` | 2, 5 s | also start once N players are connected (0 = never) |
 | `start-countdown`, `results-sec`, `host-kick` | 5 s, 15 s, no | match start countdown, results time, host kick and results buttons |
 | `log`, `status-sec`, `tick-rate`, `profile-hash`, `mods` | | log file, periodic player table, ticks per second, required disc profile, mods text in ServerInfo |
+| `command-file` | off | console commands for a server without a console (see "Admin command layer") |
 
 **Co-op vs PvP.** `finalizeServerConfig` resolves the level once all settings are in:
 
@@ -154,14 +155,85 @@ mismatch"), and a lobby could only start through `--auto-start` or the console (
 enough for co-op alone); a player taking Ready back during that countdown cancels it. `auto-start N` starts once N players
 are connected. The console `start` always works.
 
-**Console** (stdin): `status` (phase, mode, level, the co-op world owner, countdown, and a table with team, ready, score,
-k/d and **ping** per player, the host marked), `say <text>` (a system chat line), `kick <id|name>`, `start`, `end`,
-`quit`. It prints one line a second while a countdown runs (`match starts in N s`, `next match (lobby) in N s`) and the
-player table every `status-sec`. `log FILE` appends everything the console shows, between `---- DrakanServer started` /
+**Admin command layer** (`runtime/net/server/ServerHost.{h,cpp}`, `ServerSettings.{h,cpp}`, library
+`drakan_server_host`). Every admin action is a console command line, whatever the front end: the window's buttons post
+the same lines the text console reads, so the window and the console can do the same things by construction.
+`serverCommands()` is the command table (name, aliases, usage, summary, details, example: `help`, `status`, `players`,
+`kick <id|name> [reason]`, `say`, `start`, `end`, `nextmap`, `rematch`, `lobby`, `restart`, `mode <coop|dm|tdm|id>
+[level]`, `level`, `levels`, `maps`, `modes`, `set <key> <value>`, `get [key]`, `save [file]`, `load [file]`, `server
+<start|stop|restart>`, `quit`); `serverSettings()` lists every server.ini key with its label, group, help, default and
+when a change applies on a running server:
+
+* **now**: `log` (reopened), `status-sec`, `command-file`;
+* **next match**: everything that goes into `ServerOptions`. `ServerHost` rebuilds the whole `DedicatedServerConfig` from
+  the settings (`finalizeServerConfig`, so a level that does not fit the mode is refused before anything changes) and
+  calls `MatchServer::applyOptions()` when the phase is Lobby: at once in the lobby, else when the results give way to it.
+  `applyOptions` (lobby only) swaps the options, keeps `serverId`, raises `maxPlayers` to the connected count, broadcasts
+  the `MatchConfig` (`setConfig`) and drops the old map vote; teams are placed for the new mode when the match loads
+  (`fixTeams`). `MatchServer::resultsChoice()` is the host's results screen buttons for the admin (`nextmap`, `rematch`,
+  `lobby`, `restart`);
+* **restart**: `port`, `bind`, `tick-rate` (`server restart` closes and reopens the listener).
+
+`save` merges the values into the settings file it was read from: comments, order and unknown lines stay, a key missing
+from the file is appended under a heading, a value with spaces at its ends is quoted; with no file it writes a commented
+file of every setting. It writes `<file>.saving` and renames it over the file. `kick` takes an id only in 1..16 (larger
+numbers are names), so an id cannot wrap around to another player.
+
+**Threads.** `MatchServer` is not thread safe; only the server thread (`ServerHost::run()`: `pump()` at the tick rate, the
+listener stopped when it ends) touches it. Other threads call `post(line)` (a mutex-guarded queue), `snapshot()` (a
+`HostSnapshot` rebuilt after every tick under a mutex: phase, mode, level, countdown, players with team, ready, score, k/d,
+ping, host and co-op world owner, the join addresses, the settings and the level / map / mode catalogs) and `logSince(seq)`
+(the last 4000 log lines with sequence numbers). `log()` writes stdout (errors to stderr), the `log` file and that ring.
+
+**Window, console, headless** (`main.cpp`). The Windows exe stays a console-subsystem program (so `--console` reads and
+prints in the terminal it was started from, and piped input works as before) and picks:
+
+| How it starts | Front end |
+| --- | --- |
+| `--window` (or `--gui`) | the window |
+| `--console` | the text console (stdin commands, banner) |
+| `--headless` | no window, no banner; stdin commands still work when there is input, plus `command-file` |
+| none, Windows, stdin is a console | the window |
+| none, stdin piped (harness, scripts), or Linux | the text console |
+
+When the window or headless mode starts with a console of its own (`GetConsoleProcessList` returns 1: started from
+Explorer or a scheduled task), `FreeConsole()` closes it, so only the window remains (a console may flash for a moment
+at start) and a headless task shows nothing; started from a terminal, the terminal keeps showing the log. Linux has no
+window (`--window` exits 2 with a message); the systemd unit runs `--headless`.
+
+`command-file` is the admin channel of a server without a console: once a second, if the file exists and is not empty,
+it is renamed to `<file>.running`, read, deleted, and each line (not `#`) runs as a command, the replies going to the
+log. Whoever can write it administers the server, so it is refused (with one log line) when it is a symbolic link, and
+on Linux also when the file or its folder is writable by others or the file belongs to another user. It is local only;
+there is no network admin port.
+
+**Window** (`ServerWindow.cpp`, Windows only, `DRAKAN_SERVER_WINDOW`: Win32, Direct3D 11 with a WARP fallback, Dear
+ImGui `drakan::imgui_dx11`, the Gelasio faces from `third_party/fonts`, Consolas for the log, the game's icon through
+`DrakanServer.rc`). The host runs on its own thread; the window only posts commands and reads snapshots. Header: state,
+phase, mode, level, players, uptime, Start / Stop, and the join addresses (`localAddresses()`: this PC's IPv4 addresses,
+private ranges first, or `bind`) with Copy. Tabs: **Players** (table, Kick with a confirmation and reason, message to
+everyone), **Match** (start, end, restart, next map, rematch, back to lobby; next match game type and level / map picker
+filtered by what fits, then `mode <x> [level]`), **Settings** (every `serverSettings()` entry with help and a now / next
+match / restart badge; Apply posts `set`, Save posts `save`). The **Server log** panel shows `logSince()` and takes
+commands (Tab completes, Up / Down history). Closing with players connected asks first; then the host stops the listener
+(players told) and the process exits. The exe needs only Windows system DLLs (`d3d11`, `d3dcompiler_47`, ...); it stays
+one static file. `DRAKAN_SERVER_WINDOW_SELFTEST="kick=<name>;tab=<match|settings>;close=<sec>"` drives the window's own
+kick dialog and close path for screenshots (`build/server-gui/`).
+
+**Tests.** `net_server_host_test` walks the command table (every command has usage, help and an example that parses to
+it, aliases are unique, `help <cmd>` shows the usage, an unknown command points to `help`, commands that need a running
+server say how to start it), sets and gets every setting, checks `save` keeps every comment line of the shipped
+server.ini and loads back, and runs the commands against a live match over the loopback transport (players, status,
+say, set / mode / nextmap in the lobby and waiting during a match, end, lobby, restart, kick with reason, server stop /
+start, restart settings). It also fails when `README.txt` lacks a command's usage line or a setting, or the shipped
+`server.ini` lacks a key, so the user docs cannot drift from the code.
+
+The console prints one line a second while a countdown runs (`match starts in N s`, `next match (lobby) in N s`) and the
+player table every `status-sec`. `log FILE` appends everything the log shows, between `---- DrakanServer started` /
 `stopped` lines with the local time.
 
-**Shutdown.** `quit`, Ctrl+C, Ctrl+Break, SIGTERM or closing the console window (`SetConsoleCtrlHandler`, Windows only, in
-`main.cpp`) stop the loop; the server sends the chat line "The server is shutting down", ticks 300 ms so it goes out, then
+**Shutdown.** `quit`, Ctrl+C, Ctrl+Break, SIGTERM, closing the console window (`SetConsoleCtrlHandler`, Windows only, in
+`main.cpp`) or closing the server window stop the loop (`server stop` does the same without exiting); the server sends the chat line "The server is shutting down", ticks 300 ms so it goes out, then
 `MatchServer::disconnectAll()` sends each peer the transport's Disconnect, so clients leave at once instead of timing out
 after 10 s.
 
@@ -175,7 +247,10 @@ it; `release-scan.yml` scans it with the other zips. No ISO, no game data, no ge
 **Linux release asset.** On Linux the same script links libstdc++ and libgcc statically and strips the binary (`-static-libstdc++
 -static-libgcc -s`), so it needs only glibc (2.35, the `ubuntu-22.04` runner it is built on), and writes
 `DrakanServer-linux-x64.zip`: `DrakanServer` (stored with Unix mode 755, so `unzip` keeps it executable), `server.ini`,
-`README.txt`, `LICENSE.txt` and `drakan-server.service` (a hardened systemd unit for `/opt/drakan-server`). `release.yml`
+`README.txt`, `LICENSE.txt` and `drakan-server.service` (a hardened systemd unit: `--headless`, the program and
+`server.ini` in a root-owned `/opt/drakan-server`, the service user writing only its `StateDirectory`
+`/var/lib/drakan-server` for the log and the command file, no capabilities, `ProtectKernel*`, `RestrictAddressFamilies`,
+`MemoryDenyWriteExecute`, `UMask=0077`). `release.yml`
 job `server-linux` attaches it after the release is published, with its own `SERVER-LINUX-SHA256SUMS.txt`;
 `build-tools.yml` packages it in the Linux CI job on every push. Console lines are trimmed of a trailing CR, spaces and
 tabs (a console fed from Windows sends CR LF). The wire format is byte-explicit, so a Windows client and a Linux

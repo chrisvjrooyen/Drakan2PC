@@ -57,7 +57,8 @@ game files. Both speak the same protocol: Windows players join a Linux server li
    `level`: a campaign level such as `1A`, `Ravenshold` or `Level 3B - Crystal Mine` for co-op, or a multiplayer map name
    such as `Surdana Meadow` for deathmatch. Leave it empty for the first level or map. Give the server a `name` and, if
    you like, a `password`.
-2. Run `DrakanServer.exe`. Allow it through the Windows firewall for your private network.
+2. Double-click `DrakanServer.exe`. The server window opens and the server starts. Allow it through the Windows
+   firewall for your private network. The top of the window shows the address players type, with a Copy button.
 3. Players choose **Multiplayer > Join Game**. The server appears in the list on the same network; otherwise use **Add
    Server** with the server PC's address and port (for example `192.168.1.20:47800`).
 4. In the lobby every player presses **Ready**. The match starts when everyone is ready, or once `auto-start` players
@@ -67,9 +68,33 @@ In co-op the first player to join controls the level's creatures for everybody. 
 has been connected longest takes over and the game goes on. The party follows that player through level exits, and
 players who join later follow the same route.
 
-Type `status` in the server window to see the players and their ping, `say` to message everyone, `kick` to remove a
-player and `quit` (or Ctrl+C) to stop; players are told the server is closing. `server.ini` explains every setting, and
-each one also works as a command line option, for example `DrakanServer.exe --mode dm --port 47801`.
+### The server window
+
+* **Players**: everyone connected with team, Ready, score, kills / deaths, ping and role (Host, or World owner in
+  co-op). **Kick** asks first and can give a reason every player sees. Send a message to everyone below the table.
+* **Match**: start the match now, end it, restart it, go to the next map, and on the results screen Rematch or Back to
+  lobby. Under **Next match** pick the game type (co-op, deathmatch, team deathmatch or a custom mode) and the level or
+  map, then **Apply**. In the lobby it changes at once; during a match it waits until the match is over.
+* **Settings**: every `server.ini` setting with a short explanation. A badge says when a change takes effect: now, next
+  match, or restart (Stop and Start the server). **Save to file** writes `server.ini` and keeps its comments.
+* **Server log**: what happens on the server, and a command line for the console commands below.
+
+Closing the window stops the server; players are told it is closing.
+
+### Console and headless
+
+Every button in the window is also a console command, so you can run the server without the window:
+
+* `DrakanServer.exe --console` runs the text console in the terminal you start it from.
+* `DrakanServer.exe --headless` runs with no window and no prompt, for a scheduled task or a service. Commands still
+  work from piped input, or from a file named by the `command-file` setting (each line is run, then the file is
+  emptied; keep that file where only the server's account can write it). The server has no network admin port.
+
+The commands: `help`, `status`, `players`, `kick <id|name> [reason]`, `say <text>`, `start`, `end`, `nextmap`,
+`rematch`, `lobby`, `restart`, `mode <coop|dm|tdm|game mode> [level]`, `level <name>`, `levels`, `maps`, `modes`,
+`set <setting> <value>`, `get [setting]`, `save [file]`, `load [file]`, `server <start|stop|restart>` and `quit`.
+`help <command>` explains one; `README.txt` in the zip describes every command and setting with examples. Every
+setting also works as a command line option, for example `DrakanServer.exe --mode dm --port 47801`.
 
 ### On Linux
 
@@ -77,10 +102,13 @@ The Linux server runs on x86-64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 1
 installing.
 
 1. `unzip DrakanServer-linux-x64.zip && cd DrakanServer`, then edit `server.ini` as above.
-2. Run `./DrakanServer`. The console commands work in the terminal; Ctrl+C stops it.
+2. Run `./DrakanServer`. The Linux server has no window: the console commands above work in the terminal; Ctrl+C
+   stops it.
 3. Open the port for UDP, for example `sudo ufw allow 47800/udp`.
-4. To run it as a service that starts with the machine, use the included `drakan-server.service`: its first lines list
-   the commands. Stop it with `sudo systemctl stop drakan-server`; players are told, as with `quit`.
+4. To run it as a service that starts with the machine, use the included `drakan-server.service` (it runs
+   `--headless`): its first lines list the commands. Stop it with `sudo systemctl stop drakan-server`; players are
+   told, as with `quit`. To kick or message players while it runs as a service, set `command-file` in `server.ini`
+   (README.txt shows how).
 
 Players on the same network see the server in **Join Game**; others use **Add Server** with the Linux machine's address.
 A server in WSL on a Windows PC is reachable from that PC at the WSL address (`hostname -I` inside WSL).
