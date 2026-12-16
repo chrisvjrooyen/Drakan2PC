@@ -3039,6 +3039,8 @@ void configureMultiplayerContent() {
         drakan_game::redirect(from, to); // clearing restores the chosen game's campaign redirect
     });
     std::vector<std::string> extra;
+    std::string names;            // the loaded packs, for the server list (ServerInfo.mods)
+    std::vector<std::string> ids; // and their ids, for the Hello (a server's required-mods names ids)
     if (g_mods) {
         if (auto entries = g_mods->entries()) {
             // English text of a level string a pack replaced (an exit pointed at a level copy).
@@ -3078,8 +3080,6 @@ void configureMultiplayerContent() {
                     if (!drakan_levelchange::registerOneWayExit(entry))
                         std::fprintf(stderr, "[game] pack '%s': one_way_exits '%s' is not \"Level @ x, y, z\"\n",
                                      st.manifest.id.c_str(), entry.c_str());
-        std::string names;            // the loaded packs, for the server list (ServerInfo.mods)
-        std::vector<std::string> ids; // and their ids, for the Hello (a server's required-mods names ids)
         for (const hle::mods::ModStatus& st : g_mods->status())
             if (st.state == hle::mods::ModState::Loaded) {
                 if (!names.empty())
@@ -3087,9 +3087,10 @@ void configureMultiplayerContent() {
                 names += st.hasManifest && !st.manifest.name.empty() ? st.manifest.name : st.key;
                 ids.push_back(st.hasManifest && !st.manifest.id.empty() ? st.manifest.id : st.key);
             }
-        drakan_netplay::setLoadedMods(names);
-        drakan_netplay::setLoadedModIds(ids);
     }
+    // Published even when empty: a session the DRAKAN_NET_* shortcuts start at boot waits for this before its Hello.
+    drakan_netplay::setLoadedMods(names);
+    drakan_netplay::setLoadedModIds(ids);
     // Multiplayer maps: the pack's `maps/*.ini` join the built-in list (drakan_arena), a map is installed when its
     // base level is a disc level or a level of a loaded pack.
     std::vector<std::string> installed = {"Level 1A - Surdana",

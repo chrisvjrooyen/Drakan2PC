@@ -138,11 +138,13 @@ std::deque<Cmd> g_cmds;
 std::mutex g_stM; // g_state, g_chat
 State g_state;
 std::vector<ChatLine> g_chat;
+std::string g_chatAtPlay; // g_stM: a system line said again when the match HUD is next up (it fades during a load)
 std::atomic<bool> g_inSession{false};
 std::string g_unavailableWhy = "not installed";
 std::mutex g_modsM;
-std::string g_mods;                // setLoadedMods
-std::vector<std::string> g_modIds; // setLoadedModIds
+std::string g_mods;                   // setLoadedMods
+std::vector<std::string> g_modIds;    // setLoadedModIds
+std::atomic<bool> g_modsKnown{false}; // setLoadedModIds ran: the Hello may name the packs
 std::string loadedMods() {
     std::lock_guard<std::mutex> l(g_modsM);
     return g_mods;
@@ -261,6 +263,8 @@ bool popCmd(Cmd& out) {
 void addChat(int player, const std::string& who, const std::string& text) {
     if (player != 0)
         netLog("chat: <%s> %s", who.c_str(), text.c_str());
+    else
+        netLog("chat (system): %s", text.c_str());
     std::lock_guard<std::mutex> l(g_stM);
     g_chat.push_back({player, who, text, nowSec()});
     if (g_chat.size() > 64)
@@ -914,7 +918,10 @@ private:
                    rs.level.c_str(), rs.data.size());
         } else {
             netLog("the server's save was refused: %s; New Game instead", err.c_str());
-            addChat(0, "", err + ". The match starts from its level instead.");
+            const std::string line = err + ". The match starts from its level instead.";
+            addChat(0, "", line);
+            std::lock_guard<std::mutex> l(g_stM);
+            g_chatAtPlay = line; // it fades during the load and the opening scene: said again once the HUD is up
         }
     }
 
@@ -1294,8 +1301,10 @@ private:
             b.phase = static_cast<Phase>(static_cast<int>(client_.phase()));
             b.inMatch = client_.phase() == MatchPhase::Playing || client_.phase() == MatchPhase::Results;
             b.mode = static_cast<int>(cf.mode);
-            b.fragLimit = cf.fragLimit;
-            b.timeLimitSec = cf.timeLimitSec;
+            // Co-op has no frag or time limit (the server ignores them there): the HUD must not count one down.
+            const bool coop = cf.mode == MatchMode::Coop;
+            b.fragLimit = coop ? 0 : cf.fragLimit;
+            b.timeLimitSec = coop ? 0 : cf.timeLimitSec;
             b.teamKills[0] = client_.teamKills(0);
             b.teamKills[1] = client_.teamKills(1);
             b.modeId = cf.modeId;
@@ -1337,7 +1346,7 @@ private:
                 b.rows.push_back(std::move(r));
             }
             b.selfMaxHealth = cf.startHealth;
-            if (client_.phase() == MatchPhase::Playing && cf.timeLimitSec > 0 && g_havePlayingSince) {
+            if (client_.phase() == MatchPhase::Playing && b.timeLimitSec > 0 && g_havePlayingSince) {
                 const int64_t elapsed =
                     static_cast<int64_t>(client_.serverTimeAt(now)) - static_cast<int64_t>(g_playingSinceServerMs);
                 b.timeLeftSec =
@@ -1479,6 +1488,13 @@ void runSession(const Cmd& c, drakan::net::ServerBrowser& browser, uint64_t& las
     }
     resetCoopTransport();
 
+    // A session started at boot (the DRAKAN_NET_* shortcuts) can get here before the mod packs are read: the Hello
+    // (and a hosted server's list entry) would name none and a server with required packs or a campaign pack would
+    // refuse the join. Wait for them.
+    for (int i = 0; i < 1500 && !g_modsKnown.load() && !g_stop.load(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (!g_modsKnown.load())
+        netLog("the mod packs are not known yet: joining without them");
     std::unique_ptr<UdpTransport> serverT;
     std::unique_ptr<MatchServer> server;
     if (hosting && !startServer(c, endpoint.port, base, serverT, server))
@@ -1518,6 +1534,7 @@ void netThread() {
                 const bool rejected = g_state.conn == Conn::Rejected;
                 const std::string message = rejected ? g_state.message : std::string();
                 const std::string notice = g_state.endNotice; // survives the teardown; the next Host / Join clears it
+                g_chatAtPlay.clear(); // a line for the match level is not said in a later single player level
                 g_state = State();
                 g_state.available = true;
                 g_state.endNotice = notice;
@@ -1768,6 +1785,7 @@ void pickCharacter(uint16_t id) {
 void setLoadedModIds(const std::vector<std::string>& ids) {
     std::lock_guard<std::mutex> l(g_modsM);
     g_modIds = ids;
+    g_modsKnown.store(true);
 }
 
 void setLoadedMods(const std::string& names) {
@@ -1825,6 +1843,17 @@ State state() {
         s.unavailableWhy = g_unavailableWhy;
     s.now = nowSec();
     return s;
+}
+
+void sayHeldChat() {
+    std::string again;
+    {
+        std::lock_guard<std::mutex> l(g_stM);
+        if (g_chatAtPlay.empty())
+            return;
+        again.swap(g_chatAtPlay);
+    }
+    addChat(0, "", again);
 }
 
 std::vector<ChatLine> chatLog() {

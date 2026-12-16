@@ -152,6 +152,9 @@ void setLoadedMods(const std::string& names);
 void setLoadedModIds(const std::vector<std::string>& ids);
 void sendChat(const std::string& text);
 std::vector<ChatLine> chatLog(); // newest last, at most 64
+// A system line held while the match level loads (a refused server save): said now. The match HUD calls it when it is
+// first drawn, so the player is in control and the line does not fade unseen during the load or the opening scene.
+void sayHeldChat();
 // LAN discovery: refreshLan() sends a Query sweep (broadcast to ports 47800..47809 plus loopback); lanServers() returns
 // the answers so far (an entry not heard for 8 s is dropped).
 void refreshLan();

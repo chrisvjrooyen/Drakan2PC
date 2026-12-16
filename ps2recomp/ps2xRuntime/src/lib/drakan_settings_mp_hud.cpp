@@ -339,6 +339,7 @@ void mpHudDraw(const dsettings::SettingsOverlay::ScreenFrame& f) {
     tu.renderer.setFonts(*f.fonts);
     tu.renderer.setSkin(f.skin);
     readChatLine(h, f.input);
+    drakan_netplay::sayHeldChat();
     const drakan_netplay::State ns = drakan_netplay::state();
     const drakan_netplay::Scoreboard sb = drakan_netplay::scoreboard(); // rows, kill feed, limits, results
     gameui::mp::HudState hs;
