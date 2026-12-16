@@ -9,7 +9,7 @@ Quick start
 -----------
 1. Unzip this folder anywhere. Edit server.ini (Notepad is fine): choose `mode` (coop, dm or tdm), the `level`,
    a `name` and, if you like, a `password`.
-2. Run DrakanServer.exe. A console window shows who joins and what happens. Allow it through the Windows firewall
+2. Run DrakanServer.exe (Linux: see below). A console window shows who joins and what happens. Allow it through the Windows firewall
    for your private network when Windows asks.
 3. Players on the same network see the server in Multiplayer > Join Game. Others choose Add Server and type the
    server PC's address and port, for example 192.168.1.20:47800.
@@ -23,6 +23,19 @@ release and disc region, plus any mod pack the server's level or maps come from.
 
 Deathmatch: `level` names a multiplayer map (or leave it empty for the first one). The results screen's map vote and
 Next map go through every map the server knows; `maps` adds the maps and modes of a map pack.
+
+Linux
+-----
+DrakanServer-linux-x64.zip holds the same server for Linux (x86-64, glibc 2.35 or newer: Ubuntu 22.04, Debian 12 and
+later). Windows and Linux players join either server: the network protocol is the same.
+1. unzip DrakanServer-linux-x64.zip && cd DrakanServer
+2. Edit server.ini, then run ./DrakanServer (the console commands below work in the terminal).
+3. Open the port for UDP, for example: sudo ufw allow 47800/udp
+4. To keep it running after you log out, install drakan-server.service (its first lines say how); stop it with
+   sudo systemctl stop drakan-server.
+LAN discovery reaches players on the same network segment only; players elsewhere use Add Server with the Linux
+machine's address. A server inside WSL on a Windows PC is reachable from that PC at the WSL address (`hostname -I`
+in WSL); other PCs need the port forwarded to it.
 
 Console
 -------

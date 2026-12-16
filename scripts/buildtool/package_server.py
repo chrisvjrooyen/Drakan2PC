@@ -5,13 +5,17 @@
                                                [--release-tag v1.2.3] [--exe PATH] [--jobs 8]
 
 Configures runtime/net on its own (no ISO, no recompiler, no game), builds the `drakan_server` target in Release with
-the static C++ runtime (the exe runs without a Visual C++ redistributable), checks that it starts, and writes
-DrakanServer-win64.zip (DrakanServer-linux-x64.zip elsewhere) with:
+the static C++ runtime (the exe runs without a Visual C++ redistributable; on Linux libstdc++ and libgcc are linked in,
+so only glibc 2.35 or newer is needed), checks that it starts, and writes DrakanServer-win64.zip on Windows or
+DrakanServer-linux-x64.zip on Linux with:
 
-    DrakanServer/DrakanServer.exe   the server (the drakan_server target, renamed)
+    DrakanServer/DrakanServer.exe   the server (the drakan_server target, renamed; DrakanServer on Linux, mode 755)
     DrakanServer/server.ini         commented default settings (runtime/net/server/server.ini)
     DrakanServer/README.txt         how to run it and join it (runtime/net/server/README.txt)
     DrakanServer/LICENSE.txt        GPL-3.0
+    DrakanServer/drakan-server.service   Linux only: a systemd unit to run it as a service
+
+Both servers speak the same protocol: Windows and Linux players join either one.
 
 `--exe` packs an already built drakan_server instead of building. Windows uses vs_toolchain.py to find Visual Studio
 and CMake, the same as the other builders. See docs/reference/netcode.md "Dedicated server".
@@ -33,8 +37,6 @@ sys.path.insert(0, str(HERE))
 
 SERVER_DIR = ROOT / "runtime" / "net" / "server"
 WINDOWS = os.name == "nt"
-ZIP_NAME = "DrakanServer-win64.zip" if WINDOWS else "DrakanServer-linux-x64.zip"
-EXE_NAME = "DrakanServer.exe" if WINDOWS else "DrakanServer"
 
 
 def run(args: list, env: dict | None = None) -> None:
@@ -70,6 +72,7 @@ def build(work: Path, jobs: int) -> Path:
             "-DCMAKE_BUILD_TYPE=Release",
             "-DDRAKAN_BUILD_RUNTIME_TESTS=OFF",
             "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+            *([] if WINDOWS else ["-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc -s"]),
         ]
     )
     run([cmake, "--build", tree, "--config", "Release", "--target", "drakan_server", "--parallel", str(jobs)])
@@ -86,19 +89,30 @@ def smoke(exe: Path) -> None:
         raise SystemExit(f"{exe} --help failed ({result.returncode}): {result.stdout}{result.stderr}")
 
 
-def package(exe: Path, out_dir: Path, tag: str) -> Path:
+def package(exe: Path, out_dir: Path, tag: str, linux: bool = not WINDOWS) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
-    target = out_dir / ZIP_NAME
+    target = out_dir / ("DrakanServer-linux-x64.zip" if linux else "DrakanServer-win64.zip")
     readme = (SERVER_DIR / "README.txt").read_text(encoding="utf-8")
     if tag:
         readme = readme.replace("\n\n", f"\n\nRelease {tag}.\n\n", 1)
     if target.exists():
         target.unlink()
-    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as z:
-        z.write(exe, f"DrakanServer/{EXE_NAME}")
-        z.write(SERVER_DIR / "server.ini", "DrakanServer/server.ini")
-        z.writestr("DrakanServer/README.txt", readme.replace("\n", "\r\n") if WINDOWS else readme)
-        z.write(ROOT / "LICENSE", "DrakanServer/LICENSE.txt")
+
+    def add(name: str, data: bytes, mode: int = 0o644) -> None:
+        info = zipfile.ZipInfo(f"DrakanServer/{name}", date_time=(2026, 1, 1, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED
+        if linux:  # unzip and the file managers keep Unix permissions only from a Unix-made entry
+            info.create_system = 3
+            info.external_attr = (0o100000 | mode) << 16
+        z.writestr(info, data)
+
+    with zipfile.ZipFile(target, "w") as z:
+        add("DrakanServer" if linux else "DrakanServer.exe", exe.read_bytes(), 0o755)
+        add("server.ini", (SERVER_DIR / "server.ini").read_bytes())
+        add("README.txt", (readme if linux else readme.replace("\n", "\r\n")).encode("utf-8"))
+        add("LICENSE.txt", (ROOT / "LICENSE").read_bytes())
+        if linux:
+            add("drakan-server.service", (SERVER_DIR / "drakan-server.service").read_bytes())
     print(f"wrote {target} ({target.stat().st_size // 1024} KiB)")
     return target
 

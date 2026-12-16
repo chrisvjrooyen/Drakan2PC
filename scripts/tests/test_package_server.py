@@ -15,34 +15,37 @@ spec.loader.exec_module(package_server)
 
 
 class PackageServerTests(unittest.TestCase):
-    def test_zip_holds_the_server_its_settings_readme_and_license(self):
+    def check(self, linux: bool, exe_name: str, zip_name: str, extra: list[str]):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "drakan_server.exe"
             exe.write_bytes(b"MZ stand-in")
-            target = package_server.package(exe, Path(tmp) / "out", "v9.9.9")
-            self.assertEqual(target.name, package_server.ZIP_NAME)
+            target = package_server.package(exe, Path(tmp) / "out", "v9.9.9", linux=linux)
+            self.assertEqual(target.name, zip_name)
             with zipfile.ZipFile(target) as z:
                 names = sorted(z.namelist())
-                self.assertEqual(
-                    names,
-                    sorted(
-                        [
-                            f"DrakanServer/{package_server.EXE_NAME}",
-                            "DrakanServer/server.ini",
-                            "DrakanServer/README.txt",
-                            "DrakanServer/LICENSE.txt",
-                        ]
-                    ),
-                )
-                self.assertEqual(z.read(f"DrakanServer/{package_server.EXE_NAME}"), b"MZ stand-in")
+                expected = [f"DrakanServer/{exe_name}", "DrakanServer/server.ini", "DrakanServer/README.txt"]
+                expected += ["DrakanServer/LICENSE.txt"] + [f"DrakanServer/{n}" for n in extra]
+                self.assertEqual(names, sorted(expected))
+                self.assertEqual(z.read(f"DrakanServer/{exe_name}"), b"MZ stand-in")
                 readme = z.read("DrakanServer/README.txt").decode("utf-8")
                 self.assertIn("Release v9.9.9.", readme)
+                self.assertEqual("\r\n" in readme, not linux)
                 ini = z.read("DrakanServer/server.ini").decode("utf-8")
                 for key in ("port", "mode", "level", "password", "ready-start", "log"):
                     self.assertRegex(ini, rf"(?m)^{key} =")
+                if linux:  # the server keeps its execute bit through unzip
+                    info = z.getinfo(f"DrakanServer/{exe_name}")
+                    self.assertEqual(info.create_system, 3)
+                    self.assertEqual((info.external_attr >> 16) & 0o777, 0o755)
+
+    def test_windows_zip_holds_the_server_its_settings_readme_and_license(self):
+        self.check(False, "DrakanServer.exe", "DrakanServer-win64.zip", [])
+
+    def test_linux_zip_holds_an_executable_server_and_its_service_unit(self):
+        self.check(True, "DrakanServer", "DrakanServer-linux-x64.zip", ["drakan-server.service"])
 
     def test_shipped_text_has_no_em_dashes(self):
-        for name in ("server.ini", "README.txt"):
+        for name in ("server.ini", "README.txt", "drakan-server.service"):
             text = (package_server.SERVER_DIR / name).read_text(encoding="utf-8")
             self.assertNotIn("—", text, name)
 

@@ -59,3 +59,17 @@ Password and max players already existed (protocol v5), so the wire protocol did
   bot saw `disconnected` at once. The exe imports no VC++ runtime DLL.
 * Not run: the release workflow itself (only the same script locally) and a real game client against the server (the
   game build tree was in use by another session). No game file changed, so no game rebuild is needed.
+
+## Linux server (same day, later)
+
+* `package_server.py` builds the Linux server too: libstdc++ and libgcc linked statically and stripped, so `ldd` shows
+  only libc and libm and the newest symbol is GLIBC_2.35 (built in WSL Ubuntu 22.04, gcc 11.4). The zip stores
+  `DrakanServer` with mode 755 (checked: `unzip` keeps it executable) and adds `drakan-server.service`.
+* Windows clients on the Linux server: `dedicated_server_check.py --wsl-server /tmp/dsrv/DrakanServer/DrakanServer`
+  (new option: the server runs through `wsl.exe`, the Windows `drakan_netbot`s connect to the WSL address). The first
+  run failed only the console kick: the check writes `kick Bravo` with CR LF and the Linux server kept the CR in the
+  name. The console now trims a trailing CR and blanks; then all 9 checks were ok, on Linux and on Windows.
+* Release: job `server-linux` (ubuntu-22.04) after the release is published, uploading the zip and
+  `SERVER-LINUX-SHA256SUMS.txt`; the scan job waits for it. The Linux CI job packages it on every push.
+* Not run: the release workflow itself, and a real game (not a bot) joining the Linux server.
+

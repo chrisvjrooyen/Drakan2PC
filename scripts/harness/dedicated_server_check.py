@@ -48,10 +48,29 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bin", type=Path, default=ROOT / "build" / "net-w" / "Release")
     ap.add_argument("--port", type=int, default=27600)
+    ap.add_argument(
+        "--wsl-server",
+        metavar="LINUX_PATH",
+        help="run this Linux drakan_server inside WSL (wsl.exe) and connect the Windows bots to the WSL address: the "
+        "Linux server with Windows players",
+    )
+    ap.add_argument("--wsl-distro", default="Ubuntu")
     a = ap.parse_args()
     run = ROOT / "build" / "harness" / "dedicated_server"
     run.mkdir(parents=True, exist_ok=True)
     srv_bin, bot_bin = a.bin / "drakan_server.exe", a.bin / "drakan_netbot.exe"
+    server_cmd, host = [str(srv_bin)], "127.0.0.1"
+    if a.wsl_server:
+        server_cmd = ["wsl.exe", "-d", a.wsl_distro, "--", a.wsl_server, "--no-config"]
+        ips = subprocess.run(
+            ["wsl.exe", "-d", a.wsl_distro, "--", "hostname", "-I"], capture_output=True, text=True, check=True
+        ).stdout.split()
+        if not ips:
+            print("WSL reports no address")
+            return 2
+        host = ips[0]
+        srv_bin = bot_bin  # only the bot has to exist on this side
+        print(f"Linux server in WSL ({a.wsl_distro}) at {host}:{a.port}")
     if not srv_bin.is_file() or not bot_bin.is_file():
         print(f"missing {srv_bin} / {bot_bin} (build drakan_server and drakan_netbot)")
         return 2
@@ -63,7 +82,7 @@ def main() -> int:
     try:
         server = subprocess.Popen(
             [
-                str(srv_bin),
+                *server_cmd,
                 "--port",
                 str(a.port),
                 "--name",
@@ -97,7 +116,19 @@ def main() -> int:
         bots = []
         for name, out, logname, extra in (("Alpha", a_out, "a.log", ["--results", "3"]), ("Bravo", b_out, "b.log", [])):
             p = subprocess.Popen(
-                [str(bot_bin), "--port", str(a.port), "--name", name, "--ready", "--seconds", "75", *extra],
+                [
+                    str(bot_bin),
+                    "--host",
+                    host,
+                    "--port",
+                    str(a.port),
+                    "--name",
+                    name,
+                    "--ready",
+                    "--seconds",
+                    "75",
+                    *extra,
+                ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,

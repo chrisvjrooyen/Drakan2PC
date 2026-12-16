@@ -18,7 +18,7 @@ the game side has ghosts, a Multiplayer title menu with host / join / lobby (see
 | `net/LoopbackTransport.h` | In-process; `LoopbackNetwork` has a virtual clock, optional one-way latency and unreliable loss. |
 | `net/ServerBrowser.h` | LAN / direct discovery client: `queryLan()` (broadcast + loopback, ports 47800..47809), `queryHost()`, `poll()` returns merged `ServerEntry`s (v5). |
 | `net/UdpTransport.h` | IPv4 UDP, non-blocking; answers `Query` datagrams through `setQueryResponder` (v5). Winsock on Windows, BSD sockets elsewhere (kept out of headers). Not built for Emscripten. |
-| `runtime/net/server/` | `drakan_server`, released as `DrakanServer.exe` in `DrakanServer-win64.zip` (see "Dedicated server"): settings from `server.ini` and the command line (`net/ServerConfig.h`), co-op campaign or deathmatch, stdin console. No game, no ISO. |
+| `runtime/net/server/` | `drakan_server`, released as `DrakanServer.exe` in `DrakanServer-win64.zip` and `DrakanServer` in `DrakanServer-linux-x64.zip` (see "Dedicated server"): settings from `server.ini` and the command line (`net/ServerConfig.h`), co-op campaign or deathmatch, stdin console. No game, no ISO. |
 | `runtime/net/tests/` | `net_protocol_test`, `net_match_test`, `net_coop_test` (v6: relay rules, co-op session, level change, version mismatch), `net_loopback_e2e_test`, `net_udp_smoke_test` (exit 77 = skipped when sockets are unavailable)., `net_server_config_test` (server.ini, campaign level names, co-op / deathmatch level choice, the shipped `server.ini`). |
 
 A browser build needs a WebSocket / WebRTC `Transport` in `src/`; nothing above `Transport` may rely on more than the
@@ -163,6 +163,16 @@ static MSVC runtime `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`, Visual Studio fr
 (`DrakanServer/DrakanServer.exe`, `server.ini`, `README.txt`, `LICENSE.txt`; `--exe PATH` packs an existing build).
 `release.yml` runs it after the builder kit, stages the zip with the Setup (Defender gate, `SHA256SUMS.txt`) and uploads
 it; `release-scan.yml` scans it with the other zips. No ISO, no game data, no generated code goes into it.
+
+**Linux release asset.** On Linux the same script links libstdc++ and libgcc statically and strips the binary (`-static-libstdc++
+-static-libgcc -s`), so it needs only glibc (2.35, the `ubuntu-22.04` runner it is built on), and writes
+`DrakanServer-linux-x64.zip`: `DrakanServer` (stored with Unix mode 755, so `unzip` keeps it executable), `server.ini`,
+`README.txt`, `LICENSE.txt` and `drakan-server.service` (a hardened systemd unit for `/opt/drakan-server`). `release.yml`
+job `server-linux` attaches it after the release is published, with its own `SERVER-LINUX-SHA256SUMS.txt`;
+`build-tools.yml` packages it in the Linux CI job on every push. Console lines are trimmed of a trailing CR, spaces and
+tabs (a console fed from Windows sends CR LF). The wire format is byte-explicit, so a Windows client and a Linux
+server interoperate: `dedicated_server_check.py --wsl-server /path/to/DrakanServer` runs the Linux server in WSL with the
+Windows bots connecting to the WSL address (2026-12-16: all 9 checks ok).
 
 Check: `scripts/harness/dedicated_server_check.py --bin <dir with drakan_server.exe and drakan_netbot.exe>` (server
 plus two `drakan_netbot` clients over UDP: countdowns, ping, kick, the host's rematch).

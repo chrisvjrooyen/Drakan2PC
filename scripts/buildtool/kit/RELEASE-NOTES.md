@@ -17,8 +17,10 @@ The pack converter checks each replacement against both discs.
   [Android build guide](https://chrisvjrooyen.github.io/Drakan2PC/guides/android.html)
 - `DrakanEditor-Setup.exe` / `DrakanEditor-Portable.zip`: the level and mod editor. `DrakanSaveEditor-Setup.exe` /
   `DrakanSaveEditor-Portable.zip`: the save editor. They read your own disc image and saves; no game data is included.
-- `DrakanServer-win64.zip`: the dedicated multiplayer server for co-op and deathmatch. Unzip it, edit `server.ini` and
-  run `DrakanServer.exe`; players join with **Multiplayer > Join Game**. It needs no disc image and holds no game data.
+- `DrakanServer-win64.zip` / `DrakanServer-linux-x64.zip`: the dedicated multiplayer server for co-op and deathmatch,
+  for Windows or Linux (x86-64, glibc 2.35+). Unzip it, edit `server.ini` and run `DrakanServer.exe` (`./DrakanServer`
+  on Linux); Windows players join either one with **Multiplayer > Join Game**. It needs no disc image and holds no game
+  data.
   [Run a dedicated server](https://chrisvjrooyen.github.io/Drakan2PC/guides/multiplayer.html#run-a-dedicated-server)
 - Browser version. Choose a PAL or USA ISO and enable the browser build in the installer (needs WSL with Ubuntu).
   Play with `Play-Browser.cmd` or on the [browser player page](https://chrisvjrooyen.github.io/Drakan2PC/browser.html).

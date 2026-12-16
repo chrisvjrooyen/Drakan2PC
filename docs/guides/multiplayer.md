@@ -49,8 +49,9 @@ If the host quits, the game ends for everyone. To keep a session running while p
 ## Run a dedicated server
 
 A dedicated server keeps a co-op campaign or a deathmatch running on a PC of its own, with nobody playing on it. Download
-`DrakanServer-win64.zip` from the same [release](https://github.com/ChristopherVR/Drakan2PC/releases/latest) as your game. It
-needs no disc image and holds no game files.
+`DrakanServer-win64.zip` (Windows) or `DrakanServer-linux-x64.zip` (Linux) from the same
+[release](https://github.com/ChristopherVR/Drakan2PC/releases/latest) as your game. It needs no disc image and holds no
+game files. Both speak the same protocol: Windows players join a Linux server like any other.
 
 1. Unzip it and open `server.ini` in Notepad. Set `mode` to `coop` (the campaign) or `dm` / `tdm` (deathmatch), and set
    `level`: a campaign level such as `1A`, `Ravenshold` or `Level 3B - Crystal Mine` for co-op, or a multiplayer map name
@@ -69,6 +70,20 @@ players who join later follow the same route.
 Type `status` in the server window to see the players and their ping, `say` to message everyone, `kick` to remove a
 player and `quit` (or Ctrl+C) to stop; players are told the server is closing. `server.ini` explains every setting, and
 each one also works as a command line option, for example `DrakanServer.exe --mode dm --port 47801`.
+
+### On Linux
+
+The Linux server runs on x86-64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later); nothing else needs
+installing.
+
+1. `unzip DrakanServer-linux-x64.zip && cd DrakanServer`, then edit `server.ini` as above.
+2. Run `./DrakanServer`. The console commands work in the terminal; Ctrl+C stops it.
+3. Open the port for UDP, for example `sudo ufw allow 47800/udp`.
+4. To run it as a service that starts with the machine, use the included `drakan-server.service`: its first lines list
+   the commands. Stop it with `sudo systemctl stop drakan-server`; players are told, as with `quit`.
+
+Players on the same network see the server in **Join Game**; others use **Add Server** with the Linux machine's address.
+A server in WSL on a Windows PC is reachable from that PC at the WSL address (`hostname -I` inside WSL).
 
 ## Hosting over the internet
 

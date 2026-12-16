@@ -3,7 +3,8 @@ name: Release
 # Builds DrakanPC-Setup.exe (and the zip builder kit) from the tagged commit and publishes them as a GitHub Release,
 # then attaches the Drakan Editor and Save Editor builds of the same commit (editor-release.yml).
 # Both contain source, build scripts and build tools only; the game is built on the player's PC from their own disc.
-# DrakanServer-win64.zip, the dedicated multiplayer server, is built here too: it needs no disc and holds no game data.
+# DrakanServer-win64.zip and DrakanServer-linux-x64.zip, the dedicated multiplayer server, are built here too: they need
+# no disc and hold no game data, and Windows and Linux players join either one.
 on:
   push:
     tags: ['v*']
@@ -187,10 +188,42 @@ jobs:
     with:
       tag: ${{ github.event.inputs.tag || github.ref_name }}
 
+  # The dedicated server for Linux (x86-64), built on the oldest supported runner so the binary needs only glibc 2.35
+  # (libstdc++ is linked in). Like the editor it joins the published release; if it fails, re-run only this job. Its
+  # checksum goes in SERVER-LINUX-SHA256SUMS.txt, so the installer job's SHA256SUMS.txt is never rewritten.
+  server-linux:
+    needs: installer
+    if: needs.installer.outputs.published == 'true'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install the compiler
+        run: sudo apt-get update && sudo apt-get install -y cmake g++
+      - name: Build the Linux dedicated server
+        run: python scripts/buildtool/package_server.py --release-tag "$TAG" --output-directory build/release
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd build/release
+          sha256sum DrakanServer-linux-x64.zip > SERVER-LINUX-SHA256SUMS.txt
+          gh release upload "$TAG" DrakanServer-linux-x64.zip SERVER-LINUX-SHA256SUMS.txt --clobber \
+            --repo "$GITHUB_REPOSITORY"
+
   # VirusTotal verdicts for every download, appended to the release notes. Runs even when the editor job failed, so
   # the game files are still scanned.
   scan:
-    needs: [installer, editor]
+    needs: [installer, editor, server-linux]
     if: ${{ !cancelled() && needs.installer.outputs.published == 'true' }}
     permissions:
       contents: write

@@ -133,6 +133,8 @@ jobs:
           cmake --preset linux-runtime-tests
           cmake --build --preset linux-runtime-tests --parallel 2
           ctest --preset linux-runtime-tests
+      - name: Package the Linux dedicated server (DrakanServer-linux-x64.zip, the release build)
+        run: python scripts/buildtool/package_server.py --work-dir build/server-linux --output-directory build/release
       - name: Build and test with AddressSanitizer, LeakSanitizer and UBSan
         run: |
           cmake --preset linux-runtime-tests-asan

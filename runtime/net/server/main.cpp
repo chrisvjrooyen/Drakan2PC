@@ -364,6 +364,10 @@ int main(int argc, char** argv) {
     std::thread consoleThread([console] {
         std::string line;
         while (!g_stop && std::getline(std::cin, line)) {
+            // A console fed from Windows (a pipe, some SSH clients) ends lines with CR LF; the Linux build keeps the
+            // CR.
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
+                line.pop_back();
             std::lock_guard<std::mutex> l(console->m);
             console->lines.push_back(line);
         }
