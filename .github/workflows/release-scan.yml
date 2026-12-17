@@ -1,7 +1,7 @@
 name: Release scan
 
-# Scans every download of a Drakan PC release (the Setup and builder zip, the dedicated server zip, the editor and
-# save editor builds) with VirusTotal and appends the per-file verdicts and report links to the release notes as a
+# Scans every download of a Drakan PC release (the Setup and builder zip, the dedicated server zip and the two server
+# programs inside it, the editor and save editor builds) with VirusTotal and appends the per-file verdicts and report links to the release notes as a
 # "VirusTotal scan" section.
 # A rerun replaces that section instead of stacking copies.
 #
@@ -76,7 +76,14 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir dist --pattern '*.exe' --pattern '*.zip'
-          ls -l dist
+          # The server programs are also scanned on their own (not only inside their zip): antivirus engines report
+          # on the exe a player runs, and some do not unpack archives.
+          mkdir -p dist/unpacked
+          for zip in dist/DrakanServer-win64*.zip; do
+            [ -e "$zip" ] || continue
+            unzip -j -o "$zip" '*.exe' -d dist/unpacked
+          done
+          ls -l dist dist/unpacked
       - name: Scan with VirusTotal and update the release notes
         if: steps.gate.outputs.enabled == 'true'
         env:
@@ -89,6 +96,8 @@ jobs:
           for pattern in $GATE; do gate_args+=(--gate "$pattern"); done
           set +f
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body' > body.md
-          python3 scripts/buildtool/virustotal_scan.py --body body.md --output body.new.md "${gate_args[@]}" dist/*
+          shopt -s nullglob
+          python3 scripts/buildtool/virustotal_scan.py --body body.md --output body.new.md "${gate_args[@]}" \
+            dist/*.exe dist/*.zip dist/unpacked/*.exe
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file body.new.md
           cat body.new.md >> "$GITHUB_STEP_SUMMARY"

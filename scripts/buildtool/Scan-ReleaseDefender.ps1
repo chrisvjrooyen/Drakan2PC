@@ -1,5 +1,7 @@
 # Release gate: scan the files about to be published with Windows Defender (fresh signatures) and fail on any threat.
-# Used by .github/workflows/release.yml before the release is created. Scan only: nothing is quarantined.
+# Used by .github/workflows/release.yml before the release is created. Scan only: nothing is quarantined. Zip files are
+# unpacked and their contents scanned too. A static scan cannot see behaviour verdicts (Behavior:Win32/...!ml) that
+# Defender raises only while a downloaded program runs; those need a false positive report to Microsoft.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string[]]$Targets)
 $ErrorActionPreference = 'Stop'
@@ -15,7 +17,23 @@ foreach ($attempt in 1..5) {
     if ($attempt -lt 5) { Start-Sleep -Seconds (15 * $attempt) }
 }
 $note = if ($updated) { 'signatures updated in this run' } else { 'runner image signatures; the update failed' }
-foreach ($target in $Targets) {
+# Hosted runners turn archive scanning off (Set-MpPreference -DisableArchiveScanning), so a program inside a release zip
+# (DrakanServer.exe in DrakanServer-win64.zip) would never be looked at. Every zip is unpacked next to the targets and
+# its contents are scanned as well.
+$unpacked = Join-Path ([IO.Path]::GetTempPath()) ("defender-unpacked-" + [Guid]::NewGuid().ToString('N'))
+$zips = foreach ($target in $Targets) {
+    $item = Get-Item -LiteralPath $target
+    if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Filter '*.zip' }
+    elseif ($item.Extension -eq '.zip') { $item }
+}
+$extra = @()
+foreach ($zip in $zips) {
+    $into = Join-Path $unpacked $zip.BaseName
+    Expand-Archive -LiteralPath $zip.FullName -DestinationPath $into -Force
+    Write-Host "Unpacked $($zip.Name) for the scan."
+    $extra += $into
+}
+foreach ($target in @($Targets) + $extra) {
     $resolved = (Resolve-Path -LiteralPath $target).Path
     $output = (& $scanner -Scan -ScanType 3 -File $resolved -DisableRemediation 2>&1) -join "`n"
     $code = $LASTEXITCODE
@@ -25,3 +43,4 @@ foreach ($target in $Targets) {
     }
     Write-Host "Windows Defender: no threats in $target ($note)."
 }
+if (Test-Path -LiteralPath $unpacked) { Remove-Item -LiteralPath $unpacked -Recurse -Force }

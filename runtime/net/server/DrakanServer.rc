@@ -1,2 +1,35 @@
-// Windows resources of DrakanServer.exe: the game's icon (pinned in scripts/repository_guard.py), shown by the window.
+// Windows resources of DrakanServer.exe: the game's icon (pinned in scripts/repository_guard.py), shown by the window,
+// and the version information Explorer shows under Properties > Details. Antivirus reputation models treat an
+// unsigned program without version information as more suspicious, so both programs carry it.
+#include <winver.h>
+
 1 ICON "../../../ps2recomp/ps2xRuntime/src/res/drakan.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1, 0, 0, 0
+PRODUCTVERSION 1, 0, 0, 0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Drakan PC port contributors"
+            VALUE "FileDescription", "Drakan PC dedicated multiplayer server"
+            VALUE "FileVersion", "1.0.0.0"
+            VALUE "InternalName", "DrakanServer"
+            VALUE "LegalCopyright", "GPL-3.0 (see LICENSE.txt)"
+            VALUE "OriginalFilename", "DrakanServer.exe"
+            VALUE "ProductName", "Drakan PC Dedicated Server"
+            VALUE "ProductVersion", "1.0.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
