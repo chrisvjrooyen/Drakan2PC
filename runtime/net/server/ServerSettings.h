@@ -31,7 +31,8 @@ enum class SettingKind {
     Folder,        // a folder path (Browse picks a folder)
     MapList,       // comma separated multiplayer maps (map-rotation)
     CharacterList, // comma separated co-op characters (allowed-characters)
-    ModList,       // comma separated mod pack ids (required-mods)
+    ModList,       // comma separated mod packs (required-mods: ids, mods: names); the window lists the packs
+    DiscProfile,   // profile-hash: any, a known disc id (pal, usa) or a hash in hex; the window has a dropdown
     Campaign,      // a campaign id (campaign)
 };
 

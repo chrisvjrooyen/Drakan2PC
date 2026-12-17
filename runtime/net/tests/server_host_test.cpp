@@ -7,6 +7,7 @@
 #include "SaveStore.h"
 #include "ServerHost.h"
 #include "ServerSettings.h"
+#include "ServerSetup.h"
 #include "net/CoopCharacters.h"
 
 #include <cstdio>
@@ -577,6 +578,96 @@ void matchControl() {
     fs::remove_all(dir, ec);
 }
 
+// The first-time setup: disc profiles by name, SYSTEM.CNF, what a game folder offers, and the console's questions.
+void firstTimeSetup() {
+    namespace fs = std::filesystem;
+    // profile-hash takes a disc id, any, or the hash; the ids give the hash the game sends.
+    {
+        DedicatedServerConfig cfg = defaultDedicatedServerConfig();
+        std::string error;
+        CHECK(applyServerSetting(cfg, "profile-hash", "pal", error));
+        CHECK(cfg.options.profileHash == discProfileHash("SCES-50006", "BESCES-50006"));
+        CHECK(applyServerSetting(cfg, "profile-hash", "USA", error));
+        CHECK(cfg.options.profileHash == discProfileHash("SCUS-97128", "BASCUS-97128"));
+        CHECK(applyServerSetting(cfg, "profile-hash", "any", error) && cfg.options.profileHash == 0);
+        CHECK(applyServerSetting(cfg, "profile-hash", "10bb", error) && cfg.options.profileHash == 0x10BB);
+        CHECK(!applyServerSetting(cfg, "profile-hash", "japan", error));
+        CHECK(!applyServerSetting(cfg, "setup-done", "maybe", error));
+        CHECK(applyServerSetting(cfg, "setup-done", "yes", error));
+        char hex[32];
+        std::snprintf(hex, sizeof hex, "%llx",
+                      static_cast<unsigned long long>(discProfileHash("SCES-50006", "BESCES-50006")));
+        const KnownDiscProfile* pal = findKnownDiscProfile(hex);
+        CHECK(pal && std::string(pal->id) == "pal");
+        CHECK(findKnownDiscProfile("") == nullptr && findKnownDiscProfile("any") == nullptr);
+    }
+    CHECK(bootFileFromSystemCnf("BOOT2 = cdrom0:\\SCES_500.06;1\r\nVER = 1.00\r\nVMODE = PAL\r\n") == "SCES_500.06");
+    CHECK(bootFileFromSystemCnf("boot2=cdrom0:\\scus_971.28;1") == "SCUS_971.28");
+    CHECK(bootFileFromSystemCnf("VER = 1.00") == "");
+
+    ServerSettings s;
+    CHECK(setupNeeded(s));
+    std::string error;
+    CHECK(s.set("setup-done", "yes", error) && !setupNeeded(s));
+
+    // A game folder: drakan.ini names the disc image, mods/ with mods.ini, mp_maps.ini.
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path() / "drakan_server_setup_test";
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir / "game" / "mods", ec);
+    std::ofstream(dir / "game" / "drakan.exe") << "x";
+    std::ofstream(dir / "disc.iso") << "not a disc";
+    std::ofstream(dir / "game" / "drakan.ini") << "; settings\niso = " << (dir / "disc.iso").string() << "\n";
+    std::ofstream(dir / "game" / "mods" / "mods.ini") << "[mods]\nootf-levels = on\nold-pack = off\n";
+    std::ofstream(dir / "game" / "mp_maps.ini") << "; no maps\n";
+    const GameFolderInfo info = scanGameFolder((dir / "game").string());
+    CHECK(info.found && info.error.empty());
+    CHECK(fs::path(info.iso) == dir / "disc.iso");
+    CHECK(fs::path(info.modsFolder) == dir / "game" / "mods");
+    CHECK(fs::path(info.mapPack) == dir / "game" / "mp_maps.ini");
+    CHECK(info.enabledMods.size() == 1 && info.enabledMods[0] == "ootf-levels");
+    CHECK(!scanGameFolder((dir / "game" / "mods").string()).found);
+    CHECK(!scanGameFolder((dir / "nowhere").string()).found);
+    const DiscInfo bad = detectDisc((dir / "disc.iso").string());
+    CHECK(!bad.profile && !bad.error.empty());
+
+    // The answers become settings in an order `set` takes one by one, ending with setup-done.
+    SetupChoices c;
+    applyGameFolder(c, info, true);
+    CHECK(c.iso == info.iso && c.modsFolder == info.modsFolder && c.mapPacks.size() == 1);
+    const auto list = setupSettings(c);
+    CHECK(list.back().first == "setup-done" && list.back().second == "yes");
+    size_t folderAt = 0, requiredAt = 0;
+    for (size_t i = 0; i < list.size(); ++i) {
+        CHECK(findSetting(list[i].first) != nullptr);
+        folderAt = list[i].first == "mods-folder" ? i : folderAt;
+        requiredAt = list[i].first == "required-mods" ? i : requiredAt;
+    }
+    CHECK(folderAt < requiredAt);
+
+    // The console: every answer from the input; `quit` changes nothing.
+    {
+        ServerSettings fresh;
+        std::istringstream in((dir / "game").string() + "\n\n2\n\n\nMy Server\n47801\ncoop\nsecret\n");
+        std::ostringstream out;
+        CHECK(runConsoleSetup(fresh, in, out));
+        CHECK(fresh.get("name") == "My Server" && fresh.get("port") == "47801" && fresh.get("mode") == "coop");
+        CHECK(fresh.get("password") == "secret" && fresh.get("profile-hash") == "usa");
+        CHECK(fs::path(fresh.get("game-folder")) == dir / "game" && !setupNeeded(fresh));
+        CHECK(fresh.mapFiles().size() == 1);
+        CHECK(out.str().find("1/5") != std::string::npos);
+    }
+    {
+        ServerSettings fresh;
+        std::istringstream in("quit\n");
+        std::ostringstream out;
+        CHECK(!runConsoleSetup(fresh, in, out) && setupNeeded(fresh) && fresh.get("name") == "Drakan Server");
+        std::istringstream early("\n\n70000\n");
+        CHECK(!runConsoleSetup(fresh, early, out)); // the input ends before the last question
+    }
+    fs::remove_all(dir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -587,6 +678,7 @@ int main() {
     docsCoverEverything();
     liveCommands();
     matchControl();
+    firstTimeSetup();
     std::puts("server_host_test: ok");
     return 0;
 }

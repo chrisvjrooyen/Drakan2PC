@@ -130,7 +130,7 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
             "results-sec",   "status-sec",   "log",          "mods",          "ready-start",  "lobby-countdown",
             "host-kick",     "command-file", "keep-running", "start-empty",   "map-rotation", "allowed-characters",
             "required-mods", "mods-folder",  "campaign",     "server-saves",  "saves-folder", "saves-max",
-            "friendly-fire"};
+            "friendly-fire", "game-folder",  "iso",          "setup-done"};
         for (const char* k : kKnown)
             if (key == k)
                 return true;
@@ -185,9 +185,15 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
             return bad("1..240");
         cfg.tickRate = static_cast<unsigned>(v);
     } else if (key == "profile-hash") {
-        if (!parseUint(value, ~0ULL, v, 16))
-            return bad("hex");
-        opt.profileHash = v;
+        if (lower(value) == "any") {
+            opt.profileHash = 0;
+        } else if (const KnownDiscProfile* d = findKnownDiscProfile(value); d && lower(value) == lower(d->id)) {
+            opt.profileHash = discProfileHash(d->serial, d->saveId);
+        } else {
+            if (!parseUint(value, ~0ULL, v, 16))
+                return bad("any, a disc (pal, usa) or a hash in hex");
+            opt.profileHash = v;
+        }
     } else if (key == "damage-scale") {
         float f = 0;
         if (!parseFloat(value, f) || !(f >= 0.1f && f <= 100.0f))
@@ -280,6 +286,13 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
         cfg.modsFolder = value;
     } else if (key == "saves-folder") {
         cfg.savesFolder = value;
+    } else if (key == "game-folder" || key == "iso") {
+        // Setup only: where the setup looked for the mods folder, the map packs and the disc profile. The match never
+        // reads the game or the disc.
+    } else if (key == "setup-done") {
+        bool done = false;
+        if (!parseBool(value, done))
+            return bad("yes or no");
     } else if (key == "saves-max") {
         if (!parseUint(value, 1000, v) || v < 1)
             return bad("1..1000");
@@ -324,6 +337,35 @@ bool applyServerConfigText(DedicatedServerConfig& cfg, const std::string& text, 
             errors.push_back(where + error);
     }
     return errors.size() == before;
+}
+
+const std::vector<KnownDiscProfile>& knownDiscProfiles() {
+    static const std::vector<KnownDiscProfile> kProfiles = {
+        {"pal", "PAL (Europe) SCES-500.06", "SCES_500.06", "SCES-50006", "BESCES-50006"},
+        {"usa", "USA (NTSC-U) SCUS-97128", "SCUS_971.28", "SCUS-97128", "BASCUS-97128"},
+    };
+    return kProfiles;
+}
+
+uint64_t discProfileHash(const std::string& serial, const std::string& saveId) {
+    uint64_t h = 1469598103934665603ull;
+    for (const unsigned char c : serial + "|" + saveId) {
+        h ^= c;
+        h *= 1099511628211ull;
+    }
+    return h ? h : 1ull;
+}
+
+const KnownDiscProfile* findKnownDiscProfile(const std::string& idOrHex) {
+    const std::string want = lower(trim(idOrHex));
+    if (want.empty())
+        return nullptr;
+    unsigned long long hash = 0;
+    const bool isHex = parseUint(want, ~0ULL, hash, 16);
+    for (const KnownDiscProfile& d : knownDiscProfiles())
+        if (want == d.id || (isHex && hash == discProfileHash(d.serial, d.saveId)))
+            return &d;
+    return nullptr;
 }
 
 bool isDiscCampaign(const std::string& id) {

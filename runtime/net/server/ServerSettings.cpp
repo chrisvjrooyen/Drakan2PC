@@ -71,6 +71,12 @@ void addComment(std::string& out, const std::string& text) {
 
 const std::vector<SettingInfo>& serverSettings() {
     static const std::vector<SettingInfo> kSettings = {
+        {"game-folder", "Game folder", "Game", K::Folder, A::Now, "",
+         "The folder of the Drakan PC game (the one with drakan.exe). Setup takes the disc image, the mods folder and "
+         "the player's map pack (mp_maps.ini) from it. The server never runs or reads the game itself."},
+        {"iso", "Disc image", "Game", K::File, A::Now, "",
+         "The game's disc image (.iso). Setup reads only its SYSTEM.CNF to tell which disc it is (PAL or USA) for "
+         "the required disc profile; the server never reads anything else on it."},
         {"port", "Port", "Network", K::Number, A::Restart, "47800",
          "UDP port. Players type the server's address and this port in Multiplayer > Join Game > Add Server (for "
          "example 192.168.1.20:47800). The game's LAN list finds servers on ports 47800 to 47809."},
@@ -158,14 +164,18 @@ const std::vector<SettingInfo>& serverSettings() {
          "server's own folder."},
         {"tick-rate", "Server ticks per second", "Admin", K::Number, A::Restart, "30",
          "How often the server updates the match, 1 to 240 (30 is plenty)."},
-        {"profile-hash", "Required disc profile", "Admin", K::Text, A::Now, "",
-         "Only accept players whose game was built from this disc profile (hex; empty = accept any)."},
+        {"profile-hash", "Required disc profile", "Admin", K::DiscProfile, A::Now, "",
+         "Only accept players whose game was built from this disc: pal, usa, or a profile hash in hex (empty or any = "
+         "accept every disc)."},
         {"mods-folder", "Mods folder", "Admin", K::Folder, A::Now, "mods",
          "The folder with the mod packs (zip files or folders) the server lists for required-mods and campaign. Only "
          "each pack's manifest is read."},
-        {"mods", "Mod packs shown", "Admin", K::Text, A::Now, "",
+        {"mods", "Mod packs shown", "Admin", K::ModList, A::Now, "",
          "Mod pack names shown in server lists, comma separated, so players know what to install (empty = the "
-         "required mod packs)."},
+         "required mod packs; at most 96 characters)."},
+        {"setup-done", "Setup finished", "Admin", K::Switch, A::Now, "no",
+         "no = the window and the console open the first-time setup (game folder, disc, mod and map packs) before the "
+         "server starts. Setup sets it to yes; DrakanServer --setup runs it again."},
     };
     return kSettings;
 }

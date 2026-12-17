@@ -62,7 +62,7 @@ if(NOT EMSCRIPTEN)
     # ModFolder reads only the manifest of each mod pack (drakan::hle's zip directory reader and manifest parser).
     drakan_component_require(hle)
     add_library(drakan_server_host STATIC server/ServerHost.cpp server/ServerSettings.cpp server/LocalAddresses.cpp
-                                          server/ModFolder.cpp server/SaveStore.cpp)
+                                          server/ModFolder.cpp server/SaveStore.cpp server/ServerSetup.cpp)
     target_include_directories(drakan_server_host PUBLIC server)
     target_link_libraries(drakan_server_host PUBLIC drakan_net drakan::common PRIVATE drakan::hle drakan::options)
     drakan_harden(drakan_server_host)

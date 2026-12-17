@@ -43,6 +43,22 @@ struct DedicatedServerConfig {
     std::vector<ServerModPack> modPacks;
 };
 
+// The game discs the PC port builds from (scripts/buildtool/regions.json, kept in step by
+// scripts/tests/test_server_disc_profiles.py). Players report profileHash(serial, saveId); `profile-hash` takes the id
+// ("pal"), "any" / empty, or the hash in hex.
+struct KnownDiscProfile {
+    const char* id;     // "pal", "usa"
+    const char* label;  // "PAL (Europe) SCES-500.06"
+    const char* boot;   // SYSTEM.CNF BOOT2 file name ("SCES_500.06")
+    const char* serial; // "SCES-50006"
+    const char* saveId; // "BESCES-50006"
+};
+const std::vector<KnownDiscProfile>& knownDiscProfiles();
+// FNV-1a 64 of "<serial>|<saveId>" (never 0): the hash the game sends in its hello (hle::mods::profileHash).
+uint64_t discProfileHash(const std::string& serial, const std::string& saveId);
+// The known disc with this id (any case) or hash; null when none.
+const KnownDiscProfile* findKnownDiscProfile(const std::string& idOrHex);
+
 // The campaign ids a co-op server accepts for the disc's own campaign.
 bool isDiscCampaign(const std::string& id);
 

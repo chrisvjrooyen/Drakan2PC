@@ -5,7 +5,9 @@
 // shows comes from ServerHost::snapshot() / logSince(). See docs/reference/netcode.md "Dedicated server".
 #include "ServerWindow.h"
 
+#include "ModFolder.h"
 #include "ServerHost.h"
+#include "ServerSetup.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -112,15 +114,33 @@ struct Window {
     char renameTo[64] = {};
     bool openRename = false, openDelete = false;
 
+    // first-time setup page (setup-done = no, --setup, or Settings > Run setup)
+    bool setup = false;
+    bool setupInit = false;
+    bool setupCancel = false; // opened from the Settings tab: Cancel goes back
+    SetupChoices setupC;
+    GameFolderInfo setupGame;
+    DiscInfo setupDisc;
+    std::string setupDiscFor, setupPacksFor;
+    bool setupPacksRead = false;
+    std::vector<net::ServerModPack> setupPacks;
+    std::string selectedMapPack;
+
     // closing
     bool askClose = false;
     bool closing = false;
 
-    // window self test (DRAKAN_SERVER_WINDOW_SELFTEST="kick=<name>;close=<seconds>"): drives the same actions as the
-    // buttons, for the dedicated server harness's screenshots.
+    // window self test (DRAKAN_SERVER_WINDOW_SELFTEST="kick=<name>;close=<seconds>", also tab=, focus=, map=, shot=,
+    // click= and setup): drives the same actions as the buttons, for the dedicated server harness's screenshots.
     std::string testKick, testTab, testFocus;
     double testKickAt = -1.0, testCloseAfter = -1.0, testStart = 0.0;
     std::vector<std::pair<double, std::string>> testShots; // "shot=<seconds>@<file.png>": the window's own picture
+    struct TestClick {
+        double at;
+        float x, y;
+        int phase = 0; // 0 waiting, 1 pressed
+    };
+    std::vector<TestClick> testClicks; // "click=<seconds>@<x>,<y>": a left click at that pixel
 
     explicit Window(ServerHost& h) : host(h) {}
 
@@ -375,6 +395,7 @@ void browse(Window& w, Picker::Kind kind, const std::string& command, const wcha
 }
 
 std::string quoteArg(const std::string& s);
+void setupPicked(Window& w, const std::string& field, const std::vector<std::string>& paths);
 
 // Called every frame: posts the command of a finished picker.
 void collectPicker(Window& w) {
@@ -396,6 +417,13 @@ void collectPicker(Window& w) {
     std::string list;
     for (const std::string& p : paths)
         list += (list.empty() ? "" : ", ") + tidyPath(p, w.snap.workDir);
+    if (!command.empty() && command[0] == '@') { // a setup page field, not a console command
+        std::vector<std::string> tidy;
+        for (const std::string& p : paths)
+            tidy.push_back(tidyPath(p, w.snap.workDir));
+        setupPicked(w, command.substr(1), tidy);
+        return;
+    }
     const size_t at = command.find("{}");
     w.post(at == std::string::npos ? command + " " + quoteArg(list)
                                    : command.substr(0, at) + quoteArg(list) + command.substr(at + 2));
@@ -510,6 +538,139 @@ std::vector<std::string> levelOptions(const HostSnapshot& s, const std::string& 
             out.push_back(m.name);
     }
     return out;
+}
+
+// ---- disc profile and mod pack pickers ---------------------------------------------------------------------------
+
+std::string lowerText(std::string s) {
+    for (char& c : s)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string joinComma(const std::vector<std::string>& v) {
+    std::string out;
+    for (const std::string& s : v)
+        out += (out.empty() ? "" : ", ") + s;
+    return out;
+}
+
+// The required disc profile as a dropdown: any disc, every disc the port knows, or the custom hash already set.
+bool discProfileCombo(const char* id, std::string& v) {
+    const std::string l = lowerText(v);
+    const net::KnownDiscProfile* cur = net::findKnownDiscProfile(v);
+    const bool any = l.empty() || l == "any";
+    const std::string preview = any   ? std::string("Any disc (every player may join)")
+                                : cur ? std::string(cur->label)
+                                      : "Custom profile hash " + v;
+    bool changed = false;
+    if (ImGui::BeginCombo(id, preview.c_str())) {
+        if (ImGui::Selectable("Any disc (every player may join)", any)) {
+            v.clear();
+            changed = true;
+        }
+        tooltip("Players with a game built from any disc may join.");
+        for (const net::KnownDiscProfile& d : net::knownDiscProfiles()) {
+            if (ImGui::Selectable(d.label, cur == &d && !any)) {
+                v = d.id;
+                changed = true;
+            }
+            tooltip("Only players whose game was built from this disc may join; others are told which disc the "
+                    "server needs.");
+        }
+        if (!any && !cur)
+            ImGui::Selectable(preview.c_str(), true);
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+struct PackItem {
+    std::string id, name, description, campaign, error, file;
+};
+
+std::vector<PackItem> packItems(const HostSnapshot& s) {
+    std::vector<PackItem> out;
+    for (const auto& m : s.modPacks)
+        out.push_back({m.id, m.name.empty() ? m.id : m.name, m.description, m.campaign, m.error, m.file});
+    return out;
+}
+
+std::vector<PackItem> packItems(const std::vector<net::ServerModPack>& packs) {
+    std::vector<PackItem> out;
+    for (const auto& m : packs)
+        out.push_back({m.id, m.name.empty() ? m.id : m.name, m.description, m.campaign, m.error, m.file});
+    return out;
+}
+
+// A dropdown of the mod packs with a tick box each: `chosen` holds their ids (`byName` false) or names.
+bool packListCombo(const char* id, std::vector<std::string>& chosen, const std::vector<PackItem>& packs, bool byName,
+                   const char* emptyText) {
+    const auto has = [&](const std::string& key) {
+        return std::any_of(chosen.begin(), chosen.end(), [&](const std::string& c) { return sameText(c, key); });
+    };
+    std::vector<std::string> shown;
+    for (const std::string& c : chosen) {
+        std::string label = c;
+        for (const PackItem& p : packs)
+            if (p.error.empty() && sameText(byName ? p.name : p.id, c))
+                label = p.name;
+        shown.push_back(label);
+    }
+    const std::string preview = chosen.empty() ? std::string(emptyText) : joinComma(shown);
+    bool changed = false;
+    if (ImGui::BeginCombo(id, preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+        bool any = false;
+        for (const PackItem& p : packs) {
+            if (!p.error.empty())
+                continue;
+            any = true;
+            const std::string key = byName ? p.name : p.id;
+            bool on = has(key);
+            ImGui::PushID(p.file.c_str());
+            if (ImGui::Checkbox(p.name.c_str(), &on)) {
+                if (on)
+                    chosen.push_back(key);
+                else
+                    chosen.erase(std::remove_if(chosen.begin(), chosen.end(),
+                                                [&](const std::string& c) { return sameText(c, key); }),
+                                 chosen.end());
+                changed = true;
+            }
+            std::string tip = "id: " + p.id;
+            if (!p.campaign.empty())
+                tip += "\nco-op campaign: " + p.campaign;
+            if (!p.description.empty())
+                tip += "\n\n" + p.description;
+            tooltip(tip.c_str());
+            ImGui::SameLine();
+            ImGui::TextColored(kMuted, "%s", p.id.c_str());
+            ImGui::PopID();
+        }
+        // Entries that name no pack of the folder (typed by hand, or a pack since removed) can still be cleared.
+        for (size_t i = 0; i < chosen.size(); ++i) {
+            const bool known = std::any_of(packs.begin(), packs.end(), [&](const PackItem& p) {
+                return p.error.empty() && sameText(byName ? p.name : p.id, chosen[i]);
+            });
+            if (known)
+                continue;
+            bool on = true;
+            ImGui::PushID(static_cast<int>(i));
+            if (ImGui::Checkbox(chosen[i].c_str(), &on) && !on) {
+                chosen.erase(chosen.begin() + static_cast<std::ptrdiff_t>(i));
+                changed = true;
+                ImGui::PopID();
+                break;
+            }
+            ImGui::SameLine();
+            ImGui::TextColored(kAmber, "not in the mods folder");
+            ImGui::PopID();
+        }
+        if (!any && chosen.empty())
+            ImGui::TextColored(kMuted, "No mod packs in the mods folder.");
+        ImGui::EndCombo();
+    }
+    return changed;
 }
 
 // ---- style -----------------------------------------------------------------------------------------------------
@@ -1372,10 +1533,13 @@ void drawMods(Window& w) {
         w.post("mods rescan");
     ImGui::PushTextWrapPos(0);
     ImGui::TextColored(kMuted, "Tick Required for the packs every player must have turned on; a player without one is "
-                               "refused with a message naming it. The server only reads each pack's description "
-                               "(its manifest), never anything else inside it. Applies at once to new players.");
+                               "refused with a message naming it. Tick Shown for the packs the server list names, so "
+                               "players know what to install (none ticked = the required ones). The server only reads "
+                               "each pack's description (its manifest), never anything else inside it. Applies at "
+                               "once to new players.");
     ImGui::PopTextWrapPos();
     const std::vector<std::string> required = splitCommas(settingValue(s, "required-mods"));
+    const std::vector<std::string> shownMods = splitCommas(settingValue(s, "mods"));
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_BordersOuter |
                                   ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY;
     if (s.modPacks.empty()) {
@@ -1384,9 +1548,10 @@ void drawMods(Window& w) {
                            "No mod packs in this folder. Put mod pack zip files or folders there, then Rescan.");
         return;
     }
-    if (ImGui::BeginTable("mods", 5, flags, ImVec2(0, 0))) {
+    if (ImGui::BeginTable("mods", 6, flags, ImVec2(0, 0))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Required", ImGuiTableColumnFlags_WidthFixed, 80 * w.scale);
+        ImGui::TableSetupColumn("Shown", ImGuiTableColumnFlags_WidthFixed, 70 * w.scale);
         ImGui::TableSetupColumn("Mod pack", ImGuiTableColumnFlags_WidthStretch, 2.2f);
         ImGui::TableSetupColumn("Version", ImGuiTableColumnFlags_WidthStretch, 0.7f);
         ImGui::TableSetupColumn("Campaign", ImGuiTableColumnFlags_WidthStretch, 1.2f);
@@ -1407,6 +1572,23 @@ void drawMods(Window& w) {
                 ImGui::EndDisabled();
                 if (byCampaign)
                     tooltip("Required by the chosen co-op campaign.");
+            }
+            ImGui::TableNextColumn();
+            if (m.error.empty()) {
+                const std::string label = m.name.empty() ? m.id : m.name;
+                bool shown = std::any_of(shownMods.begin(), shownMods.end(),
+                                         [&](const std::string& n) { return sameText(n, label); });
+                if (ImGui::Checkbox("##shown", &shown)) {
+                    std::vector<std::string> next = shownMods;
+                    if (shown)
+                        next.push_back(label);
+                    else
+                        next.erase(std::remove_if(next.begin(), next.end(),
+                                                  [&](const std::string& n) { return sameText(n, label); }),
+                                   next.end());
+                    w.post("set mods " + quoteArg(joinComma(next)));
+                }
+                tooltip("Name this pack in the server list (the mods setting, at most 96 characters).");
             }
             ImGui::TableNextColumn();
             ImGui::PushFont(w.fonts.bold);
@@ -1480,6 +1662,15 @@ void drawSettings(Window& w) {
     if (button("Load from...", !g_picker.busy, "Read the settings from another file and apply them.",
                ImVec2(120 * w.scale, 0)))
         browse(w, Picker::Kind::OpenFile, "load {}", L"Load server settings", {{L"Server settings (*.ini)", L"*.ini"}});
+    ImGui::SameLine();
+    if (button("Run setup...", !g_picker.busy,
+               "The first-time setup again: game folder, disc, mod packs, map packs and the basics. The server keeps "
+               "running until you finish it.",
+               ImVec2(120 * w.scale, 0))) {
+        w.setup = true;
+        w.setupInit = false;
+        w.setupCancel = true;
+    }
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(s.unsaved ? kAmber : kMuted, "%s%s", s.configPath.empty() ? "server.ini" : s.configPath.c_str(),
@@ -1596,6 +1787,9 @@ void drawSettings(Window& w) {
                     else if (key == "maps")
                         browse(w, Picker::Kind::OpenFiles, set, L"Map pack files", {{L"Map packs (*.ini)", L"*.ini"}},
                                L"", start);
+                    else if (key == "iso")
+                        browse(w, Picker::Kind::OpenFile, set, L"The game's disc image",
+                               {{L"Disc images (*.iso)", L"*.iso"}, {L"All files", L"*.*"}}, L"", start);
                     else
                         browse(w, Picker::Kind::SaveFile, set, L"Command file",
                                {{L"Text files (*.txt)", L"*.txt"}, {L"All files", L"*.*"}}, L"txt", start);
@@ -1617,14 +1811,22 @@ void drawSettings(Window& w) {
                 }
                 break;
             }
+            case SettingKind::DiscProfile:
+                discProfileCombo("##v", v);
+                break;
+            case SettingKind::ModList: {
+                const bool byName = std::string(info.key) == "mods";
+                std::vector<std::string> chosen = splitCommas(v);
+                if (packListCombo("##v", chosen, packItems(s), byName,
+                                  byName ? "the required packs" : "none (players need no mod pack)"))
+                    v = joinComma(chosen);
+                break;
+            }
             case SettingKind::MapList:
             case SettingKind::CharacterList:
-            case SettingKind::ModList:
                 if (ImGui::InputTextWithHint("##v",
                                              info.kind == SettingKind::MapList ? "every map (the Maps tab edits it)"
-                                             : info.kind == SettingKind::CharacterList
-                                                 ? "all (the Co-op tab ticks them)"
-                                                 : "none (the Mods tab ticks them)",
+                                                                               : "all (the Co-op tab ticks them)",
                                              buf, sizeof buf))
                     v = buf;
                 break;
@@ -1860,6 +2062,300 @@ void drawPopups(Window& w) {
     }
 }
 
+// ---- first-time setup page -------------------------------------------------------------------------------------
+// Shown instead of the tabs while setup-done is no (the server has not been started), with --setup, or from Settings >
+// Run setup. Finishing posts the answers as `set` lines, then `save` (and `server start`).
+
+void setupPicked(Window& w, const std::string& field, const std::vector<std::string>& paths) {
+    if (paths.empty())
+        return;
+    SetupChoices& c = w.setupC;
+    if (field == "game")
+        c.gameFolder = paths.front();
+    else if (field == "iso")
+        c.iso = paths.front();
+    else if (field == "mods")
+        c.modsFolder = paths.front();
+    else if (field == "maps")
+        for (const std::string& f : paths)
+            if (std::find(c.mapPacks.begin(), c.mapPacks.end(), f) == c.mapPacks.end())
+                c.mapPacks.push_back(f);
+}
+
+bool inputString(const char* id, std::string& v, const char* hint, float width, ImGuiInputTextFlags flags = 0) {
+    char buf[512];
+    std::snprintf(buf, sizeof buf, "%s", v.c_str());
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::InputTextWithHint(id, hint, buf, sizeof buf, flags)) {
+        v = buf;
+        return true;
+    }
+    return false;
+}
+
+void setupLabel(const char* label, float labelW) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(kCream, "%s", label);
+    ImGui::SameLine(labelW);
+}
+
+void setupStatus(bool ok, const std::string& text) {
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(ok ? kGreen : kAmber, "%s", text.c_str());
+    ImGui::PopTextWrapPos();
+}
+
+void initSetup(Window& w) {
+    ServerSettings current;
+    std::string error;
+    for (const auto& [key, value] : w.snap.settings)
+        current.set(key, value, error);
+    w.setupC = setupDefaults(current);
+    w.setupGame = w.setupC.gameFolder.empty() ? GameFolderInfo{} : scanGameFolder(w.setupC.gameFolder);
+    w.setupDisc = w.setupC.iso.empty() ? DiscInfo{} : detectDisc(w.setupC.iso);
+    w.setupDiscFor = w.setupC.iso;
+    w.setupPacksRead = false;
+    w.setupInit = true;
+}
+
+void drawSetup(Window& w) {
+    if (!w.setupInit) {
+        if (w.snap.settings.empty())
+            return; // the first snapshot is not there yet
+        initSetup(w);
+    }
+    SetupChoices& c = w.setupC;
+    const float pad = 14 * w.scale;
+
+    ImGui::BeginChild("setupHeader", ImVec2(0, 84 * w.scale), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
+    ImGui::SetCursorPos(ImVec2(pad, 8 * w.scale));
+    ImGui::BeginGroup();
+    ImGui::PushFont(w.fonts.title);
+    ImGui::TextColored(kGold, "Drakan Server");
+    ImGui::PopFont();
+    ImGui::TextColored(kMuted, w.setupCancel ? "Setup" : "First-time setup");
+    ImGui::EndGroup();
+    ImGui::SameLine(0, 36 * w.scale);
+    ImGui::BeginGroup();
+    ImGui::Dummy(ImVec2(0, 4 * w.scale));
+    ImGui::PushFont(w.fonts.big);
+    ImGui::TextColored(kCream, "%s", w.snap.listening ? "The server is running" : "The server has not started");
+    ImGui::PopFont();
+    ImGui::TextColored(kMuted, "%s",
+                       w.snap.listening
+                           ? "Finish applies the answers; a new port needs a restart."
+                           : "Choose where the game and its packs are; the server starts when you finish.");
+    ImGui::EndGroup();
+    ImGui::EndChild();
+
+    const float footerH = ImGui::GetFrameHeightWithSpacing() + 14 * w.scale;
+    ImGui::BeginChild("setupBody", ImVec2(0, -footerH), ImGuiChildFlags_Borders);
+    const float labelW = 230 * w.scale;
+    const float browseW = 100 * w.scale;
+    const float fieldW = std::min(
+        ImGui::GetContentRegionAvail().x - labelW - browseW - 2 * ImGui::GetStyle().ItemSpacing.x - pad, 640 * w.scale);
+    const auto browseButton = [&](const char* id, Picker::Kind kind, const char* field, const wchar_t* title,
+                                  std::vector<COMDLG_FILTERSPEC> filters, const std::string& startIn) {
+        ImGui::SameLine();
+        ImGui::PushID(id);
+        if (button("Browse...", !g_picker.busy, nullptr, ImVec2(browseW, 0)))
+            browse(w, kind, std::string("@") + field, title, std::move(filters), L"", startIn);
+        ImGui::PopID();
+    };
+    const auto folderOf = [](const std::string& path) {
+        return path.empty() ? std::string() : common::utf8FromPath(common::pathFromUtf8(path).parent_path());
+    };
+
+    // 1. Game folder
+    heading(w, "1   The game");
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(kMuted,
+                       "The Drakan PC folder you start the game from (the one with drakan.exe). The server takes "
+                       "the disc image, the mods folder and your own map pack from it. It never runs or reads "
+                       "the game itself. Optional: skip it and choose each one below.");
+    ImGui::PopTextWrapPos();
+    setupLabel("Game folder", labelW);
+    const std::string gameBefore = c.gameFolder;
+    inputString("##game", c.gameFolder, "(none)", fieldW);
+    browseButton("game", Picker::Kind::Folder, "game", L"The Drakan PC game folder", {}, c.gameFolder);
+    if (c.gameFolder != gameBefore) {
+        w.setupGame = c.gameFolder.empty() ? GameFolderInfo{} : scanGameFolder(c.gameFolder);
+        applyGameFolder(c, w.setupGame, true);
+    }
+    if (!c.gameFolder.empty()) {
+        ImGui::SetCursorPosX(labelW);
+        if (w.setupGame.found)
+            setupStatus(true, "Found: disc image " + (w.setupGame.iso.empty() ? "(none)" : w.setupGame.iso) +
+                                  ";  mods folder " +
+                                  (w.setupGame.modsFolder.empty() ? "(none)" : w.setupGame.modsFolder) +
+                                  ";  map pack " + (w.setupGame.mapPack.empty() ? "(none)" : w.setupGame.mapPack));
+        else
+            setupStatus(false, w.setupGame.error);
+    }
+    ImGui::Dummy(ImVec2(0, 8 * w.scale));
+
+    // 2. Disc
+    heading(w, "2   The disc");
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(kMuted, "The game's disc image. Only its SYSTEM.CNF is read, to tell which disc it is. Players "
+                               "whose game was built from another disc can be refused.");
+    ImGui::PopTextWrapPos();
+    setupLabel("Disc image", labelW);
+    inputString("##iso", c.iso, "(none)", fieldW);
+    browseButton("iso", Picker::Kind::OpenFile, "iso", L"The game's disc image",
+                 {{L"Disc images (*.iso)", L"*.iso"}, {L"All files", L"*.*"}}, folderOf(c.iso));
+    if (c.iso != w.setupDiscFor) {
+        w.setupDiscFor = c.iso;
+        w.setupDisc = c.iso.empty() ? DiscInfo{} : detectDisc(c.iso);
+        if (w.setupDisc.profile)
+            c.profile = w.setupDisc.profile->id;
+    }
+    if (!c.iso.empty()) {
+        ImGui::SetCursorPosX(labelW);
+        if (w.setupDisc.profile)
+            setupStatus(true, std::string("This is the ") + w.setupDisc.profile->label + " disc.");
+        else
+            setupStatus(false, w.setupDisc.error);
+    }
+    setupLabel("Required disc profile", labelW);
+    ImGui::SetNextItemWidth(fieldW);
+    discProfileCombo("##profile", c.profile);
+    ImGui::Dummy(ImVec2(0, 8 * w.scale));
+
+    // 3. Mod packs
+    heading(w, "3   Mod packs");
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(kMuted, "The server reads only each pack's description (its manifest). Required packs must be "
+                               "turned on by every player; the shown ones are named in the server list.");
+    ImGui::PopTextWrapPos();
+    setupLabel("Mods folder", labelW);
+    inputString("##mods", c.modsFolder, "mods", fieldW);
+    browseButton("mods", Picker::Kind::Folder, "mods", L"The mods folder", {}, c.modsFolder);
+    ImGui::SameLine();
+    if (button("Rescan", true, "Read the mods folder again (after adding or removing packs)."))
+        w.setupPacksRead = false;
+    const std::string modsFolder = c.modsFolder.empty() ? "mods" : c.modsFolder;
+    if (!w.setupPacksRead || w.setupPacksFor != modsFolder) {
+        w.setupPacks = scanModFolder(modsFolder);
+        w.setupPacksFor = modsFolder;
+        w.setupPacksRead = true;
+    }
+    const std::vector<PackItem> packs = packItems(w.setupPacks);
+    size_t readable = 0;
+    for (const PackItem& p : packs)
+        readable += p.error.empty() ? 1 : 0;
+    ImGui::SetCursorPosX(labelW);
+    if (readable == 0)
+        setupStatus(false, "No mod packs in this folder.");
+    else
+        ImGui::TextColored(kMuted, "%zu mod pack(s) in this folder.", readable);
+    setupLabel("Required mod packs", labelW);
+    ImGui::SetNextItemWidth(fieldW);
+    packListCombo("##required", c.requiredMods, packs, false, "none (players need no mod pack)");
+    setupLabel("Mod packs shown", labelW);
+    ImGui::SetNextItemWidth(fieldW);
+    packListCombo("##shown", c.shownMods, packs, true, "the required packs");
+    if (!w.setupGame.enabledMods.empty()) {
+        ImGui::SetCursorPosX(labelW);
+        ImGui::TextColored(kMuted, "Turned on in your game: %s", joinComma(w.setupGame.enabledMods).c_str());
+    }
+    ImGui::Dummy(ImVec2(0, 8 * w.scale));
+
+    // 4. Map packs
+    heading(w, "4   Map packs");
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextColored(kMuted, "Extra multiplayer maps and game modes: files in the mp_maps.ini format. The built-in "
+                               "maps are always there.");
+    ImGui::PopTextWrapPos();
+    setupLabel("Map pack files", labelW);
+    ImGui::BeginGroup();
+    if (ImGui::BeginListBox("##maps", ImVec2(fieldW, 4.5f * ImGui::GetTextLineHeightWithSpacing()))) {
+        if (c.mapPacks.empty())
+            ImGui::TextColored(kMuted, "None: only the built-in maps.");
+        for (const std::string& f : c.mapPacks)
+            if (ImGui::Selectable(f.c_str(), f == w.selectedMapPack))
+                w.selectedMapPack = f;
+        ImGui::EndListBox();
+    }
+    ImGui::EndGroup();
+    ImGui::SameLine();
+    ImGui::BeginGroup();
+    if (button("Add...", !g_picker.busy, "Add map pack files.", ImVec2(browseW, 0)))
+        browse(w, Picker::Kind::OpenFiles, "@maps", L"Map pack files", {{L"Map packs (*.ini)", L"*.ini"}}, L"",
+               c.gameFolder);
+    const bool picked = std::find(c.mapPacks.begin(), c.mapPacks.end(), w.selectedMapPack) != c.mapPacks.end();
+    if (button("Remove", picked, "Remove the selected file from the list.", ImVec2(browseW, 0))) {
+        c.mapPacks.erase(std::remove(c.mapPacks.begin(), c.mapPacks.end(), w.selectedMapPack), c.mapPacks.end());
+        w.selectedMapPack.clear();
+    }
+    ImGui::EndGroup();
+    ImGui::Dummy(ImVec2(0, 8 * w.scale));
+
+    // 5. The server
+    heading(w, "5   The server");
+    setupLabel("Server name", labelW);
+    inputString("##name", c.name, "Drakan Server", fieldW);
+    setupLabel("UDP port", labelW);
+    inputString("##port", c.port, "47800", fieldW, ImGuiInputTextFlags_CharsDecimal);
+    setupLabel("Game type", labelW);
+    {
+        static const char* const kIds[] = {"coop", "dm", "tdm"};
+        static const char* const kNames[] = {"Co-op campaign", "Deathmatch", "Team deathmatch"};
+        const char* cur = c.mode.empty() ? kNames[1] : c.mode.c_str();
+        for (int i = 0; i < 3; ++i)
+            if (c.mode == kIds[i])
+                cur = kNames[i];
+        ImGui::SetNextItemWidth(fieldW);
+        if (ImGui::BeginCombo("##mode", cur)) {
+            for (int i = 0; i < 3; ++i)
+                if (ImGui::Selectable(kNames[i], c.mode == kIds[i]))
+                    c.mode = kIds[i];
+            ImGui::EndCombo();
+        }
+    }
+    setupLabel("Password", labelW);
+    inputString("##password", c.password, "open to everybody", fieldW - 90 * w.scale,
+                w.showPassword ? 0 : ImGuiInputTextFlags_Password);
+    ImGui::SameLine();
+    ImGui::Checkbox("Show", &w.showPassword);
+    ImGui::EndChild();
+
+    // Footer
+    ImGui::Dummy(ImVec2(0, 4 * w.scale));
+    const auto finish = [&](bool start) {
+        for (const auto& [key, value] : setupSettings(c))
+            w.post("set " + key + " " + quoteArg(value));
+        w.post("save");
+        if (start && !w.snap.listening)
+            w.post("server start");
+        w.setup = false;
+        w.setupInit = false;
+    };
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.34f, 0.14f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.46f, 0.18f, 1.0f));
+    if (ImGui::Button(w.snap.listening ? "Finish" : "Finish and start the server", ImVec2(250 * w.scale, 0)))
+        finish(true);
+    ImGui::PopStyleColor(2);
+    tooltip("Saves the answers to the settings file and opens the server.");
+    if (!w.snap.listening) {
+        ImGui::SameLine();
+        if (ImGui::Button("Finish without starting", ImVec2(210 * w.scale, 0)))
+            finish(false);
+        tooltip("Saves the answers; Start in the window opens the server later.");
+    }
+    if (w.setupCancel) {
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(120 * w.scale, 0))) {
+            w.setup = false;
+            w.setupInit = false;
+        }
+    }
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(kMuted, "Saved to %s. Settings > Run setup opens this again.",
+                       w.snap.configPath.empty() ? "server.ini" : w.snap.configPath.c_str());
+}
+
 void selfTest(Window& w) {
     if (!w.testKick.empty() && w.testKickAt < 0) {
         for (const PlayerRow& p : w.snap.players)
@@ -1885,6 +2381,16 @@ void drawFrame(Window& w) {
     ImGui::Begin("Drakan Server", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoBringToFrontOnFocus);
+    if (w.setup) {
+        const float logH = std::max(120 * w.scale, ImGui::GetContentRegionAvail().y * 0.18f);
+        ImGui::BeginChild("setupPage", ImVec2(0, -logH - ImGui::GetStyle().ItemSpacing.y), ImGuiChildFlags_None);
+        drawSetup(w);
+        ImGui::EndChild();
+        drawConsole(w, logH);
+        drawPopups(w);
+        ImGui::End();
+        return;
+    }
     drawHeader(w);
     ImGui::Dummy(ImVec2(0, 2 * w.scale));
     const float consoleH = std::max(180 * w.scale, ImGui::GetContentRegionAvail().y * 0.36f);
@@ -2103,8 +2609,9 @@ bool pngName(const std::string& item) {
 }
 } // namespace
 
-int runServerWindow(ServerHost& host) {
+int runServerWindow(ServerHost& host, bool setup) {
     Window w(host);
+    w.setup = setup;
     g_window = &w;
     if (const char* t = std::getenv("DRAKAN_SERVER_WINDOW_SELFTEST")) {
         const std::string spec = t;
@@ -2122,6 +2629,14 @@ int runServerWindow(ServerHost& host) {
                 w.testFocus = item.substr(6);
             else if (item.rfind("map=", 0) == 0)
                 w.selectedMap = item.substr(4);
+            else if (item.rfind("click=", 0) == 0 && item.find('@') != std::string::npos) {
+                const std::string at = item.substr(item.find('@') + 1);
+                const size_t comma = at.find(',');
+                if (comma != std::string::npos)
+                    w.testClicks.push_back({std::atof(item.c_str() + 6), static_cast<float>(std::atof(at.c_str())),
+                                            static_cast<float>(std::atof(at.c_str() + comma + 1))});
+            } else if (item == "setup")
+                w.setup = true;
             else if (item.rfind("close=", 0) == 0)
                 w.testCloseAfter = std::atof(item.c_str() + 6);
             pos = end + 1;
@@ -2203,6 +2718,13 @@ int runServerWindow(ServerHost& host) {
             g_swap->ResizeBuffers(0, g_resizeW, g_resizeH, DXGI_FORMAT_UNKNOWN, 0);
             g_resizeW = g_resizeH = 0;
             createTarget();
+        }
+        if (!w.testClicks.empty() && ImGui::GetTime() - w.testStart >= w.testClicks.front().at) {
+            Window::TestClick& c = w.testClicks.front();
+            io.AddMousePosEvent(c.x, c.y);
+            io.AddMouseButtonEvent(0, c.phase == 0);
+            if (++c.phase == 2)
+                w.testClicks.erase(w.testClicks.begin());
         }
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();

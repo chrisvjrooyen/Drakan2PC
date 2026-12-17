@@ -134,6 +134,9 @@ public:
     bool loadSettingsFile(const std::string& path, std::vector<std::string>& errors);
     void setConfigPath(const std::string& path) { configPath_ = path; }
     ServerSettings& settings() { return settings_; }
+    // After settings() was changed directly (the console setup): reads the maps files and the mods folder again.
+    void settingsChanged() { refreshCatalog(); }
+    const std::string& configPath() const { return configPath_; }
     // Log lines also go to stdout (console and headless); the window turns this off when it has no console.
     void setEchoToStdout(bool on) { echo_ = on; }
     // Tests: a transport other than UDP (loopback) and a fixed clock.

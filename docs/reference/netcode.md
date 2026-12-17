@@ -121,6 +121,20 @@ the command line on top. In the file, `#` / `;` start a comment line, `[sections
 default, double quotes keep spaces at the ends of a value, and a bad line is reported as `file:line:` and stops the
 server. The shipped `runtime/net/server/server.ini` lists every key with a comment; `net_server_config_test` loads it.
 
+**First-time setup** (2026-12-17, `server/ServerSetup.{h,cpp}`). While `setup-done` is not yes (the shipped
+`server.ini` says no) or with `--setup`, the window opens on a setup page and an interactive console (stdin is a
+terminal) asks the same five steps; the server is not started until it is done. Steps: the game folder
+(`scanGameFolder`: drakan.exe or drakan.ini there; the disc image from drakan.ini `iso` or a `Drakan*.iso` beside it or
+in a parent; `<folder>/mods`; `<folder>/mp_maps.ini`; the packs on in `mods/mods.ini`), the disc image (`detectDisc`
+opens it with `hle::IsoFs` and reads only SYSTEM.CNF BOOT2), the required disc profile (dropdown: any, or a
+`net::knownDiscProfiles()` entry, kept in step with `scripts/buildtool/regions.json` by
+`scripts/tests/test_server_disc_profiles.py`), the mods folder with tick-box dropdowns for `required-mods` (ids) and
+`mods` (names), map pack files, then name, port, game type and password. `setupSettings()` turns the answers into
+`set` lines (the window posts them, then `save` and `server start`); the console applies them and saves before the
+start. `--no-config`, `--headless` and piped stdin never run it (a service or the harness starts as configured; the log
+says setup was never run). `profile-hash` takes `pal` / `usa` / `any` as well as a hex hash; `game-folder`, `iso` and
+`setup-done` are setup-only keys the match never reads.
+
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `port` | 47800 (`DRAKAN_MP_PORT`) | UDP port. The LAN list probes 47800..47809 |

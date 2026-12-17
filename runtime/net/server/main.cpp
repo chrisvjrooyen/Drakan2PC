@@ -9,6 +9,7 @@
 //   headless  no window and no prompt (--headless): services and scheduled tasks; stdin commands still work when there
 //             is one, and `command-file` takes commands from a file
 #include "ServerHost.h"
+#include "ServerSetup.h"
 #include "ServerWindow.h"
 
 #include "common/Path.h"
@@ -28,7 +29,10 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <io.h>
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace {
@@ -93,6 +97,15 @@ bool ownsConsole() {
 
 #endif
 
+// A person types into stdin (not a pipe or a file): only then can the console ask the setup's questions.
+bool stdinIsTerminal() {
+#ifdef _WIN32
+    return _isatty(_fileno(stdin)) != 0;
+#else
+    return isatty(fileno(stdin)) != 0;
+#endif
+}
+
 void usage() {
     std::puts(
         "usage: DrakanServer [--window | --console | --headless] [options]\n"
@@ -104,6 +117,8 @@ void usage() {
         "  --console         the text console in this terminal (the default on Linux and with piped input)\n"
         "  --headless        no window and no prompt, for services and scheduled tasks; commands still come from\n"
         "                    piped input and from the command-file setting\n"
+        "  --setup           run the first-time setup again (game folder, disc, mod and map packs) before\n"
+        "                    the server starts; it also runs while server.ini has setup-done = no\n"
         "Settings:\n"
         "  --config FILE     read this settings file instead of server.ini\n"
         "  --no-config       read no settings file\n"
@@ -134,7 +149,10 @@ void usage() {
         "  --status-sec N    print the player table every N seconds (default 0 = off)\n"
         "  --command-file FILE  run console commands written to FILE (for a server without a console)\n"
         "  --tick-rate HZ    server ticks per second (default 30)\n"
-        "  --profile-hash H  require this disc profile hash (hex, default accept any)\n"
+        "  --profile-hash H  require this disc: pal, usa or a profile hash in hex (default any)\n"
+        "  --game-folder DIR the Drakan PC game folder setup reads (disc image, mods folder, map pack)\n"
+        "  --iso FILE        the disc image setup reads the disc profile from (only SYSTEM.CNF)\n"
+        "  --setup-done yes|no  no = run the first-time setup before the server starts\n"
         "  --mods LIST       mod pack names shown in server lists (comma separated)\n"
         "  --campaign ID     co-op: a campaign pack's id (default the disc's campaign)\n"
         "  --map-rotation LIST  the maps that may be played, in order (comma separated)\n"
@@ -186,7 +204,7 @@ int main(int argc, char** argv) {
 
     std::vector<std::pair<std::string, std::string>> cli;
     std::string configPath;
-    bool noConfig = false;
+    bool noConfig = false, forceSetup = false;
     Ui ui = Ui::Default;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -204,6 +222,10 @@ int main(int argc, char** argv) {
         }
         if (a == "--headless") {
             ui = Ui::Headless;
+            continue;
+        }
+        if (a == "--setup") {
+            forceSetup = true;
             continue;
         }
         if (a.size() < 3 || a.compare(0, 2, "--") != 0) {
@@ -271,8 +293,8 @@ int main(int argc, char** argv) {
             } else {
                 host.log(LogLine::Info, "drakan_server: settings from " + drakan::common::utf8FromPath(path));
             }
-        } else if (ui == Ui::Window) {
-            // Save writes a server.ini next to the server.
+        } else if (ui == Ui::Window || ui == Ui::Console) {
+            // Save (and the setup) writes a server.ini next to the server.
             const std::filesystem::path beside =
                 argc > 0 ? std::filesystem::path(argv[0]).parent_path() / "server.ini" : "server.ini";
             host.setConfigPath(drakan::common::utf8FromPath(beside));
@@ -298,12 +320,31 @@ int main(int argc, char** argv) {
     SetConsoleCtrlHandler(onConsoleEvent, TRUE);
 #endif
 
+    // First-time setup (setup-done = no, or --setup): the window shows its setup page and the console asks its
+    // questions; the server starts only once it is done. Not with --no-config (scripts, tests) or without a person at
+    // the console (piped input, --headless: a service starts as configured).
+    const bool wantSetup = !noConfig && (forceSetup || setupNeeded(host.settings()));
+    if (wantSetup && ui == Ui::Console && stdinIsTerminal()) {
+        if (!runConsoleSetup(host.settings(), std::cin, std::cout)) {
+            std::puts("\nSetup was not finished; nothing was saved and the server did not start.");
+            return 0;
+        }
+        host.settingsChanged();
+        host.execute("save");
+    } else if (wantSetup && ui != Ui::Window) {
+        host.log(LogLine::Info, "drakan_server: setup was never run (setup-done = no); starting with the settings as "
+                                "they are. Run DrakanServer --setup in a terminal or the window to choose the game "
+                                "folder, disc and packs.");
+    }
+
     if (ui == Ui::Window) {
-        if (settingsOk)
+        if (wantSetup)
+            host.log(LogLine::Info, "first-time setup: choose the game folder, disc and packs, then Finish");
+        else if (settingsOk)
             host.startServer();
         else
             host.log(LogLine::Error, "fix the settings and press Start");
-        const int code = runServerWindow(host);
+        const int code = runServerWindow(host, wantSetup);
         g_finished = true;
         return code;
     }

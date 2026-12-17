@@ -1,20 +1,40 @@
 DrakanServer: dedicated server for Drakan PC multiplayer
 ========================================================
 
-DrakanServer runs a co-op campaign or a deathmatch session that stays up while players come and go. It needs no
-disc image and no game files: it only keeps the match state and passes the players' moves between them. Players
+DrakanServer runs a co-op campaign or a deathmatch session that stays up while players come and go. It never runs
+the game or reads the disc's content: it only keeps the match state and passes the players' moves between them. The
+first-time setup only looks at the game folder (for the disc image, mods folder and map pack) and reads the disc
+image's SYSTEM.CNF to tell which disc players need. Players
 join it from the game with Multiplayer > Join Game, the same way they join a friend's game. Windows and Linux
 players join either the Windows or the Linux server: the network protocol is the same.
 
 Quick start (Windows)
 ---------------------
-1. Unzip this folder anywhere and double-click DrakanServer.exe. The server window opens and the server starts with
-   the settings in server.ini. Allow it through the Windows firewall for your private network when Windows asks.
+1. Unzip this folder anywhere and double-click DrakanServer.exe. The first time, the window opens on the setup (see
+   First-time setup); the server starts when you press Finish and start the server. After that it starts with the
+   settings in server.ini. Allow it through the Windows firewall for your private network when Windows asks.
 2. The top of the window shows "Players join at" with this PC's address and port, for example 192.168.1.20:47800.
    Players on the same network see the server in Multiplayer > Join Game; others choose Add Server and type that
    address.
 3. In the lobby every player presses Ready; the match starts when everyone is ready (or once `auto-start` players
    are connected), or when you press Start match now.
+
+First-time setup
+----------------
+Until server.ini has `setup-done = yes`, DrakanServer.exe opens on the setup page and DrakanServerConsole.exe (or
+./DrakanServer on Linux) asks the same questions in the terminal, and the server does not start. The steps:
+  1 The game     the Drakan PC folder you start the game from (with drakan.exe). The setup takes the disc image
+                 (drakan.ini's `iso`, or a Drakan*.iso beside it), the mods folder and your mp_maps.ini from it.
+  2 The disc     the disc image; only its SYSTEM.CNF is read, to tell PAL from USA. Required disc profile is a
+                 dropdown: any disc, PAL (Europe) SCES-500.06 or USA (NTSC-U) SCUS-97128.
+  3 Mod packs    the mods folder, then dropdowns with a tick box per pack: the packs every player must have, and
+                 the packs the server list names.
+  4 Map packs    extra map pack files (mp_maps.ini format): Add and Remove.
+  5 The server   name, UDP port, game type and password.
+Finish saves the answers to server.ini (`setup-done = yes`) and starts the server; Finish without starting only
+saves. The console: Enter keeps the value in [brackets], `none` clears it, `quit` leaves without starting or
+saving. Run it again with Settings > Run setup in the window, or `DrakanServer --setup`. --headless, piped input and
+--no-config never run the setup: a service starts with the settings as they are.
 
 The server window
 -----------------
@@ -35,11 +55,12 @@ Co-op       The co-op characters players may pick (tick the allowed ones; Rynn i
             found in the mods folder, and the co-op saves the server keeps: Launch (the next match starts from
             it), Start fresh, Rename, Delete and Import (Browse for a .dsave file).
 Mods        The mod packs in the mods folder with their id, version and description. Tick Required for the packs
-            every player must have; Rescan reads the folder again.
+            every player must have and Shown for the packs the server list names; Rescan reads the folder again.
 Settings    Every server.ini setting with a short explanation (hover the (?) mark). Edited fields turn gold;
             Apply changes uses them. The badge on the right says when a change takes effect: "now" (also during a
             match), "next match" (in the lobby) or "restart" (stop and start the server). Settings that take a file
-            or a folder (log, command-file, maps, mods-folder, saves-folder) have a Browse button that opens the
+            or a folder (game-folder, iso, log, command-file, maps, mods-folder, saves-folder) have a Browse button
+            that opens the
             Windows file or folder picker; a file inside the server's folder is stored as a relative path. Save to
             file writes server.ini and keeps its comments (Browse picks another file); Reload file reads it again
             (Browse picks the file to load).
@@ -140,6 +161,9 @@ option: `DrakanServer.exe --port 47801` overrides `port`. `--config FILE` reads 
 is showing, else when the current match is over); restart (server restart).
 
   key                 default        when        meaning
+  game-folder         (empty)        now         the Drakan PC game folder the setup takes the disc image, mods
+                                                 folder and map pack from. The server never runs the game.
+  iso                 (empty)        now         the disc image; the setup reads only its SYSTEM.CNF (PAL or USA).
   port                47800          restart     UDP port players connect to. The LAN list finds 47800 to 47809.
   bind                (empty)        restart     listen on one IPv4 address of this PC only (empty = every card).
   name                Drakan Server  now         the name in the server list (up to 32 characters).
@@ -193,9 +217,13 @@ is showing, else when the current match is over); restart (server restart).
   command-file        (empty)        now         run console commands written to this file, then empty it (for a
                                                  server without a console; see Running as a service).
   tick-rate           30             restart     server updates per second, 1 to 240.
-  profile-hash        (empty)        now         only accept games built from this disc profile (hex).
+  profile-hash        (empty)        now         only accept games built from this disc: pal, usa, or a profile
+                                                 hash in hex (empty or any = every disc). The window has a dropdown.
   mods-folder         mods           now         the folder with the mod packs (only each pack's manifest is read).
-  mods                (empty)        now         mod pack names shown in server lists (empty = the required ones).
+  mods                (empty)        now         mod pack names shown in server lists (empty = the required ones);
+                                                 the window has a dropdown with a tick box per pack.
+  setup-done          no             now         no = the window and the console run the first-time setup before
+                                                 the server starts; the setup sets yes.
 
 Examples:
   DrakanServer.exe --mode dm --level "Surdana Meadow" --port 47801
