@@ -52,15 +52,21 @@ inline bool setup(Constants& k, AmbientOcclusion mode, const SceneGuideCamera& c
 // A sample only occludes within the world-space radius the kernel actually covers at this pixel: the screen radius
 // is capped (maxRadius), so far surfaces sample a much smaller sphere than the 900-unit reach. Weighting by that
 // radius keeps a figure standing hundreds of units in front of a wall from printing its silhouette onto the wall.
+// The weight falls off squared over that radius, so a figure's legs a few hundred units away do not stamp streaks
+// onto the ground around it (issue #55; Rynn is about 900 units tall, as tall as the reach). A pixel whose slope cannot
+// be fitted on an axis gets no occlusion: a level plane facing the camera would make every nearer sample count as an
+// occluder, which drew dark lines along triangle edges and thin geometry. The angle bias ignores the shallow creases
+// between large terrain and water triangles, which otherwise outlined every polygon of a river bed (issue #54).
 inline constexpr char hlsl[] = R"HLSL(
 cbuffer Ao : register(b0) { uint4 dims; float4 camera; float4 zmap; };
 Texture2D<float> Depth : register(t0);
 static const float reach = 900.0;
+static const float angleBias = 0.2;
 float depthAt(int2 p) {
     if (any(p < 0) || any(p >= int2(dims.xy))) return 0;
     return Depth.Load(int3(p, 0)) - zmap.x;
 }
-float depthSlope(int2 p, int2 axis, float depth) {
+float depthSlope(int2 p, int2 axis, float depth, out bool fitted) {
     float l1 = depthAt(p - axis), l2 = depthAt(p - 2 * axis);
     float r1 = depthAt(p + axis), r2 = depthAt(p + 2 * axis);
     float errL = abs((l1 - l2) - (depth - l1));
@@ -68,6 +74,7 @@ float depthSlope(int2 p, int2 axis, float depth) {
     float tolerance = 4.8e-7 * max(abs(zmap.x), depth);
     bool left = min(l1, l2) > 0 && errL <= tolerance;
     bool right = min(r1, r2) > 0 && errR <= tolerance;
+    fitted = left || right;
     if (left && right) return (r2 - l2) * 0.25;
     if (left) return (depth - l2) * 0.5;
     return right ? (r2 - depth) * 0.5 : 0;
@@ -82,7 +89,9 @@ float4 main(float4 pixel : SV_Position) : SV_Target {
     float3 center = positionAt(p, zmap.y / depth);
     float2 radius = min(zmap.zw, reach * camera.zw / center.z);
     if (min(radius.x, radius.y) < 2.0) return 0;
-    float2 slope = float2(depthSlope(p, int2(1,0), depth), depthSlope(p, int2(0,1), depth));
+    bool fittedX, fittedY;
+    float2 slope = float2(depthSlope(p, int2(1,0), depth, fittedX), depthSlope(p, int2(0,1), depth, fittedY));
+    if (!fittedX || !fittedY) return 0;
     float3 plane = float3(slope * camera.zw, depth - dot(pixel.xy - camera.xy, slope));
     float inverseNormalLength = rsqrt(dot(plane, plane));
     float falloff = max(radius.x / camera.z, radius.y / camera.w) * center.z;
@@ -101,8 +110,9 @@ float4 main(float4 pixel : SV_Position) : SV_Target {
             float3 delta = positionAt(q, sampleZ) - center;
             float dist = length(delta);
             float height = ((sampleDepth - depth) - dot(float2(q - p), slope)) * sampleZ * inverseNormalLength;
-            float sine = saturate((height - 8.0) / max(1.0, dist));
+            float sine = saturate(((height - 8.0) / max(1.0, dist) - angleBias) / (1.0 - angleBias));
             float weight = saturate(1.0 - dist / falloff);
+            weight *= weight;
             float sampleOcclusion = sine * weight;
             if (dims.z == 2) horizon = max(horizon, sampleOcclusion);
             else horizon += sampleOcclusion / steps;
@@ -118,6 +128,7 @@ struct Ao { dims: vec4u, camera: vec4f, zmap: vec4f }
 @group(0) @binding(0) var<uniform> ao: Ao;
 @group(0) @binding(8) var Depth: texture_2d<f32>;
 const reach = 900.0;
+const angleBias = 0.2;
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     let p = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
     return vec4f(p[i], 0.0, 1.0);
@@ -126,7 +137,8 @@ fn depthAt(p: vec2i) -> f32 {
     if (any(p < vec2i(0)) || any(p >= vec2i(ao.dims.xy))) { return 0.0; }
     return textureLoad(Depth, p, 0).x - ao.zmap.x;
 }
-fn depthSlope(p: vec2i, axis: vec2i, depth: f32) -> f32 {
+// x: the slope, y: 1 when either side fitted
+fn depthSlope(p: vec2i, axis: vec2i, depth: f32) -> vec2f {
     let l1 = depthAt(p - axis);
     let l2 = depthAt(p - 2 * axis);
     let r1 = depthAt(p + axis);
@@ -136,9 +148,9 @@ fn depthSlope(p: vec2i, axis: vec2i, depth: f32) -> f32 {
     let tolerance = 4.8e-7 * max(abs(ao.zmap.x), depth);
     let left = min(l1, l2) > 0.0 && errL <= tolerance;
     let right = min(r1, r2) > 0.0 && errR <= tolerance;
-    if (left && right) { return (r2 - l2) * 0.25; }
-    if (left) { return (depth - l2) * 0.5; }
-    return select(0.0, (r2 - depth) * 0.5, right);
+    if (left && right) { return vec2f((r2 - l2) * 0.25, 1.0); }
+    if (left) { return vec2f((depth - l2) * 0.5, 1.0); }
+    return select(vec2f(0.0), vec2f((r2 - depth) * 0.5, 1.0), right);
 }
 fn positionAt(p: vec2i, z: f32) -> vec3f {
     return vec3f((vec2f(p) + 0.5 - ao.camera.xy) * (z / ao.camera.zw), z);
@@ -150,7 +162,10 @@ fn positionAt(p: vec2i, z: f32) -> vec3f {
     let center = positionAt(p, ao.zmap.y / depth);
     let radius = min(ao.zmap.zw, reach * ao.camera.zw / center.z);
     if (min(radius.x, radius.y) < 2.0) { return vec4f(0); }
-    let slope = vec2f(depthSlope(p, vec2i(1,0), depth), depthSlope(p, vec2i(0,1), depth));
+    let fitX = depthSlope(p, vec2i(1,0), depth);
+    let fitY = depthSlope(p, vec2i(0,1), depth);
+    if (min(fitX.y, fitY.y) == 0.0) { return vec4f(0); }
+    let slope = vec2f(fitX.x, fitY.x);
     let plane = vec3f(slope * ao.camera.zw, depth - dot(pixel.xy - ao.camera.xy, slope));
     let inverseNormalLength = inverseSqrt(dot(plane, plane));
     let falloff = max(radius.x / ao.camera.z, radius.y / ao.camera.w) * center.z;
@@ -170,8 +185,9 @@ fn positionAt(p: vec2i, z: f32) -> vec3f {
             let delta = positionAt(q, sampleZ) - center;
             let dist = length(delta);
             let height = ((sampleDepth - depth) - dot(vec2f(q - p), slope)) * sampleZ * inverseNormalLength;
-            let sine = saturate((height - 8.0) / max(1.0, dist));
-            let weight = saturate(1.0 - dist / falloff);
+            let sine = saturate(((height - 8.0) / max(1.0, dist) - angleBias) / (1.0 - angleBias));
+            var weight = saturate(1.0 - dist / falloff);
+            weight *= weight;
             let sampleOcclusion = sine * weight;
             if (hbao) { horizon = max(horizon, sampleOcclusion); }
             else { horizon += sampleOcclusion / f32(steps); }

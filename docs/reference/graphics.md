@@ -395,12 +395,17 @@ black to gray (the earlier straight line about mid-gray did both; journal 2026-1
 **PC Settings > Display > Ambient occlusion** offers Off, SSAO, and HBAO on D3D11 and WebGPU. Both modes use the scene
 depth to shade close surfaces before the HUD draws. A plane fit in reciprocal depth gives the surface slope.
 On a continuous surface the fit spans four render pixels. At an edge it uses the side whose depth extrapolates
-most closely to the centre pixel. Occlusion samples are measured above that plane in world units. The sampling
+to the centre pixel. A pixel where neither side fits on an axis (thin geometry, overlapping layers) gets no
+occlusion: a slope of zero there made every nearer sample an occluder and drew dark lines along triangle edges.
+Occlusion samples are measured above that plane in world units. The sampling
 radius scales with the render target and the taps cluster nearer each pixel to pick up small contact shadows.
-The screen radius is capped (72 GS pixels times the internal scale) and the world radius at most 900 units, so a
-sample's weight falls off linearly over the world radius the kernel actually covers at that pixel, not over the
-900-unit cap. Without that, a figure several hundred units in front of a far wall darkened the wall in the shape of
-its silhouette (issue #46, `docs/journal/2026-12-10/issue46-hbao-halo.md`). SSAO averages nearby depth samples.
+The screen radius is capped (72 GS pixels times the internal scale) and the world radius at most 900 units (about
+Rynn's height), so a sample's weight falls off, squared, over the world radius the kernel actually covers at that
+pixel, not over the 900-unit cap. Without that, a figure several hundred units in front of a far wall darkened the
+wall in the shape of its silhouette (issue #46, `docs/journal/2026-12-10/issue46-hbao-halo.md`) and her legs printed
+streaks on the ground around her (issue #55). An angle bias of 0.2 ignores samples less than about 12 degrees above
+the plane, so the shallow creases between large terrain and water triangles are not outlined (issue #54,
+`docs/journal/2026-12-18/issue54-55-ao-streaks.md`). SSAO averages nearby depth samples.
 HBAO follows the highest
 occluding horizon in each sampled direction. The setting takes effect live and stores `[video] ambient_occlusion =
 off | ssao | hbao` in `drakan.ini`. Ray-traced shadows already include ambient occlusion. Enabling both effects can
