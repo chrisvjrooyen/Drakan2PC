@@ -9,7 +9,9 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <string>
 #include <emscripten.h>
+#include <input/ControllerIcons.h>
 
 namespace {
 const auto g_webClockStart = std::chrono::steady_clock::now();
@@ -85,6 +87,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE void drakan_web_gamepad(int connected, int butto
     g_padAxes[3].store(ry, std::memory_order_relaxed);
     g_padButtons.store(static_cast<uint32_t>(buttons), std::memory_order_release);
     g_padConnected.store(connected != 0, std::memory_order_release);
+}
+// Which controller plays, for its button icons: its name one character at a time, then its ids. Page's main thread.
+static std::string g_padName;
+extern "C" EMSCRIPTEN_KEEPALIVE void drakan_web_gamepad_name(int character) {
+    if (character >= 0x20 && character < 0x7f && g_padName.size() < 80)
+        g_padName += static_cast<char>(character);
+}
+extern "C" EMSCRIPTEN_KEEPALIVE void drakan_web_gamepad_info(int connected, int vendor, int product) {
+    drakan_input::ControllerInfo info;
+    if (connected) {
+        info.connected = true;
+        info.vendor = static_cast<uint16_t>(vendor);
+        info.product = static_cast<uint16_t>(product);
+        info.name = g_padName;
+    }
+    g_padName.clear();
+    drakan_input::setActiveController(std::move(info));
 }
 extern "C" EMSCRIPTEN_KEEPALIVE void drakan_web_resize(int width, int height) {
     const auto clamp = [](int value) { return uint32_t(value < 1 ? 1 : value > 8192 ? 8192 : value); };

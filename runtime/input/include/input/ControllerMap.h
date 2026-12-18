@@ -69,6 +69,11 @@ private:
     std::vector<ControllerMapping> maps_; // the first match wins
 };
 
+// Linux: the database line for a controller GLFW has no mapping for (its table knows many pads only over USB), from its
+// SDL GUID and what it reports. The kernel's own drivers for the PlayStation, Switch and Xbox pads number their buttons
+// alike over USB and Bluetooth; anything else gets a likely layout. Empty: not a game controller.
+std::string guessLinuxMapping(std::string_view guid, std::string_view name, const PadShape& shape);
+
 // The USB ids inside an SDL joystick GUID (32 hex digits). False when it carries none.
 bool controllerIdsOfGuid(std::string_view guid, uint16_t* vendor, uint16_t* product);
 

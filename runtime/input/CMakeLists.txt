@@ -22,6 +22,7 @@ add_library(drakan_input STATIC
     src/Script.cpp
     src/HostInput.cpp
     src/ControllerMap.cpp
+    src/ControllerReports.cpp
     src/DirectInputPads.cpp
     src/ThreadBoost.cpp
     src/CpuAffinity.cpp
@@ -36,7 +37,7 @@ add_library(drakan::input ALIAS drakan_input)
 target_include_directories(drakan_input PUBLIC include
     PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../third_party/sdl-gamepad-db")
 if(WIN32)
-    target_link_libraries(drakan_input PUBLIC user32 dinput8 dxguid)
+    target_link_libraries(drakan_input PUBLIC user32 dinput8 dxguid hid)
 endif()
 target_link_libraries(drakan_input PUBLIC drakan_input_ini PRIVATE drakan::common drakan::options)
 

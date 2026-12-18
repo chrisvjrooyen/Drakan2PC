@@ -113,9 +113,9 @@ The portable controls include WASD movement, mouse look, Shift to walk, Space to
 ### Controllers
 
 Controllers work through GLFW's built-in copy of the [SDL game controller database](https://github.com/mdqinc/SDL_GameControllerDB).
-Plug the controller in before or during play; the first one with a mapping drives the game. `drakan.log` lists every
-controller found, with its GUID, and says when one has no mapping. For a controller the game does not recognise, such
-as a newer model or one paired over Bluetooth, save the
+Connect it by USB or Bluetooth before or during play; the one you press drives the game. `drakan.log` lists every
+controller found, with its GUID. One the database does not know gets a likely layout, which the log mentions, and takes
+over at its first button press. If its buttons are mixed up, save the
 [current database](https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/gamecontrollerdb.txt) as
 `gamecontrollerdb.txt` next to `drakan_input.ini` and restart the game. The game also reads the
 `SDL_GAMECONTROLLERCONFIG` environment variable, which Steam sets for its controller configurations.
@@ -254,7 +254,7 @@ Keep the local server running during play. Follow [Play in your browser](browser
   `git submodule update --init` in a checkout.
 - **Stuck at "press X" on the memory card screen:** rebuild with the current Linux builder. If Enter or Cross still
   fails on a USA build, include the disc edition and `drakan.log` in your report.
-- **Controller does nothing:** check `drakan.log` for a controller line without a mapping and add a
+- **Controller does nothing or its buttons are mixed up:** check its line in `drakan.log` and add a
   `gamecontrollerdb.txt` as described under [Controllers](#controllers).
 - **Unsupported architecture:** the bootstrap currently requires x86-64; ARM devices need a separate porting effort.
 - **Missing packages on another distribution:** automatic installation is Debian/Ubuntu-specific. Install equivalent compiler, OpenGL/X11, ALSA and FFmpeg development packages; use [Build from source](../../BUILDING.md) for the supported build layout.

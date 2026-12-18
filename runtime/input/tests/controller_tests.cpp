@@ -3,6 +3,8 @@
 #include "input/Config.h"
 #include "input/ControllerIcons.h"
 #include "input/ControllerMap.h"
+#include "input/ControllerReports.h"
+#include "input/PadChoice.h"
 
 #include <cmath>
 #include <cstdio>
@@ -40,6 +42,7 @@ void testKnownPads() {
         size_t bottom, right, left, top; // the DirectInput button numbers of the face buttons
     } pads[] = {
         {0x054c, 0x0ce6, 1, 2, 0, 3}, // DualSense
+        {0x054c, 0x0df2, 1, 2, 0, 3}, // DualSense Edge
         {0x054c, 0x05c4, 1, 2, 0, 3}, // DualShock 4
         {0x054c, 0x09cc, 1, 2, 0, 3}, // DualShock 4 v2
         {0x18d1, 0x9400, 0, 1, 2, 3}, // Stadia
@@ -189,9 +192,80 @@ void testActiveIcons() {
     setIconConfig({});
 }
 
+void testLongReports() {
+    using Kind = LongReports::Kind;
+    CHECK(LongReports::supports(0x054c, 0x09cc) && LongReports::supports(0x057e, 0x2009));
+    CHECK(!LongReports::supports(0x18d1, 0x9400) && !LongReports::supports(0x045e, 0x0b13));
+    GamepadState g;
+
+    LongReports ds4(0x054c, 0x05c4);
+    uint8_t a[78] = {0x11, 0xc0, 0, 255, 0, 128, 128, 0x20 | 1, 0x01 | 0x20, 0, 255, 0};
+    CHECK(ds4.read(a, sizeof a, g) == Kind::Long && g.connected);
+    CHECK(g.buttons == (Pad::CROSS | Pad::UP | Pad::RIGHT | Pad::L1 | Pad::START | Pad::L2));
+    CHECK(g.lx == 1.0f && g.ly == 1.0f && std::fabs(g.rx) < 0.01f && std::fabs(g.ry) < 0.01f);
+    a[1] = 0x40; // sound only
+    CHECK(ds4.read(a, sizeof a, g) == Kind::Other && g.lx == 1.0f);
+    const uint8_t brief[10] = {0x01};
+    CHECK(ds4.read(brief, sizeof brief, g) == Kind::Short);
+    a[1] = 0xc0;
+    CHECK(ds4.read(a, 8, g) == Kind::Other && ds4.read(a, 0, g) == Kind::Other);
+
+    LongReports dualSense(0x054c, 0x0ce6);
+    const uint8_t b[78] = {0x31, 0, 128, 255, 0, 128, 0, 200, 0, 0x40 | 8, 0x80 | 0x10};
+    CHECK(dualSense.read(b, sizeof b, g) == Kind::Long);
+    CHECK(g.buttons == (Pad::CIRCLE | Pad::R3 | Pad::SELECT | Pad::R2)); // hat 8 = centred
+    CHECK(g.ly == -1.0f && g.rx == -1.0f);
+
+    LongReports pro(0x057e, 0x2009);
+    // Sticks at 2000 / 2100 and 2048 / 2048, then the left one right and up.
+    uint8_t c[49] = {0x30, 0, 0, 0x04 | 0x80, 0x02, 0x02, 0xd0, 0x47, 0x83, 0x00, 0x08, 0x80};
+    CHECK(pro.read(c, sizeof c, g) == Kind::Long);
+    CHECK(g.buttons == (Pad::CROSS | Pad::R2 | Pad::START | Pad::UP));
+    CHECK(g.lx == 0.0f && g.ly == 0.0f && g.rx == 0.0f && g.ry == 0.0f);
+    c[6] = 0xff, c[7] = 0xff, c[8] = 0xff;
+    CHECK(pro.read(c, sizeof c, g) == Kind::Long && g.lx == 1.0f && g.ly == 1.0f && g.rx == 0.0f);
+    const uint8_t simple[12] = {0x3f};
+    CHECK(pro.read(simple, sizeof simple, g) == Kind::Short);
+}
+
+bool holds(const std::string& line, const char* field) {
+    return line.find(std::string(",") + field + ",") != std::string::npos;
+}
+
+void testLinuxGuess() {
+    // DualSense over Bluetooth with the kernel's driver: the top button (Triangle) is number 2.
+    std::string m = guessLinuxMapping("050000004c050000e60c000000810000", "DualSense, pad", {6, 13, 1});
+    CHECK(m.starts_with("050000004c050000e60c000000810000,DualSense  pad,") && m.ends_with(",platform:Linux,"));
+    CHECK(holds(m, "a:b0") && holds(m, "y:b2") && holds(m, "x:b3") && holds(m, "rightx:a3") && holds(m, "dpup:h0.1"));
+    CHECK(holds(m, "lefttrigger:a2") && holds(m, "righttrigger:a5") && !holds(m, "lefttrigger:b6"));
+    m = guessLinuxMapping("050000007e0500000920000001800000", "Pro Controller", {4, 14, 1});
+    CHECK(holds(m, "a:b0") && holds(m, "x:b3") && holds(m, "leftshoulder:b5") && holds(m, "righttrigger:b8"));
+    m = guessLinuxMapping("030000006d0400001fc2000005030000", "xpad copy", {6, 11, 1});
+    CHECK(holds(m, "x:b2") && holds(m, "start:b7") && holds(m, "righty:a4"));
+    m = guessLinuxMapping("05000000d11800000094000000010000", "Stadia", {6, 19, 1}); // Bluetooth
+    CHECK(holds(m, "x:b3") && holds(m, "start:b11") && holds(m, "lefttrigger:a5") && holds(m, "righttrigger:a4"));
+    m = guessLinuxMapping("03000000790000000600000010010000", "Generic USB Joystick", {4, 12, 1});
+    CHECK(holds(m, "a:b1") && holds(m, "lefttrigger:b6") && holds(m, "righty:a3"));
+    CHECK(guessLinuxMapping("030000004c050000e60c000000810000", "DualSense Motion Sensors", {6, 13, 0}).empty());
+    CHECK(guessLinuxMapping("03000000790000000600000010010000", "Two buttons", {2, 2, 0}).empty());
+}
+
+void testPadChoice() {
+    GamepadState idle, pressed, stick;
+    pressed.buttons = Pad::CROSS;
+    stick.lx = 1.0f;
+    CHECK(choosePad({{1, idle}, {2, idle}}, 0) == 0 && choosePad({{1, idle}, {2, idle}}, 2) == 1);
+    CHECK(choosePad({{1, idle}, {2, stick}}, 1) == 1 && choosePad({{1, stick}, {2, stick}}, 1) == 0);
+    CHECK(choosePad({{1, stick}, {2, pressed}}, 1) == 1 && choosePad({{1, pressed}, {2, pressed}}, 1) == 0);
+    CHECK(choosePad({{3, idle}}, 1) == 0);
+}
+
 } // namespace
 
 int main() {
+    testLinuxGuess();
+    testPadChoice();
+    testLongReports();
     testKnownPads();
     testTriggers();
     testParse();

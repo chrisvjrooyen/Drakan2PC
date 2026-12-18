@@ -1,14 +1,17 @@
 #include "drakan_window.h"
 #include "drakan_android_touch.h"
 #include "drakan_portable_camera.h"
+#include "input/ControllerIcons.h"
 #include "input/FrameInput.h"
 
 #include <android_native_app_glue.h>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 extern "C" android_app* GetAndroidApp();
 
@@ -26,6 +29,73 @@ GamepadState g_pad;
 uint16_t g_keys = 0;
 uint16_t g_hat = 0;
 int32_t g_controller = -1;
+bool g_driverAxes = false; // the right stick is RX / RY and the triggers Z / RZ
+std::chrono::steady_clock::time_point g_controllerCheck;
+
+struct JavaPad {
+    bool present = false, driverAxes = false;
+    ControllerInfo info;
+};
+
+// android.view.InputDevice: the NDK has no call for a pad's name and ids. Window thread.
+JavaPad javaPad(int32_t id) {
+    JavaPad pad;
+    JavaVM* vm = g_app->activity->vm;
+    JNIEnv* env = nullptr;
+    const bool attach = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_EDETACHED;
+    if (attach && vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
+        return pad;
+    if (env && env->PushLocalFrame(16) == JNI_OK) {
+        const jclass type = env->FindClass("android/view/InputDevice");
+        const jmethodID get = env->GetStaticMethodID(type, "getDevice", "(I)Landroid/view/InputDevice;");
+        if (const jobject device = env->CallStaticObjectMethod(type, get, id)) {
+            pad.present = pad.info.connected = true;
+            const auto number = [&](const char* method) {
+                return static_cast<uint16_t>(env->CallIntMethod(device, env->GetMethodID(type, method, "()I")));
+            };
+            pad.info.vendor = number("getVendorId");
+            pad.info.product = number("getProductId");
+            const auto name = static_cast<jstring>(
+                env->CallObjectMethod(device, env->GetMethodID(type, "getName", "()Ljava/lang/String;")));
+            if (const char* text = name ? env->GetStringUTFChars(name, nullptr) : nullptr) {
+                pad.info.name = text;
+                env->ReleaseStringUTFChars(name, text);
+            }
+            const jmethodID range =
+                env->GetMethodID(type, "getMotionRange", "(I)Landroid/view/InputDevice$MotionRange;");
+            const auto has = [&](int axis) { return env->CallObjectMethod(device, range, axis) != nullptr; };
+            // Without a key layout of its own, a pad served by a Linux driver (PlayStation, Xbox) shows that driver's
+            // axes. Every other pad has the right stick on Z / RZ, as Android asks for.
+            pad.driverAxes = has(AMOTION_EVENT_AXIS_RX) && has(AMOTION_EVENT_AXIS_RY) &&
+                             !has(AMOTION_EVENT_AXIS_LTRIGGER) && !has(AMOTION_EVENT_AXIS_BRAKE) &&
+                             !has(AMOTION_EVENT_AXIS_GAS);
+        }
+        if (env->ExceptionCheck())
+            env->ExceptionClear();
+        env->PopLocalFrame(nullptr);
+    }
+    if (attach)
+        vm->DetachCurrentThread();
+    return pad;
+}
+
+void dropController() {
+    g_controller = -1;
+    g_pad = {};
+    g_keys = g_hat = 0;
+}
+
+// A pad that was switched off or is out of range sends nothing: it is asked for once a second, so no button stays held.
+void checkController() {
+    const auto now = std::chrono::steady_clock::now();
+    if (g_controller < 0 || now < g_controllerCheck)
+        return;
+    g_controllerCheck = now + std::chrono::seconds(1);
+    if (!javaPad(g_controller).present) {
+        dropController();
+        setActiveController({});
+    }
+}
 
 void command(android_app* app, int32_t cmd) {
     switch (cmd) {
@@ -50,9 +120,7 @@ void command(android_app* app, int32_t cmd) {
             break;
         case APP_CMD_LOST_FOCUS:
             g_focused = false;
-            g_controller = -1;
-            g_pad = {};
-            g_keys = g_hat = 0;
+            dropController();
             break;
         case APP_CMD_RESUME:
             g_paused = false;
@@ -102,6 +170,31 @@ uint16_t padButton(int key) {
             return Pad::LEFT;
         case AKEYCODE_DPAD_RIGHT:
             return Pad::RIGHT;
+        // A pad Android has no layout for: numbered buttons, most often in the PlayStation order.
+        case AKEYCODE_BUTTON_1:
+            return Pad::SQUARE;
+        case AKEYCODE_BUTTON_2:
+            return Pad::CROSS;
+        case AKEYCODE_BUTTON_3:
+            return Pad::CIRCLE;
+        case AKEYCODE_BUTTON_4:
+            return Pad::TRIANGLE;
+        case AKEYCODE_BUTTON_5:
+            return Pad::L1;
+        case AKEYCODE_BUTTON_6:
+            return Pad::R1;
+        case AKEYCODE_BUTTON_7:
+            return Pad::L2;
+        case AKEYCODE_BUTTON_8:
+            return Pad::R2;
+        case AKEYCODE_BUTTON_9:
+            return Pad::SELECT;
+        case AKEYCODE_BUTTON_10:
+            return Pad::START;
+        case AKEYCODE_BUTTON_11:
+            return Pad::L3;
+        case AKEYCODE_BUTTON_12:
+            return Pad::R3;
         default:
             return 0;
     }
@@ -115,9 +208,13 @@ int32_t input(android_app*, AInputEvent* event) {
         return 0;
     const int device = AInputEvent_getDeviceId(event);
     if (device != g_controller) {
+        dropController();
         g_controller = device;
-        g_pad = {};
-        g_keys = g_hat = 0;
+        JavaPad pad = javaPad(device);
+        g_driverAxes = pad.driverAxes;
+        std::fprintf(stderr, "[input] controller: %s (%04x:%04x)\n", pad.info.name.c_str(), pad.info.vendor,
+                     pad.info.product);
+        setActiveController(std::move(pad.info));
     }
     g_pad.connected = true;
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY) {
@@ -136,8 +233,14 @@ int32_t input(android_app*, AInputEvent* event) {
         };
         g_pad.lx = stick(axis(AMOTION_EVENT_AXIS_X));
         g_pad.ly = -stick(axis(AMOTION_EVENT_AXIS_Y));
-        g_pad.rx = stick(axis(AMOTION_EVENT_AXIS_Z));
-        g_pad.ry = -stick(axis(AMOTION_EVENT_AXIS_RZ));
+        g_pad.rx = stick(axis(g_driverAxes ? AMOTION_EVENT_AXIS_RX : AMOTION_EVENT_AXIS_Z));
+        g_pad.ry = -stick(axis(g_driverAxes ? AMOTION_EVENT_AXIS_RY : AMOTION_EVENT_AXIS_RZ));
+        // 30 / 255 of the way, as in the other hosts. The driver's trigger axes run -1 .. 1, the named ones 0 .. 1.
+        constexpr float kTrigger = 30.0f / 255.0f;
+        const auto trigger = [&](int driver, int first, int second) {
+            return g_driverAxes ? (axis(driver) + 1.0f) * 0.5f > kTrigger
+                                : std::max(axis(first), axis(second)) > kTrigger;
+        };
         const float x = axis(AMOTION_EVENT_AXIS_HAT_X), y = axis(AMOTION_EVENT_AXIS_HAT_Y);
         g_hat = (x < -0.5f  ? Pad::LEFT
                  : x > 0.5f ? Pad::RIGHT
@@ -145,8 +248,8 @@ int32_t input(android_app*, AInputEvent* event) {
                 (y < -0.5f  ? Pad::UP
                  : y > 0.5f ? Pad::DOWN
                             : 0) |
-                (std::max(axis(AMOTION_EVENT_AXIS_LTRIGGER), axis(AMOTION_EVENT_AXIS_BRAKE)) > 0.5f ? Pad::L2 : 0) |
-                (std::max(axis(AMOTION_EVENT_AXIS_RTRIGGER), axis(AMOTION_EVENT_AXIS_GAS)) > 0.5f ? Pad::R2 : 0);
+                (trigger(AMOTION_EVENT_AXIS_Z, AMOTION_EVENT_AXIS_LTRIGGER, AMOTION_EVENT_AXIS_BRAKE) ? Pad::L2 : 0) |
+                (trigger(AMOTION_EVENT_AXIS_RZ, AMOTION_EVENT_AXIS_RTRIGGER, AMOTION_EVENT_AXIS_GAS) ? Pad::R2 : 0);
     }
     g_pad.buttons = g_keys | g_hat;
     return 1;
@@ -177,6 +280,7 @@ void pump() {
     pollEvent(minimized() ? 30 : 0);
     for (int remaining = 63; remaining > 0 && !closeRequested() && pollEvent(0); --remaining) {
     }
+    checkController();
     FrameInput frame;
     frame.focused = focused();
     clientSize(frame.clientW, frame.clientH);

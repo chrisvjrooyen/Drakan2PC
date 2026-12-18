@@ -1,6 +1,7 @@
 #include "input/ControllerMap.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdlib>
 #include <iterator>
@@ -243,6 +244,12 @@ ControllerDatabase::ControllerDatabase() {
         if (m.parse(line))
             maps_.push_back(std::move(m));
     }
+    // SDL reads the DualSense Edge without DirectInput, so its table has no line for it. It reports as a DualSense.
+    if (const ControllerMapping* dualSense = find(0x054c, 0x0ce6); dualSense && !find(0x054c, 0x0df2)) {
+        ControllerMapping edge = *dualSense;
+        edge.product = 0x0df2;
+        maps_.push_back(std::move(edge));
+    }
 }
 
 int ControllerDatabase::addUserMappings(std::string_view text) {
@@ -264,6 +271,67 @@ const ControllerMapping* ControllerDatabase::find(uint16_t vendor, uint16_t prod
         if (m.vendor == vendor && m.product == product)
             return &m;
     return nullptr;
+}
+
+std::string guessLinuxMapping(std::string_view guid, std::string_view name, const PadShape& shape) {
+    if (guid.size() != 32 || shape.buttons < 8 || shape.buttons > 32 || shape.axes < 2)
+        return {};
+    std::string upper(name);
+    for (char& c : upper)
+        c = c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c;
+    for (const char* other :
+         {"KEYBOARD", "MOUSE", "TOUCHPAD", "MOTION", "WHEEL", "PEDAL", "RUDDER", "THROTTLE", "HOTAS", "FLIGHT"})
+        if (upper.find(other) != std::string::npos)
+            return {};
+    uint16_t vendor = 0, product = 0, version = 0;
+    if (!controllerIdsOfGuid(guid, &vendor, &product) || !parseGuidId(guid.substr(24, 4), &version))
+        vendor = product = version = 0;
+    const bool driver = (version & 0x8000) != 0; // the PlayStation and Nintendo drivers mark the pads they serve
+
+    // Buttons in the order a b x y, shoulders, triggers, back start, sticks; -1 = none.
+    std::array<int, 12> b;
+    std::array<int, 4> a = {2, 3, -1, -1}; // rightx righty lefttrigger righttrigger
+    if (vendor == 0x054c && driver && shape.buttons >= 13) {
+        b = {0, 1, 3, 2, 4, 5, -1, -1, 8, 9, 11, 12};
+        a = {3, 4, 2, 5};
+    } else if (vendor == 0x057e && driver && shape.buttons >= 14)
+        b = {0, 1, 3, 2, 5, 6, 7, 8, 9, 10, 12, 13};
+    else if (shape.buttons == 11 && shape.axes >= 6) { // xpad: wired Xbox pads and everything that copies them
+        b = {0, 1, 2, 3, 4, 5, -1, -1, 6, 7, 9, 10};
+        a = {3, 4, 2, 5};
+    } else if (shape.buttons >= 15) { // the HID gamepad usages in order: Xbox and Stadia over Bluetooth, Android pads
+        b = {0, 1, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14};
+        if (shape.axes >= 6) { // gas (right) and brake (left) come last
+            b[6] = b[7] = -1;
+            a = {2, 3, 5, 4};
+        }
+    } else { // the PlayStation order, as in ControllerMapping::guess
+        b = {1, 2, 0, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+        if (shape.axes >= 6)
+            a[1] = 5;
+    }
+    std::string line(guid);
+    line += ',';
+    for (const char c : name)
+        line += c == ',' ? ' ' : c;
+    const auto add = [&](const char* target, char kind, int index, int count) {
+        if (index >= 0 && index < count)
+            line += std::string(",") + target + ':' + kind + std::to_string(index);
+    };
+    static constexpr const char* kTargets[12] = {
+        "a",    "b",     "x",         "y",         "leftshoulder", "rightshoulder", "lefttrigger", "righttrigger",
+        "back", "start", "leftstick", "rightstick"};
+    for (size_t i = 0; i < b.size(); ++i)
+        add(kTargets[i], 'b', b[i], shape.buttons);
+    add("leftx", 'a', 0, shape.axes);
+    add("lefty", 'a', 1, shape.axes);
+    add("rightx", 'a', a[0], shape.axes);
+    add("righty", 'a', a[1], shape.axes);
+    add("lefttrigger", 'a', a[2], shape.axes);
+    add("righttrigger", 'a', a[3], shape.axes);
+    if (shape.hats > 0)
+        line += ",dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8";
+    return line + ",platform:Linux,";
 }
 
 bool controllerIdsOfGuid(std::string_view guid, uint16_t* vendor, uint16_t* product) {

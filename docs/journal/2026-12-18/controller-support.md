@@ -27,7 +27,24 @@ part that knows the pads is the mapping table.
 
 ## Not checked
 
+No pad of any kind has been tried on Linux, in the browser or on Android, nor the Bluetooth changes below.
 No DirectInput pad has been tried in the running game. The test PC's ShanWan pad (2563:0526) has its game controller
 interface disabled in Device Manager (code 22), so Windows offers it to no program. Open: button presses, hot plug and
-`auto` icons with a real pad of each family, and the Linux family detection (`drakan_input_glfw.cpp`), which was not
-compiled here.
+`auto` icons with a real pad of each family.
+
+## Bluetooth and the other platforms
+
+Follow-up the same day. What was wrong, from reading the code:
+
+* Windows: a pad that did not answer at once after connecting, or that Windows kept listed while it slept, was lost until
+  the next plug event. A PlayStation or Switch pad that another program had switched to its long Bluetooth report looked
+  connected and dead. The DualSense Edge has no line in SDL's DirectInput table and got the wrong guess.
+* Linux: pads outside GLFW's table, which lists many only with their USB bus number, were ignored. The first pad always
+  won, and `ui_prompts = auto` never found one at start.
+* Browser: pads without the standard mapping were ignored, and no name reached the icons.
+* Android: no name reached the icons, pads without a key layout did nothing, triggers needed half a pull, and a pad that
+  went away kept its buttons held.
+
+Current behaviour: [input.md](../../reference/input.md). Checked: `controller_test` on Windows and Linux (long reports,
+Linux layouts, pad choice), `web_gamepad_cases.js`, and the changed sources compiled with the Linux, Emscripten and NDK
+compilers. No full Linux, browser or Android game was built.

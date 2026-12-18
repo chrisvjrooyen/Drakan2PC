@@ -58,7 +58,11 @@ Under **PC Settings → Controls → Gamepad**, **On-foot stick layout** default
 
 ### Which controllers work
 
-On Windows the game reads Xbox style controllers through XInput and everything else through DirectInput: DualShock 4, DualSense, Switch Pro (over Bluetooth), Stadia, arcade sticks and unbranded USB or Bluetooth pads. About 300 models are known by name. A pad that is not gets a likely layout. If its buttons are mixed up, put its line from the [SDL controller database](https://github.com/mdqinc/SDL_GameControllerDB) in a file `gamecontrollerdb.txt` next to the game; lines for Windows are used. With several controllers connected, the one you press is the one that plays.
+On Windows the game reads Xbox style controllers through XInput and everything else through DirectInput: DualShock 4, DualSense, Switch Pro, Stadia, arcade sticks and unbranded pads. About 300 models are known by name. A pad that is not gets a likely layout. If its buttons are mixed up, put its line from the [SDL controller database](https://github.com/mdqinc/SDL_GameControllerDB) in a file `gamecontrollerdb.txt` next to the game; lines for Windows are used. With several controllers connected, the one you press is the one that plays.
+
+USB and Bluetooth both work, except that a Switch Pro Controller needs Bluetooth on Windows. Pair the controller in Windows first; it can connect, sleep and reconnect while you play. A Stadia controller has to be in Bluetooth mode.
+
+Linux, the browser version and Android read the same controllers with the same icons. See [Linux](linux.md#controllers) for its mapping file. A browser shows a controller to the game only after you press a button on it.
 
 A PlayStation 3 controller needs a driver before Windows sees it as a controller. With Steam Input or DS4Windows running, the game sees an Xbox controller, so choose the icons yourself. Controllers do not rumble.
 

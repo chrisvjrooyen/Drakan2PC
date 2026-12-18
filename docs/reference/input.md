@@ -30,11 +30,32 @@ Use the `functions.csv` entry addresses for hooks.
   their power-on value, which reads as half pressed.
 * A guessed "joystick" (not a gamepad by Windows' own class) counts after its first button press, because a throttle's
   axes rest off centre. Wheels, flight sticks and the like are ignored unless a mapping names them.
+* Bluetooth pads come through the same two interfaces, the two Xbox Bluetooth kinds through XInput. A pad that stops
+  answering is disconnected at once and tried again every second while Windows still lists it; one that is listed
+  before it answers is tried ten times.
+* PlayStation 4 / 5 and Switch Pro pads have a second, long Bluetooth report (`ControllerReports.h`; DualShock 4 0x11 to
+  0x19, DualSense 0x31, Switch Pro 0x30 / 0x21). Steam, DS4Windows and emulators switch a pad to it, and DirectInput then
+  sees no movement until the pad is turned off. The thread reads the reports itself beside DirectInput and uses the long
+  one when it comes. It never writes to the pad, so it does not switch the mode for other programs.
 * Not supported: Switch Pro over USB (needs a handshake DirectInput cannot send; Bluetooth works), a PlayStation 3 pad
   without a driver, rumble.
 * `controller_probe [seconds]` (runtime tests build) prints the pad the game would use, its icons and what it sends.
 
-Linux reads controllers through GLFW (`drakan_input_glfw.cpp`), the browser and Android through their own hosts.
+### Linux, browser, Android
+
+All of them use one pad at a time by the rule above (`PadChoice.h`; `choose` in `gamepads.js`; Android follows the device
+that sent the last event) and report its name and ids for the icons. USB and Bluetooth pads come the same way.
+
+* Linux (`drakan_input_glfw.cpp`): GLFW's built-in table matches the whole GUID with its bus number, so it misses many
+  pads over Bluetooth. `guessLinuxMapping` then builds the line: the kernel drivers' order for PlayStation, Switch and
+  Xbox pads, otherwise a likely one. A guessed pad counts after its first button press. Keyboards, touchpads, motion
+  sensors, wheels and flight controls are left out by name.
+* Browser (`runtime/web/gamepads.js`): the Gamepad API, with a guessed layout when the browser has none. A page sees a
+  pad only after a button press, so `ui_prompts = auto` starts with keys in the game's own text.
+* Android (`drakan_window_android.cpp`): key and motion events; name, ids and axes from `android.view.InputDevice`.
+  Numbered buttons (`BUTTON_1` ...) are read in the PlayStation order. A pad that is gone is noticed within a second.
+  The game's own text names the touch controls.
+
 Which icons belong to a pad: [ui-prompts.md](ui-prompts.md) section 14.
 
 ## Gamepad layout on foot

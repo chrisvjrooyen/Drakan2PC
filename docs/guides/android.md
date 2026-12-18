@@ -60,7 +60,7 @@ Drag the lower-left control to move and swipe the right side to look or aim. Hol
 control. Tap **Lock** to acquire or release a target, and **Cycle** to switch to the next available target. The
 three round buttons handle attack, jump and interaction on foot, and breath, climb and dive on Arokh. Tap **More**
 beside movement for the remaining actions. You can move while holding another control with a second finger.
-Touch prompts appear in the menus. Using a game controller hides the on-screen gameplay controls until you touch the screen.
+Touch prompts appear in the menus. Bluetooth and USB game controllers work, with their own button icons in the menus. Using a game controller hides the on-screen gameplay controls until you touch the screen.
 Android uses the modern title menu for touch navigation. The Options menu includes settings for a connected controller.
 In Options, swipe up or down to scroll the settings list. Swipe left or right across the list to switch tabs, or tap a tab directly.
 

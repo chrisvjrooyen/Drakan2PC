@@ -1,4 +1,5 @@
 #include "input/HostInput.h"
+#include "input/PadChoice.h"
 #include "input/ControllerIcons.h"
 #include "input/ThreadBoost.h"
 #include <algorithm>
@@ -399,26 +400,26 @@ static GamepadState pollXInputGamepad(float deadzone, bool preferActive, DWORD* 
 }
 
 GamepadState pollHostGamepad(float deadzone, bool preferActive, unsigned waitMs) {
-    struct Candidate {
-        unsigned source; // 1 + XInput slot, or kDirectInput + the pad's id
-        GamepadState state;
-        const ControllerInfo* info; // nullptr: XInput, asked for when the pad is chosen
-    };
+    // Sources: 1 + XInput slot, or kDirectInput + the pad's id.
     constexpr unsigned kDirectInput = 0x100;
     thread_local unsigned current = 0;
 
     const std::vector<DirectInputPad> others = directInputPads(waitMs);
-    std::vector<Candidate> pads;
+    std::vector<PadCandidate> pads;
+    std::vector<const ControllerInfo*> infos; // nullptr: XInput, asked for when the pad is chosen
     DWORD slot = 0;
-    if (const GamepadState x = pollXInputGamepad(deadzone, preferActive, &slot); x.connected)
-        pads.push_back({1 + slot, x, nullptr});
+    if (const GamepadState x = pollXInputGamepad(deadzone, preferActive, &slot); x.connected) {
+        pads.push_back({1 + slot, x});
+        infos.push_back(nullptr);
+    }
     for (const DirectInputPad& p : others) {
         if (!p.trusted)
             continue;
         GamepadState g = p.state;
         applyRadialDeadzone(g.lx, g.ly, deadzone, &g.lx, &g.ly);
         applyRadialDeadzone(g.rx, g.ry, deadzone, &g.rx, &g.ry);
-        pads.push_back({kDirectInput + p.id, g, &p.info});
+        pads.push_back({kDirectInput + p.id, g});
+        infos.push_back(&p.info);
     }
     if (pads.empty()) {
         if (current)
@@ -426,23 +427,12 @@ GamepadState pollHostGamepad(float deadzone, bool preferActive, unsigned waitMs)
         current = 0;
         return {};
     }
-    const auto inUse = [](const GamepadState& g) { return g.buttons || g.lx || g.ly || g.rx || g.ry; };
-    const auto find = [&](auto&& wanted) { return std::find_if(pads.begin(), pads.end(), wanted); };
-    auto chosen = find([&](const Candidate& c) { return c.source == current; });
-    if (chosen == pads.end() || !inUse(chosen->state)) {
-        if (const auto active = find([&](const Candidate& c) { return inUse(c.state); }); active != pads.end())
-            chosen = active;
-        else if (chosen == pads.end())
-            chosen = pads.begin();
-    } else if (!chosen->state.buttons) { // only a stick: a button press elsewhere wins
-        if (const auto pressed = find([](const Candidate& c) { return c.state.buttons != 0; }); pressed != pads.end())
-            chosen = pressed;
+    const size_t chosen = choosePad(pads, current);
+    if (pads[chosen].source != current) {
+        current = pads[chosen].source;
+        setActiveController(infos[chosen] ? *infos[chosen] : xinputInfo(current - 1));
     }
-    if (chosen->source != current) {
-        current = chosen->source;
-        setActiveController(chosen->info ? *chosen->info : xinputInfo(current - 1));
-    }
-    return chosen->state;
+    return pads[chosen].state;
 }
 
 void HostInput::poll(FrameInput& in, bool gamepadEnabled, float dz) {

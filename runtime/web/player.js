@@ -143,16 +143,20 @@ canvas.addEventListener('wheel', event => {
   const notches = Math.trunc(wheelRest / 100);
   if (notches) { wheelRest -= notches * 100; window.Module?._drakan_web_wheel?.(notches); }
 }, {passive:false});
-// The first standard-mapping gamepad, sampled every animation frame (the Gamepad API is main-thread only).
+// The controller in use (gamepads.js), sampled every animation frame (the Gamepad API is main-thread only).
+const padChoice = {};
+let padShown = null;
 function pollGamepad() {
   if (gameActive() && !issueReport.open) {
-    const pad = Array.from(navigator.getGamepads?.() || []).find(p => p && p.connected && p.mapping === 'standard');
-    if (pad) {
-      let buttons = 0;
-      pad.buttons.forEach((b, i) => { if (i < 16 && (b.pressed || b.value > 0.5)) buttons |= 1 << i; });
-      const a = i => pad.axes[i] || 0;
-      window.Module?._drakan_web_gamepad?.(1, buttons, a(0), a(1), a(2), a(3));
-    } else window.Module?._drakan_web_gamepad?.(0, 0, 0, 0, 0, 0);
+    const pad = DrakanGamepads.choose(navigator.getGamepads?.(), padChoice);
+    const shown = pad ? pad.key : '';
+    if (shown !== padShown && window.Module?._drakan_web_gamepad_info) { // its button icons
+      padShown = shown;
+      const {vendor, product, name} = DrakanGamepads.identify(pad?.id);
+      for (const c of name) window.Module._drakan_web_gamepad_name(c.codePointAt(0));
+      window.Module._drakan_web_gamepad_info(pad ? 1 : 0, vendor, product);
+    }
+    window.Module?._drakan_web_gamepad?.(pad ? 1 : 0, pad?.buttons || 0, ...(pad?.axes || [0, 0, 0, 0]));
   }
   requestAnimationFrame(pollGamepad);
 }

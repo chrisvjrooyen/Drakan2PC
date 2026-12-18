@@ -145,6 +145,7 @@ bool create(const char* utf8Title, int clientW, int clientH) {
     glfwGetWindowSize(g_window, &ww, &wh);
     onFramebufferSize(g_window, fw, fh);
     refreshMonitor();
+    drakan_input_glfw::findController();
     std::fprintf(stderr, "[window] GLFW %s window: requested %dx%d, window %dx%d, framebuffer %dx%d, monitor %dx%d\n",
                  glfwGetPlatform() == GLFW_PLATFORM_X11 ? "X11" : "other", clientW, clientH, ww, wh, fw, fh,
                  g_monW.load(), g_monH.load());

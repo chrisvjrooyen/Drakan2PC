@@ -43,7 +43,7 @@ WebEventRing& webEvents(WebEventConsumer consumer);
 // Only consumers that registered receive events (an unread ring would fill up and drop).
 void webEventsEnable(WebEventConsumer consumer);
 
-// The first standard-mapping gamepad (navigator.getGamepads, polled by player.js on the main thread).
+// The gamepad in use (navigator.getGamepads, polled by player.js on the main thread; runtime/web/gamepads.js).
 struct WebGamepad {
     bool connected = false;
     uint32_t buttons = 0; // bit i = standard button i (0 A, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 6 LT, 7 RT, 8 Back, 9 Start,

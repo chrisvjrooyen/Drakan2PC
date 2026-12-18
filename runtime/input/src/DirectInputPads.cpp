@@ -1,6 +1,7 @@
 #ifdef _WIN32
 #include "DirectInputPads.h"
 #include "input/ControllerMap.h"
+#include "input/ControllerReports.h"
 #include "input/ThreadBoost.h"
 
 #define DIRECTINPUT_VERSION 0x0800
@@ -13,6 +14,7 @@
 #include <windows.h>
 #include <dbt.h>
 #include <dinput.h>
+#include <hidsdi.h>
 
 #include <algorithm>
 #include <atomic>
@@ -39,6 +41,8 @@ constexpr LONG kAxisRange = 32767;
 constexpr size_t kMaxPads = 16;      // MsgWaitForMultipleObjects takes at most 63 handles
 constexpr DWORD kPolledMs = 4;       // pads whose driver does not signal changes
 constexpr ULONGLONG kSettleMs = 250; // one plug event brings several notifications
+constexpr ULONGLONG kRetryMs = 1000; // a pad that is there but does not answer, as a Bluetooth pad waking up
+constexpr int kOpenRetries = 10;
 constexpr GUID kHidInterface = {0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
 
 std::string utf8(const wchar_t* text) {
@@ -50,6 +54,104 @@ std::string utf8(const wchar_t* text) {
     out.resize(static_cast<size_t>(length) - 1);
     return out;
 }
+
+// The long reports of a Bluetooth pad (ControllerReports.h), read next to DirectInput: every reader of a HID device
+// gets all its reports. Nothing is ever sent to the pad. While the pad sends short reports, one is looked at per
+// second.
+class LongReportReader {
+public:
+    LongReportReader() = default;
+    LongReportReader(const LongReportReader&) = delete;
+    LongReportReader& operator=(const LongReportReader&) = delete;
+    ~LongReportReader() { close(); }
+
+    void open(const std::wstring& path, uint16_t vendor, uint16_t product) {
+        close();
+        reports_ = LongReports(vendor, product);
+        file_ = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                            FILE_FLAG_OVERLAPPED, nullptr);
+        if (file_ == INVALID_HANDLE_VALUE)
+            return;
+        PHIDP_PREPARSED_DATA parsed = nullptr;
+        HIDP_CAPS caps{};
+        if (HidD_GetPreparsedData(file_, &parsed)) {
+            if (HidP_GetCaps(parsed, &caps) != HIDP_STATUS_SUCCESS)
+                caps.InputReportByteLength = 0;
+            HidD_FreePreparsedData(parsed);
+        }
+        HidD_SetNumInputBuffers(file_, 2); // only the newest reports matter
+        io_.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!caps.InputReportByteLength || !io_.hEvent) {
+            close();
+            return;
+        }
+        buffer_.resize(caps.InputReportByteLength);
+        start();
+    }
+    void close() {
+        if (pending_) {
+            CancelIoEx(file_, &io_);
+            DWORD read = 0;
+            GetOverlappedResult(file_, &io_, &read, TRUE); // the buffer is the driver's until then
+        }
+        if (io_.hEvent)
+            CloseHandle(io_.hEvent);
+        if (file_ != INVALID_HANDLE_VALUE)
+            CloseHandle(file_);
+        file_ = INVALID_HANDLE_VALUE;
+        io_ = {};
+        pending_ = active_ = false;
+        restartAt_ = 0;
+    }
+    HANDLE event() const { return pending_ ? io_.hEvent : nullptr; }
+    ULONGLONG restartAt() const { return restartAt_; }
+    // The pad sends long reports: `state` is its newest one, and DirectInput's state is stale.
+    bool active() const { return active_; }
+    const GamepadState& state() const { return state_; }
+
+    void update() {
+        if (restartAt_ && GetTickCount64() >= restartAt_) {
+            restartAt_ = 0;
+            start();
+        }
+        for (int i = 0; pending_ && i < 8; ++i) {
+            DWORD read = 0;
+            if (!GetOverlappedResult(file_, &io_, &read, FALSE)) {
+                if (GetLastError() != ERROR_IO_INCOMPLETE) { // unplugged: the owner notices through DirectInput
+                    pending_ = false;
+                    close();
+                }
+                return;
+            }
+            pending_ = false;
+            const LongReports::Kind kind = reports_.read(buffer_.data(), read, state_);
+            if (kind == LongReports::Kind::Short) {
+                active_ = false;
+                restartAt_ = GetTickCount64() + kRetryMs;
+                return;
+            }
+            active_ = active_ || kind == LongReports::Kind::Long;
+            start();
+        }
+    }
+
+private:
+    void start() {
+        ResetEvent(io_.hEvent);
+        pending_ = ReadFile(file_, buffer_.data(), static_cast<DWORD>(buffer_.size()), nullptr, &io_) ||
+                   GetLastError() == ERROR_IO_PENDING;
+        if (!pending_)
+            close();
+    }
+
+    LongReports reports_;
+    HANDLE file_ = INVALID_HANDLE_VALUE;
+    OVERLAPPED io_{};
+    std::vector<uint8_t> buffer_;
+    bool pending_ = false, active_ = false;
+    ULONGLONG restartAt_ = 0;
+    GamepadState state_;
+};
 
 struct Device {
     unsigned id = 0;
@@ -64,6 +166,9 @@ struct Device {
     int sliders = 0;
     RawPadState raw;
     GamepadState state;
+    ULONGLONG retryAt = 0; // not 0: the pad stopped answering and is tried again then
+    std::wstring longPath; // a Bluetooth pad that may send long reports
+    LongReportReader longReports;
 
     Device() = default;
     Device(const Device&) = delete;
@@ -117,6 +222,11 @@ struct Device {
         return DIENUM_CONTINUE;
     }
 
+    void openLongReports() {
+        if (!longPath.empty())
+            longReports.open(longPath, info.vendor, info.product);
+    }
+
     // False when the device is gone.
     bool update() {
         DIJOYSTATE2 s{};
@@ -145,7 +255,8 @@ struct Device {
             raw.hat[static_cast<size_t>(i)] =
                 LOWORD(angle) == 0xFFFF || i >= shape.hats ? uint8_t{0} : kDirections[(angle + 2250) % 36000 / 4500];
         }
-        state = mapping.apply(raw);
+        longReports.update();
+        state = longReports.active() ? longReports.state() : mapping.apply(raw);
         trusted = trusted || state.buttons != 0;
         return true;
     }
@@ -170,8 +281,10 @@ public:
 private:
     static LRESULT CALLBACK windowProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (msg == WM_DEVICECHANGE)
-            if (auto* self = reinterpret_cast<Pads*>(GetWindowLongPtrW(h, GWLP_USERDATA)))
+            if (auto* self = reinterpret_cast<Pads*>(GetWindowLongPtrW(h, GWLP_USERDATA))) {
                 self->rescanAt_ = GetTickCount64() + kSettleMs;
+                self->openRetries_ = kOpenRetries;
+            }
         return DefWindowProcW(h, msg, w, l);
     }
 
@@ -216,16 +329,27 @@ private:
         while (!stop_) {
             std::vector<HANDLE> events;
             bool polled = false;
+            ULONGLONG wakeAt = rescanAt_; // 0 = nothing is due
+            const auto wake = [&](ULONGLONG at) {
+                if (at && (!wakeAt || at < wakeAt))
+                    wakeAt = at;
+            };
             for (const auto& d : devices_) {
+                wake(d->retryAt);
+                if (d->retryAt)
+                    continue;
                 if (d->polled)
                     polled = true;
                 else
                     events.push_back(d->event);
+                if (d->longReports.event())
+                    events.push_back(d->longReports.event());
+                wake(d->longReports.restartAt());
             }
             DWORD timeout = polled ? kPolledMs : INFINITE;
-            if (rescanAt_) {
+            if (wakeAt) {
                 const ULONGLONG now = GetTickCount64();
-                timeout = std::min(timeout, rescanAt_ > now ? static_cast<DWORD>(rescanAt_ - now) : DWORD{0});
+                timeout = std::min(timeout, wakeAt > now ? static_cast<DWORD>(wakeAt - now) : DWORD{0});
             }
             MsgWaitForMultipleObjectsEx(static_cast<DWORD>(events.size()), events.data(), timeout, QS_ALLINPUT,
                                         MWMO_INPUTAVAILABLE);
@@ -239,13 +363,8 @@ private:
                 rescanAt_ = 0;
                 scan();
             }
-            // A pad that stopped answering is dropped here; the notification of its return finds it again.
-            std::erase_if(devices_, [](const auto& d) {
-                const bool gone = !d->update();
-                if (gone)
-                    std::fprintf(stderr, "[input] controller disconnected: %s\n", d->info.name.c_str());
-                return gone;
-            });
+            for (const auto& d : devices_)
+                refresh(*d);
             publish(false);
         }
         if (notify)
@@ -253,6 +372,29 @@ private:
         devices_.clear(); // before their cooperative-level window goes
         if (window_)
             DestroyWindow(window_);
+    }
+
+    // A pad that stops answering counts as disconnected at once. The scan forgets it if Windows has removed it; one
+    // that Windows still lists (a Bluetooth pad asleep or out of range) is tried again, since no notification may
+    // follow.
+    void refresh(Device& d) {
+        const ULONGLONG now = GetTickCount64();
+        if (d.retryAt > now)
+            return;
+        if (d.update()) {
+            if (d.retryAt) {
+                d.retryAt = 0;
+                d.openLongReports();
+                std::fprintf(stderr, "[input] controller reconnected: %s\n", d.info.name.c_str());
+            }
+            return;
+        }
+        if (!d.retryAt) {
+            d.longReports.close();
+            rescanAt_ = now + kSettleMs;
+            std::fprintf(stderr, "[input] controller disconnected: %s\n", d.info.name.c_str());
+        }
+        d.retryAt = now + kRetryMs;
     }
 
     // gamecontrollerdb.txt next to the game (or next to DRAKAN_INPUT_INI), in SDL's format, as on Linux.
@@ -274,12 +416,17 @@ private:
     void scan() {
         for (auto& d : devices_)
             d->seen = false;
+        openFailed_ = false;
         input_->EnumDevices(DI8DEVCLASS_GAMECTRL, &Pads::onDevice, this, DIEDFL_ATTACHEDONLY);
         std::erase_if(devices_, [](const auto& d) {
-            if (!d->seen)
+            if (!d->seen && !d->retryAt)
                 std::fprintf(stderr, "[input] controller disconnected: %s\n", d->info.name.c_str());
             return !d->seen;
         });
+        if (openFailed_ && openRetries_ > 0) { // listed before it answers, as Bluetooth pads are
+            --openRetries_;
+            rescanAt_ = GetTickCount64() + kRetryMs;
+        }
     }
 
     static BOOL CALLBACK onDevice(const DIDEVICEINSTANCEW* instance, void* context) {
@@ -308,8 +455,10 @@ private:
         }
         if (controllerIgnored(ignored_, d->info.vendor, d->info.product))
             return; // Steam Input already presents this one as an Xbox pad
-        if (FAILED(input_->CreateDevice(instance.guidInstance, &d->device, nullptr)))
+        if (FAILED(input_->CreateDevice(instance.guidInstance, &d->device, nullptr))) {
+            openFailed_ = true;
             return;
+        }
         DIPROPGUIDANDPATH path{};
         path.diph = {sizeof path, sizeof path.diph, 0, DIPH_DEVICE};
         if (SUCCEEDED(d->device->GetProperty(DIPROP_GUIDANDPATH, &path.diph))) {
@@ -318,6 +467,10 @@ private:
                            [](wchar_t c) { return c >= L'a' && c <= L'z' ? static_cast<wchar_t>(c - 32) : c; });
             if (device.find(L"IG_") != std::wstring::npos)
                 return; // an XInput pad: HostInput reads it there
+            // The service id of a Bluetooth HID device. Over USB these pads have one report, which DirectInput knows.
+            if (device.find(L"{00001124-") != std::wstring::npos &&
+                LongReports::supports(d->info.vendor, d->info.product))
+                d->longPath = path.wszPath;
         }
         d->event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (!d->event || FAILED(d->device->SetCooperativeLevel(window_, DISCL_NONEXCLUSIVE | DISCL_BACKGROUND)) ||
@@ -345,14 +498,18 @@ private:
         }
         const HRESULT notification = d->device->SetEventNotification(d->event);
         d->polled = notification == DI_POLLEDDEVICE || FAILED(notification);
-        if (FAILED(d->device->Acquire()) || !d->update())
+        if (FAILED(d->device->Acquire()) || !d->update()) {
+            openFailed_ = true;
             return;
+        }
+        d->openLongReports();
         d->id = ++lastId_;
         const std::string layout = known ? "layout '" + known->name + "'"
                                          : "unknown: guessed layout, correct it with gamecontrollerdb.txt next to the "
                                            "game";
-        std::fprintf(stderr, "[input] controller: %s (%04x:%04x), %d buttons, %d axes, %s\n", d->info.name.c_str(),
-                     d->info.vendor, d->info.product, d->shape.buttons, d->shape.axes, layout.c_str());
+        std::fprintf(stderr, "[input] controller: %s (%04x:%04x), %d buttons, %d axes, %s%s\n", d->info.name.c_str(),
+                     d->info.vendor, d->info.product, d->shape.buttons, d->shape.axes, layout.c_str(),
+                     d->longPath.empty() ? "" : ", Bluetooth");
         devices_.push_back(std::move(d));
     }
 
@@ -360,7 +517,8 @@ private:
         std::vector<DirectInputPad> pads;
         pads.reserve(devices_.size());
         for (const auto& d : devices_)
-            pads.push_back({d->id, d->info, d->state, d->trusted});
+            if (!d->retryAt)
+                pads.push_back({d->id, d->info, d->state, d->trusted});
         std::lock_guard lock(m_);
         pads_ = std::move(pads);
         if (scanned) {
@@ -379,6 +537,8 @@ private:
     IDirectInput8W* input_ = nullptr;
     HWND window_ = nullptr;
     ULONGLONG rescanAt_ = 0;
+    bool openFailed_ = false;
+    int openRetries_ = kOpenRetries;
     unsigned lastId_ = 0;
     ControllerDatabase database_;
     std::string ignored_;
