@@ -2,6 +2,7 @@
 #include "settings/Types.h"
 
 #include "common/Text.h"
+#include "input/ControllerIcons.h"
 #include "input/IniSchema.h"
 
 #include <algorithm>
@@ -217,6 +218,15 @@ const char* padButtonName(std::string_view padAction) {
     return "";
 }
 
+std::string padButtonLabel(std::string_view padAction) {
+    const int slot = drakan_input::iconSlotOfAction(padAction);
+    const PromptStyle style = activePromptStyle();
+    const bool follows = style == PromptStyle::Keyboard || style == PromptStyle::Auto;
+    if (slot < 0 || (follows && !drakan_input::activeController().connected))
+        return padButtonName(padAction);
+    return (*drakan_input::padIconsFor(toIni(style)))[static_cast<size_t>(slot)].name;
+}
+
 const char* padButtonFor(unsigned command, int scheme, PadMode mode) {
     for (const char* b : kSchemeButtons)
         if (padCommand(b, scheme, mode) == command)
@@ -240,7 +250,7 @@ std::vector<PadLayoutLine> padLayout(int scheme, bool twinStick) {
             continue; // the sticks and the D-pad are listed above; L3 has no game function
         if (!*padButtonName(id))
             continue;
-        PadLayoutLine l{d.id, padButtonName(id), d.label, ""};
+        PadLayoutLine l{d.id, padButtonLabel(id), d.label, ""};
         if (const unsigned foot = padCommand(id, scheme, PadMode::OnFoot)) {
             if (const char* f = commandLabel(foot, PadMode::OnFoot))
                 l.onFoot = f;

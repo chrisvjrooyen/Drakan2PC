@@ -11,7 +11,7 @@ add_library(drakan_ui STATIC src/Txd.cpp src/Bindings.cpp src/Draw.cpp src/Promp
 add_library(drakan::ui ALIAS drakan_ui)
 target_include_directories(drakan_ui PUBLIC include)
 # FontAtlas.cpp reuses Dear ImGui's bundled stb_truetype (imstb_truetype.h).
-target_link_libraries(drakan_ui PUBLIC drakan::hle PRIVATE drakan::input_ini drakan::common drakan::imgui drakan::options)
+target_link_libraries(drakan_ui PUBLIC drakan::hle drakan::input_ini PRIVATE drakan::common drakan::imgui drakan::options)
 
 if(DRAKAN_BUILD_RUNTIME_TESTS)
     add_executable(font_atlas_test tests/font_atlas_test.cpp)

@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace dsettings {
@@ -72,18 +73,14 @@ const char* toIni(TexFilter f) {
 const char* toIni(LookMode m) {
     return m == LookMode::Direct ? "direct" : "stick";
 }
+namespace {
+// In the order of PromptStyle.
+constexpr const char* kPromptStyles[] = {"keyboard", "auto",    "ps2",    "ps3",    "ps4",   "ps5",
+                                         "xbox",     "xbox360", "switch", "stadia", "steam", "custom"};
+static_assert(std::size(kPromptStyles) == static_cast<size_t>(PromptStyle::Custom) + 1);
+} // namespace
 const char* toIni(PromptStyle p) {
-    switch (p) {
-        case PromptStyle::Keyboard:
-            return "keyboard";
-        case PromptStyle::Xbox:
-            return "xbox";
-        case PromptStyle::Ps5:
-            return "ps5";
-        case PromptStyle::Ps2:
-            break;
-    }
-    return "ps2";
+    return kPromptStyles[static_cast<size_t>(p)];
 }
 namespace {
 std::atomic<int> g_activePromptStyle{static_cast<int>(PromptStyle::Keyboard)};
@@ -210,17 +207,13 @@ const std::vector<Field>& fields() {
         {"general", "ui_prompts", false, [](const Settings& s) { return std::string(toIni(s.general.prompts)); },
          [](Settings& s, const std::string& v) {
              std::string u = lower(trim(v));
-             if (u == "keyboard")
-                 s.general.prompts = PromptStyle::Keyboard;
-             else if (u == "ps2")
-                 s.general.prompts = PromptStyle::Ps2;
-             else if (u == "xbox")
-                 s.general.prompts = PromptStyle::Xbox;
-             else if (u == "ps5")
-                 s.general.prompts = PromptStyle::Ps5;
+             for (size_t i = 0; i < std::size(kPromptStyles); ++i)
+                 if (u == kPromptStyles[i])
+                     s.general.prompts = static_cast<PromptStyle>(i);
          },
-         "keyboard = key/mouse prompts in the game's text, ps2 = original PlayStation 2 button icons, xbox = Xbox "
-         "controller icons, ps5 = PlayStation 5 controller icons (restart)"},
+         "keyboard = key/mouse prompts in the game's text, auto = the icons of the controller found at start (keyboard "
+         "without one), ps2 = original PlayStation 2 button pictures, or a controller's icons: ps3 | ps4 | ps5 | xbox | "
+         "xbox360 | switch | stadia | steam, custom = your own labels (drakan_input.ini [gamepad] icon_*) (restart)"},
         {"general", "cpu_affinity", false, GETS(general.cpuAffinity),
          [](Settings& s, const std::string& v) {
              const std::string t = lower(trim(v));
@@ -740,6 +733,16 @@ const std::vector<Field>& fields() {
          SETS(controls.padDirectionalModifier), nullptr},
         {"gamepad", "stick_click_crouch", true, GETB(controls.padStickCrouch), SETB(controls.padStickCrouch), nullptr},
         {"gamepad", "quick_bar_stick", true, GETB(controls.padQuickBarStick), SETB(controls.padQuickBarStick), nullptr},
+        {"gamepad", "icon_bottom", true, GETS(controls.padIcons[0]), SETS(controls.padIcons[0]), nullptr},
+        {"gamepad", "icon_right", true, GETS(controls.padIcons[1]), SETS(controls.padIcons[1]), nullptr},
+        {"gamepad", "icon_left", true, GETS(controls.padIcons[2]), SETS(controls.padIcons[2]), nullptr},
+        {"gamepad", "icon_top", true, GETS(controls.padIcons[3]), SETS(controls.padIcons[3]), nullptr},
+        {"gamepad", "icon_l1", true, GETS(controls.padIcons[4]), SETS(controls.padIcons[4]), nullptr},
+        {"gamepad", "icon_r1", true, GETS(controls.padIcons[5]), SETS(controls.padIcons[5]), nullptr},
+        {"gamepad", "icon_l2", true, GETS(controls.padIcons[6]), SETS(controls.padIcons[6]), nullptr},
+        {"gamepad", "icon_r2", true, GETS(controls.padIcons[7]), SETS(controls.padIcons[7]), nullptr},
+        {"gamepad", "icon_select", true, GETS(controls.padIcons[8]), SETS(controls.padIcons[8]), nullptr},
+        {"gamepad", "icon_start", true, GETS(controls.padIcons[9]), SETS(controls.padIcons[9]), nullptr},
     };
     return f;
 }
@@ -1042,6 +1045,16 @@ std::string settingLabel(const std::string& key) {
         {"general.skip_memcard_warning", "Skip memory card warning"},
         {"general.skip_intro_videos", "Skip intro videos"},
         {"general.ui_prompts", "Button prompts"},
+        {"input.gamepad.icon_bottom", "Bottom button"},
+        {"input.gamepad.icon_right", "Right button"},
+        {"input.gamepad.icon_left", "Left button"},
+        {"input.gamepad.icon_top", "Top button"},
+        {"input.gamepad.icon_l1", "Left shoulder"},
+        {"input.gamepad.icon_r1", "Right shoulder"},
+        {"input.gamepad.icon_l2", "Left trigger"},
+        {"input.gamepad.icon_r2", "Right trigger"},
+        {"input.gamepad.icon_select", "Left menu button"},
+        {"input.gamepad.icon_start", "Right menu button"},
         {"general.language", "Language"},
         {"general.cpu_affinity", "CPU cores"},
         {"general.settings_ui_scale", "Settings menu size"},

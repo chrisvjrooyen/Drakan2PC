@@ -1,6 +1,7 @@
 #include "drakan_config.h"
 #include "drakan_text.h"
 
+#include <atomic>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -40,9 +41,9 @@ constexpr Entry kEntries[] = {
      "path of the extracted boot ELF, SCES_500.06 or SCUS_971.28 (optional). Empty = read it straight from the disc "
      "image (env DRAKAN_ELF)"},
     {"general", "ui_prompts", "keyboard",
-     "button prompts in the game's text: keyboard (keys and mouse), xbox, ps5 (PlayStation 5) or ps2 (PlayStation 2 "
-     "icons); needs a restart (env "
-     "DRAKAN_UI_PROMPTS=0|1)"},
+     "button prompts in the game's text: keyboard (keys and mouse), auto (the controller connected at start, else the "
+     "keyboard), ps2 (the original pictures), xbox, xbox360, ps5, ps4, ps3, switch, stadia, steam, or custom (your own "
+     "labels, drakan_input.ini [gamepad] icon_*); needs a restart (env DRAKAN_UI_PROMPTS=0|1)"},
     {"general", "language", "english",
      "english | french | german | italian | spanish: language tree of the disc to load; needs a restart (env "
      "DRAKAN_LANG)"},
@@ -542,6 +543,14 @@ const char* diagnosticValue(const char* env, const char* deepDefault) {
     if (const char* value = std::getenv(env))
         return value;
     return deepLoggingEnabled() ? deepDefault : nullptr;
+}
+
+static std::atomic<bool> g_keyboardPrompts{false};
+void setKeyboardPrompts(bool keyboard) {
+    g_keyboardPrompts = keyboard;
+}
+bool keyboardPrompts() {
+    return g_keyboardPrompts;
 }
 
 bool isSet(const char* section, const char* key, const char* env) {

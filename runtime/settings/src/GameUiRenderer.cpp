@@ -11,6 +11,7 @@
 
 #include "gameui/Model.h"
 #include "gameui/Screen.h"
+#include "input/ControllerIcons.h"
 
 namespace dsettings {
 
@@ -773,30 +774,30 @@ void GameUiRenderer::drawPrompt(ImDrawList* dl, const Rect& r, uint32_t prompt, 
         return;
     }
     if (gamepad_) {
-        const PromptStyle style = activePromptStyle();
-        const bool playstation = style == PromptStyle::Ps5 || style == PromptStyle::Ps2;
-        static const char* face[] = {"A", "B", "Y", "X"};
-        static const ImU32 xboxTone[] = {IM_COL32(110, 200, 90, 255), IM_COL32(220, 80, 70, 255),
-                                         IM_COL32(230, 190, 60, 255), IM_COL32(80, 140, 230, 255)};
-        // Confirm, Back, Secondary, Tertiary = cross (blue), circle (red), triangle (green), square (pink)
-        static const ImU32 psTone[] = {IM_COL32(112, 160, 240, 255), IM_COL32(236, 100, 96, 255),
-                                       IM_COL32(96, 204, 146, 255), IM_COL32(234, 130, 192, 255)};
-        static const int psShape[] = {0, 1, 2, 3};
-        if (prompt <= Tertiary) {
+        // Confirm, Back, Secondary, Tertiary, PagePrev, PageNext, FilterPrev, FilterNext
+        using namespace drakan_input;
+        static constexpr PadIconSlot slots[] = {kIconBottom, kIconRight, kIconTop, kIconLeft,
+                                                kIconL1,     kIconR1,    kIconL2,  kIconR2};
+        const auto icons = padIconsFor(toIni(activePromptStyle())); // the pad in use, unless a set was chosen
+        const PadIcon& icon = (*icons)[slots[std::min<uint32_t>(prompt, FilterNext)]];
+        if (prompt <= Tertiary && (icon.symbol != PadSymbol::None || icon.cap.size() == 1)) {
             const float rad = h * 0.42f;
             dl->AddCircleFilled(c, rad, rgbaA(18, 15, 12, 0.92f * a), 28);
-            const ImU32 base = playstation ? psTone[prompt] : xboxTone[prompt];
-            const ImU32 t = (base & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a * 255.0f) << IM_COL32_A_SHIFT);
+            // Lighter than on the game's own badges, where the disc and not the letter has the colour.
+            const auto tone = [&](int shift) {
+                const int v8 = static_cast<int>(icon.rgb >> shift & 0xffu);
+                return v8 + (255 - v8) / 5;
+            };
+            const ImU32 t = rgbaA(tone(16), tone(8), tone(0), a);
             dl->AddCircle(c, rad, t, 28, std::max(1.0f, h * 0.06f));
-            if (playstation)
-                psSymbol(dl, c, rad * 0.46f, psShape[prompt], t, std::max(1.5f, h * 0.07f));
-            else
-                label(face[prompt], h * 0.52f, t);
+            if (icon.symbol != PadSymbol::None) {
+                static constexpr int shape[] = {0, 0, 1, 3, 2}; // psSymbol: cross, circle, triangle, square
+                psSymbol(dl, c, rad * 0.46f, shape[static_cast<int>(icon.symbol)], t, std::max(1.5f, h * 0.07f));
+            } else
+                label(icon.cap.c_str(), h * 0.52f, t);
             return;
         }
-        static const char* xboxShoulder[] = {"LB", "RB", "LT", "RT"};
-        static const char* psShoulder[] = {"L1", "R1", "L2", "R2"};
-        const char* s = (playstation ? psShoulder : xboxShoulder)[std::min<uint32_t>(prompt - PagePrev, 3)];
+        const char* s = icon.cap.c_str();
         const float w = h * 1.05f, hh = h * 0.62f;
         dl->AddRectFilled(v(c.x - w * 0.5f, c.y - hh * 0.5f), v(c.x + w * 0.5f, c.y + hh * 0.5f),
                           rgbaA(18, 15, 12, 0.92f * a), hh * 0.5f);

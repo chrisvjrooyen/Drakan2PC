@@ -34,6 +34,8 @@ unsigned padCommand(std::string_view padAction, int scheme, PadMode mode);
 // The pad button a pad action token stands for ("TRIANGLE" -> "Triangle", "LSTICK_UP" -> "Left stick up"); "" for
 // tokens with no pad button (ACT:.., QUICK1 ...).
 const char* padButtonName(std::string_view padAction);
+// The same button as it is printed on the controller in use or chosen under Button prompts ("A", "Options").
+std::string padButtonLabel(std::string_view padAction);
 // The scheme button token ("SQUARE" ...) that sends `command` in `scheme` / `mode`; nullptr when none does.
 const char* padButtonFor(unsigned command, int scheme, PadMode mode);
 // One line of the controller layout: a pad button (or the sticks / D-pad as a whole) and what it does.

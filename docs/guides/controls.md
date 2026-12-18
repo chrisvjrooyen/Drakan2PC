@@ -56,6 +56,30 @@ In combat you can keep your thumbs on the sticks. With a melee weapon drawn, hol
 
 Under **PC Settings → Controls → Gamepad**, **On-foot stick layout** defaults to **Automatic**. In Order of the Flame, the left stick moves and strafes while the right stick turns Rynn and looks up or down. Choose **Twin-stick** to use that layout in The Ancients' Gates too, or **Native** to use the selected original scheme on foot. Mounted controls follow the original scheme.
 
+### Which controllers work
+
+On Windows the game reads Xbox style controllers through XInput and everything else through DirectInput: DualShock 4, DualSense, Switch Pro (over Bluetooth), Stadia, arcade sticks and unbranded USB or Bluetooth pads. About 300 models are known by name. A pad that is not gets a likely layout. If its buttons are mixed up, put its line from the [SDL controller database](https://github.com/mdqinc/SDL_GameControllerDB) in a file `gamecontrollerdb.txt` next to the game; lines for Windows are used. With several controllers connected, the one you press is the one that plays.
+
+A PlayStation 3 controller needs a driver before Windows sees it as a controller. With Steam Input or DS4Windows running, the game sees an Xbox controller, so choose the icons yourself. Controllers do not rumble.
+
+### Button icons
+
+**PC Settings → Gameplay → Button prompts** decides which buttons the game names. **Automatic** shows the buttons of the controller that is connected when the game starts, or your keys without one. You can also choose a set: Xbox, Xbox 360, PlayStation 5, 4, 3 or 2, Nintendo Switch, Google Stadia or Steam. The modern menus follow the controller in your hands at once; the game's own text and pictures change after a restart.
+
+If your controller has other letters than the game shows, choose **Custom labels** and set them under **PC Settings → Controls → Controller button labels**, by position: for example X on the bottom button and Y on the right one. This changes the icons, not what the buttons do. In `drakan_input.ini` a label can be any one to three characters, with a colour if you like, and one controller can have labels of its own that are used whenever it is the one in use and the prompts follow the controller (Automatic, Custom labels, and the modern menus with Keyboard and mouse):
+
+```ini
+[gamepad]
+icon_bottom = X:3478D6
+
+[controller 2563:0526]
+icons = xbox
+icon_bottom = X
+icon_right = Y
+```
+
+The number is the controller's USB id. The game's log prints it when the controller is found.
+
 ## Riding Arokh
 
 The mouse turns Arokh, in the air and on the ground. **A / D strafe him sideways**, as they strafe Rynn on foot, with either steering mode (**F1 → Controls → Arokh → Steering**: Mouse or Right stick emulation). W / S fly forward and back, **Space** climbs and **Left Ctrl / C** dives. To make A / D turn him as on the PS2 pad, switch off **A / D strafe on Arokh** (`[keyboard] dragon_strafe = 0`); `[keyboard] strafe = 0` turns strafing off on foot and on Arokh. A physical controller's left stick keeps the game's own mapping.

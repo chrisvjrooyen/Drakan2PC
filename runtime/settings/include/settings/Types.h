@@ -1,5 +1,6 @@
 // Settings data model (platform free, std only). Field names mirror drakan.ini / drakan_input.ini keys.
 #pragma once
+#include <array>
 #include <string>
 #include <vector>
 
@@ -17,7 +18,9 @@ enum class Aspect {
 enum class Deinterlace { Weave, Bob, Blend };
 enum class TexFilter { Game, Point, Bilinear };
 enum class LookMode { Direct, Stick };
-enum class PromptStyle { Keyboard, Ps2, Xbox, Ps5 }; // ini [general] ui_prompts = keyboard | ps2 | xbox | ps5
+// ini [general] ui_prompts. Auto = the controller in use, the keyboard without one; Ps2 = the game's own pictures;
+// Custom = the player's labels ([gamepad] icon_* in drakan_input.ini); the others are the sets of ControllerIcons.h.
+enum class PromptStyle { Keyboard, Auto, Ps2, Ps3, Ps4, Ps5, Xbox, Xbox360, Switch, Stadia, Steam, Custom };
 enum class UiFont { Builtin, Game, Custom };
 UiFont uiFontFromName(const std::string& name);
 void setActiveUiFont(UiFont font);
@@ -211,8 +214,11 @@ struct ControlSettings {
     std::string padDirectionalModifier = "L2";     // [gamepad] directional_modifier (button combination; NONE = off)
     bool padStickCrouch = true;                    // [gamepad] stick_click_crouch (L3 = Crouch on foot)
     bool padQuickBarStick = true;                  // [gamepad] quick_bar_stick (right stick steps the held bar)
-    BindingLayer game;                             // [bindings]
-    BindingLayer menu;                             // [menu_bindings]
+    // [gamepad] icon_bottom .. icon_start (drakan_input::PadIconSlot order): button labels, auto = as detected
+    std::array<std::string, 10> padIcons = {"auto", "auto", "auto", "auto", "auto",
+                                            "auto", "auto", "auto", "auto", "auto"};
+    BindingLayer game; // [bindings]
+    BindingLayer menu; // [menu_bindings]
     bool operator==(const ControlSettings&) const = default;
 };
 

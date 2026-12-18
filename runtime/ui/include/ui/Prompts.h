@@ -76,8 +76,8 @@ struct Options {
     std::string overridesDir; // overrides/<FILE>/...
     bool prompts = true;      // generate the keyboard/mouse (or controller) prompts
     bool touch = false;
-    PadStyle pad = PadStyle::None;             // Xbox / PlayStation 5: name that controller's buttons, not keys
-    PromptOverride::GeneratedHook onGenerated; // see PromptOverride::setGeneratedHook
+    std::shared_ptr<const drakan_input::PadIcons> pad; // set: name this controller's buttons, not keys
+    PromptOverride::GeneratedHook onGenerated;         // see PromptOverride::setGeneratedHook
     // Environment (DRAKAN_INPUT_INI, DRAKAN_OVERRIDES, DRAKAN_UI_PROMPTS=0) + executable directory / working directory
     // lookup.
     static Options fromEnvironment();

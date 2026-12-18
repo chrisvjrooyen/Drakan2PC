@@ -104,8 +104,8 @@ Loc padLoc(const Label& l, int lang) {
         {{"Triangle", "Dreieck", "Triangle", "Triangolo", "Tri\xc3\xa1ngulo"}},
     };
     std::string n = l.name;
-    if (l.padPs5 && l.padSymbol >= 1 && l.padSymbol <= 4)
-        n = syms[l.padSymbol - 1].name[lang];
+    if (l.padSymbol != drakan_input::PadSymbol::None) // Cross, Circle, Square, Triangle
+        n = syms[static_cast<int>(l.padSymbol) - 1].name[lang];
     else if (l.name == "Create")
         n = lang == FR   ? "Cr\xc3\xa9"
                            "er"

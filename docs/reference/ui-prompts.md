@@ -243,7 +243,7 @@ backslash 0 3 digit (the XDB form) or as the control bytes 0x18..0x1f.
 `gameui::IGuestMemory::readString` now expands both forms through `gameui::expandGlyphEscapes`
 (`runtime/gameui/src/GlyphText.cpp`) into the name of the control the original UI shows: the key of
 `drakan_input.ini` (W A S D for the stick directions, the bound keys for Circle / Square / Triangle / Cross), the
-chosen controller's buttons (`ui_prompts = xbox | ps5`; a run of direction glyphs reads "Left Stick") or the PS2 pad
+chosen controller's buttons (`ui_prompts = auto | xbox | ps5 | ...`, section 14; a run of direction glyphs reads "Left Stick") or the PS2 pad
 names (`ui_prompts = ps2`). `drakan_ui::glyphLabels` derives the names from the same `Bindings` the glyph font is
 generated from; `drakan_overrides.cpp` hands them to `gameui::setGlyphNames` at start. Menu prompts that the text rule
 already rewrote (the Cross glyph in confirm lines) are unaffected. Like the generated font, the names follow the
@@ -259,3 +259,30 @@ chosen at startup.
 
 On Windows the menu polls all four XInput slots with the same reader as gameplay. It can use an active controller
 while another one is idle and checks for newly connected devices while the menu is open.
+
+## 14. Controller icon sets and custom labels (2026-12-18)
+
+`runtime/input/include/input/ControllerIcons.h` holds what is printed on the known controllers, by button position.
+`[general] ui_prompts` picks one:
+
+| Value | Shows |
+|---|---|
+| `keyboard` (default) | keys and mouse buttons; the modern menus still show the pad's icons while a pad is used |
+| `auto` | the controller connected at start, keys without one |
+| `xbox`, `xbox360` | A B X Y, LB RB LT RT; View / Menu or Back / Start |
+| `ps5`, `ps4`, `ps3` | the symbols, L1 R1 L2 R2; Create / Options, Share / Options or Select / Start |
+| `ps2` | the game's original pictures and text |
+| `switch` | bottom B, right A, left Y, top X, L R ZL ZR, - and + |
+| `stadia`, `steam` | A B X Y in plain grey, L1 R1 L2 R2; Options / Menu or View / Menu |
+| `custom` | `[gamepad] icon_*` of `drakan_input.ini` over the detected set |
+
+* Detection uses the USB ids, then words in the device name; an unknown pad gets the Xbox letters.
+* A label is `CROSS`, `CIRCLE`, `SQUARE`, `TRIANGLE` or 1 to 3 characters the prompt font has, with an optional
+  `:RRGGBB`. Face buttons with one character or a symbol draw as round badges, longer ones as text caps.
+* `[controller VVVV:PPPP]` sections (`icons = <set>`, `icon_*`) apply to that pad with `auto`, `custom` and, in the modern
+  menus, `keyboard`.
+* Two users read the sets: `drakan_ui::Bindings::pad` (the game's text, font and pictures, built once at start, so they
+  need a restart) and `GameUiRenderer::drawPrompt` with `padButtonLabel` (the menus, live through
+  `setActiveController`).
+* `auto` in the game's own text needs the pad at start-up. On Linux GLFW finds controllers later, so there `auto` gives
+  keys in the game's text; choose the set by name.

@@ -631,11 +631,15 @@ void audioPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& env
     }
 }
 
-// "L2+R2" -> "L2 + R2" (a [gamepad] button combination as the player reads it).
+// "L2+R2" -> "L2 + R2", or "LT + RT" on an Xbox pad (a [gamepad] button combination as the player reads it).
 std::string comboName(const std::string& combo) {
     std::string out;
-    for (char ch : combo)
-        out += ch == '+' ? std::string(" + ") : std::string(1, ch);
+    for (size_t at = 0; at <= combo.size();) {
+        const size_t end = std::min(combo.find('+', at), combo.size());
+        const std::string button = combo.substr(at, end - at), name = padButtonLabel(button);
+        out += (at ? " + " : "") + (name.empty() ? button : name);
+        at = end + 1;
+    }
     return out;
 }
 
@@ -675,9 +679,9 @@ void controllerLayout(gameui::SettingPage& pg, const ControlSettings& c, bool pa
         return;
     SettingSection extras{"Gamepad extras", {}};
     const char* attack = padButtonFor(0x4006, scheme, PadMode::OnFoot);
-    const std::string attackName = attack ? padButtonName(attack) : "Attack";
+    const std::string attackName = attack ? padButtonLabel(attack) : "Attack";
     if (c.padStickCrouch)
-        info(extras, "pad_extra.stick_crouch", "L3", "Crouch (on foot)",
+        info(extras, "pad_extra.stick_crouch", padButtonLabel("L3"), "Crouch (on foot)",
              "Click the left stick to crouch, or to dodge on the move (L3 crouches, under Gamepad).");
     if (c.padDirectionalAttack != "off") {
         const bool modifier = c.padDirectionalAttack == "modifier";
@@ -704,16 +708,73 @@ void controllerLayout(gameui::SettingPage& pg, const ControlSettings& c, bool pa
     if (c.padQuickBarStick)
         if (const char* quick = padButtonFor(0x403a, scheme, PadMode::OnFoot))
             info(extras, "pad_extra.quick_bar_stick",
-                 gameui::settingsText("Hold") + " " + gameui::settingsText(padButtonName(quick)) + " + " +
+                 gameui::settingsText("Hold") + " " + gameui::settingsText(padButtonLabel(quick)) + " + " +
                      gameui::settingsText("Right stick"),
                  "Browse quick items",
-                 gameui::settingsText("While you hold Quick Inventory (") + gameui::settingsText(padButtonName(quick)) +
+                 gameui::settingsText("While you hold Quick Inventory (") +
+                     gameui::settingsText(padButtonLabel(quick)) +
                      gameui::settingsText("), push the right stick left or right to step through the quick items. "
                                           "Release to use the highlighted item (a weapon is drawn, or put away if "
                                           "already in hand; a consumable is used), then the bar closes (Right stick "
                                           "browses quick items, under Gamepad)."));
     if (!extras.rows.empty())
         pg.sections.push_back(std::move(extras));
+}
+
+// What is printed on the player's controller, for Button prompts = Custom.
+void buttonLabels(gameui::SettingPage& pg, const Settings& st, bool pad) {
+    pg.sections.push_back({"Controller button labels", {}});
+    Builder b{st};
+    b.sec = &pg.sections.back();
+    const std::initializer_list<std::pair<const char*, const char*>> face = {{"auto", "As detected"},
+                                                                             {"A", "A"},
+                                                                             {"B", "B"},
+                                                                             {"X", "X"},
+                                                                             {"Y", "Y"},
+                                                                             {"CROSS", "Cross"},
+                                                                             {"CIRCLE", "Circle"},
+                                                                             {"SQUARE", "Square"},
+                                                                             {"TRIANGLE", "Triangle"},
+                                                                             {"1", "1"},
+                                                                             {"2", "2"},
+                                                                             {"3", "3"},
+                                                                             {"4", "4"}};
+    const std::initializer_list<std::pair<const char*, const char*>> shoulder = {{"auto", "As detected"},
+                                                                                 {"L1", "L1"},
+                                                                                 {"R1", "R1"},
+                                                                                 {"L2", "L2"},
+                                                                                 {"R2", "R2"},
+                                                                                 {"LB", "LB"},
+                                                                                 {"RB", "RB"},
+                                                                                 {"LT", "LT"},
+                                                                                 {"RT", "RT"},
+                                                                                 {"L", "L"},
+                                                                                 {"R", "R"},
+                                                                                 {"ZL", "ZL"},
+                                                                                 {"ZR", "ZR"}};
+    const std::initializer_list<std::pair<const char*, const char*>> middle = {
+        {"auto", "As detected"}, {"SEL", "SEL"}, {"STA", "STA"}, {"BCK", "BCK"}, {"VW", "VW"}, {"MNU", "MNU"},
+        {"SHR", "SHR"},          {"CRT", "CRT"}, {"OPT", "OPT"}, {"-", "-"},     {"+", "+"}};
+    const auto row = [&](const char* key, const char* label, auto items) {
+        SettingRow& r = b.choice(key, label,
+                                 "What is printed on this button of your controller. It changes the icon, not what the "
+                                 "button does. Menus follow at once, the game's own text after a restart. Other labels "
+                                 "and colours can be written in drakan_input.ini.",
+                                 items, false, pad && st.general.prompts == PromptStyle::Custom);
+        r.needs = "Needs Button prompts: Custom labels (under Gameplay).";
+        if (r.current < 0)
+            r.currentLabel = r.currentValue; // typed in drakan_input.ini
+    };
+    row("input.gamepad.icon_bottom", "Bottom button", face);
+    row("input.gamepad.icon_right", "Right button", face);
+    row("input.gamepad.icon_left", "Left button", face);
+    row("input.gamepad.icon_top", "Top button", face);
+    row("input.gamepad.icon_l1", "Left shoulder", shoulder);
+    row("input.gamepad.icon_r1", "Right shoulder", shoulder);
+    row("input.gamepad.icon_l2", "Left trigger", shoulder);
+    row("input.gamepad.icon_r2", "Right trigger", shoulder);
+    row("input.gamepad.icon_select", "Left menu button", middle);
+    row("input.gamepad.icon_start", "Right menu button", middle);
 }
 
 void controlsPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& env) {
@@ -860,7 +921,8 @@ void controlsPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& 
     b.sec = &pg.sections.back();
     b.toggle("input.gamepad.enabled", "Use gamepad",
              env.caps.touchControls ? "Use a connected controller alongside the touch controls."
-                                    : "Merge an XInput pad with keyboard and mouse.",
+                                    : "Play with a connected controller next to keyboard and mouse: Xbox, PlayStation, "
+                                      "Switch, Stadia and other USB or Bluetooth pads.",
              false, env.caps.gamepad);
     b.choice("input.gamepad.layout", "On-foot stick layout",
              "Twin-stick: left stick moves and strafes, right stick turns Rynn and looks up or down. "
@@ -916,6 +978,7 @@ void controlsPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& 
         combo.needs = "Needs Use gamepad and the developer debug menu.";
         if (combo.current < 0)
             combo.currentLabel = c.debugMenuCombo; // a custom combination from drakan_input.ini
+        buttonLabels(pg, st, pad);
     }
 }
 
@@ -941,12 +1004,22 @@ void gameplayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& 
     if (!caps.touchControls)
         b.choice("general.ui_prompts", "Button prompts",
                  "Which buttons the game shows in its text, help pictures and menus. Keyboard and mouse follows your "
-                 "key bindings. Xbox and PlayStation 5 show that controller's buttons (A, B, X, Y or the PlayStation "
-                 "symbols), and PlayStation 2 keeps the game's original pictures. Takes effect after a restart.",
+                 "key bindings. Automatic shows the buttons of the controller that is connected when the game starts, "
+                 "or your keys without one. The other choices always show that controller, and Custom labels shows "
+                 "what you set under Controls > Controller button labels. Takes effect after a restart; the modern "
+                 "menus follow at once.",
                  {{"keyboard", "Keyboard and mouse"},
+                  {"auto", "Automatic (connected controller)"},
                   {"xbox", "Xbox icons"},
+                  {"xbox360", "Xbox 360 icons"},
                   {"ps5", "PlayStation 5 icons"},
-                  {"ps2", "PlayStation 2 icons (original)"}},
+                  {"ps4", "PlayStation 4 icons"},
+                  {"ps3", "PlayStation 3 icons"},
+                  {"ps2", "PlayStation 2 icons (original)"},
+                  {"switch", "Nintendo Switch icons"},
+                  {"stadia", "Google Stadia icons"},
+                  {"steam", "Steam icons"},
+                  {"custom", "Custom labels"}},
                  true, caps.promptStyle);
     {
         SettingRow& r = b.choice("general.language", "Language",

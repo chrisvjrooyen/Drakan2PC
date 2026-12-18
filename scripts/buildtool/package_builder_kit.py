@@ -56,6 +56,7 @@ BUILDER_DIRECTORIES = (
     "scripts/launchers/",
     "third_party/fonts/",
     "third_party/imgui/",
+    "third_party/sdl-gamepad-db/",
 )
 BUILDER_FILES = {
     "BUILDING.md",

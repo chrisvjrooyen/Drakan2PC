@@ -199,16 +199,6 @@ int capWidth(const Label& l, int minW) {
 }
 
 namespace {
-// Button colours of the controller badges (opaque alpha taken from the style).
-Rgba padTone(const Label& l, uint8_t a) {
-    static const Rgba xbox[] = {{0, 0, 0, 0}, {82, 176, 62, 0}, {214, 64, 56, 0}, {52, 118, 214, 0}, {236, 190, 36, 0}};
-    static const Rgba ps5[] = {
-        {0, 0, 0, 0}, {104, 156, 236, 0}, {236, 96, 92, 0}, {232, 124, 188, 0}, {88, 200, 140, 0}};
-    Rgba t = (l.padPs5 ? ps5 : xbox)[std::max(0, std::min(4, l.padTone))];
-    t.a = a;
-    return t;
-}
-
 void padLine(Canvas& c, int x0, int y0, int x1, int y1, Rgba col) {
     const int n = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
     for (int i = 0; i <= n; ++i) {
@@ -218,25 +208,28 @@ void padLine(Canvas& c, int x0, int y0, int x1, int y1, Rgba col) {
     }
 }
 
-// A round badge for a face button: a coloured disc with the letter (Xbox), a dark disc with the coloured symbol
-// (PlayStation 5). Flat colours only (the target textures are palettised).
+// A round badge for a face button: a coloured disc with the letter (Xbox and others), a dark disc with the coloured
+// symbol (PlayStation). Flat colours only (the target textures are palettised).
 void drawPadBadge(Canvas& c, int x, int y, int w, int h, const Label& l, const KeyStyle& st) {
     const int d = std::min(w, h);
     const float cx = x + w * 0.5f - 0.5f, cy = y + h * 0.5f - 0.5f, r = d * 0.5f;
-    const Rgba tone = padTone(l, st.text.a);
+    const bool symbol = l.padSymbol != drakan_input::PadSymbol::None;
+    const Rgba tone{static_cast<uint8_t>(l.padRgb >> 16), static_cast<uint8_t>(l.padRgb >> 8),
+                    static_cast<uint8_t>(l.padRgb), st.text.a};
     const Rgba dark{26, 28, 36, st.text.a};
     for (int j = 0; j < h; ++j)
         for (int i = 0; i < w; ++i) {
             const float dx = x + i - cx, dy = y + j - cy;
             if (dx * dx + dy * dy <= r * r)
-                c.set(x + i, y + j, l.padPs5 ? dark : tone);
+                c.set(x + i, y + j, symbol ? dark : tone);
         }
-    if (!l.padPs5) {
+    if (!symbol) {
         const std::string s = l.cap.substr(0, 1);
         const int scale = d >= 16 ? 2 : 1;
         const int tw = textWidth(s, scale), th = kGlyphH * scale;
         const int tx = x + (w - tw) / 2, ty = y + (h - th) / 2;
-        const Rgba ink = l.padTone == 4 ? Rgba{30, 24, 6, st.text.a} : st.text; // dark letter on the yellow Y
+        const bool bright = 3 * tone.r + 6 * tone.g + tone.b > 1600; // a dark letter on the yellow Y
+        const Rgba ink = bright ? Rgba{30, 24, 6, st.text.a} : st.text;
         drawText(c, tx, ty, s, scale, ink);
         if (scale == 2)
             drawText(c, tx + 1, ty, s, 2, ink);
@@ -245,11 +238,11 @@ void drawPadBadge(Canvas& c, int x, int y, int w, int h, const Label& l, const K
     const int mx = (int)std::lround(cx), my = (int)std::lround(cy);
     const int s = std::max(3, (int)(r * 0.5f));
     switch (l.padSymbol) {
-        case 1: // cross
+        case drakan_input::PadSymbol::Cross:
             padLine(c, mx - s, my - s, mx + s, my + s, tone);
             padLine(c, mx - s, my + s, mx + s, my - s, tone);
             break;
-        case 2: // circle
+        case drakan_input::PadSymbol::Circle:
             for (int j = -s - 1; j <= s + 1; ++j)
                 for (int i = -s - 1; i <= s + 1; ++i) {
                     const float dist = std::sqrt((float)(i * i + j * j));
@@ -257,18 +250,18 @@ void drawPadBadge(Canvas& c, int x, int y, int w, int h, const Label& l, const K
                         c.set(mx + i, my + j, tone);
                 }
             break;
-        case 3: // square
+        case drakan_input::PadSymbol::Square:
             c.frame(mx - s, my - s, 2 * s + 1, 2 * s + 1, tone);
             c.frame(mx - s + 1, my - s + 1, 2 * s - 1, 2 * s - 1, tone);
             break;
-        case 4: { // triangle
+        case drakan_input::PadSymbol::Triangle: {
             const int top = my - s, bot = my + s - 1;
             padLine(c, mx, top, mx - s, bot, tone);
             padLine(c, mx, top, mx + s, bot, tone);
             padLine(c, mx - s, bot, mx + s, bot, tone);
             break;
         }
-        default:
+        case drakan_input::PadSymbol::None:
             break;
     }
 }
@@ -277,7 +270,7 @@ void drawPadBadge(Canvas& c, int x, int y, int w, int h, const Label& l, const K
 void drawLabelCap(Canvas& c, int x, int y, int w, int h, const Label& l, const KeyStyle& st) {
     // transparent surround so the cell is fully defined
     c.rect(x, y, w, h, st.bg);
-    if (l.kind == Label::Pad && l.padTone != 0) {
+    if (l.kind == Label::Pad && l.padFace) {
         drawPadBadge(c, x, y, w, h, l, st);
         return;
     }

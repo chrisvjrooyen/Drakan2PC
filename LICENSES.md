@@ -17,6 +17,7 @@ permissive notice; that notice applies to the file on its own.
 | FFmpeg-derived MPEG decoder tables | LGPL-2.1-or-later | `runtime/fmv`, [licenses/FFmpeg-LGPL-2.1.txt](licenses/FFmpeg-LGPL-2.1.txt) |
 | ps2sdk libsd/sdrdrv interface behaviour | AFL-2.0 (credited) | `runtime/spu2` |
 | Dear ImGui | MIT | `third_party/imgui` |
+| SDL controller mappings | zlib | `third_party/sdl-gamepad-db` |
 | Gelasio font | SIL Open Font License 1.1 | `third_party/fonts/gelasio` |
 | Roboto font | Apache-2.0 | [licenses/Roboto-Apache-2.0.txt](licenses/Roboto-Apache-2.0.txt) |
 | wgpu-native licence texts | Apache-2.0 / MIT | `third_party/wgpu-native` |

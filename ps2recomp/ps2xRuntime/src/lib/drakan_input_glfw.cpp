@@ -4,6 +4,8 @@
 #include "drakan_config.h"
 #include "drakan_glfw_keys.h"
 
+#include <input/ControllerIcons.h>
+#include <input/ControllerMap.h>
 #include <input/FrameInput.h>
 #include <input/HostInput.h>
 
@@ -137,6 +139,7 @@ public:
         }
         GLFWgamepadstate pad{};
         bool connected = false;
+        int used = -1;
         for (int j = GLFW_JOYSTICK_1; j <= GLFW_JOYSTICK_LAST; ++j) {
             const unsigned bit = 1u << (j - GLFW_JOYSTICK_1);
             if (!glfwJoystickPresent(j)) {
@@ -158,8 +161,21 @@ public:
                                  "SDL_GameControllerDB line to gamecontrollerdb.txt next to drakan_input.ini\n",
                                  j, name ? name : "?", guid ? guid : "?");
             }
-            if (!connected && gamepad)
-                connected = glfwGetGamepadState(j, &pad);
+            if (!connected && gamepad && glfwGetGamepadState(j, &pad)) {
+                connected = true;
+                used = j;
+            }
+        }
+        if (used != usedPad_) { // its button icons
+            usedPad_ = used;
+            ControllerInfo info;
+            if (connected) {
+                info.connected = true;
+                info.name = glfwGetGamepadName(used);
+                if (const char* guid = glfwGetJoystickGUID(used))
+                    controllerIdsOfGuid(guid, &info.vendor, &info.product);
+            }
+            setActiveController(std::move(info));
         }
         double cx = 0, cy = 0;
         glfwGetCursorPos(window_, &cx, &cy);
@@ -246,6 +262,7 @@ private:
     mutable std::mutex m_;
     bool focused_ = false, padConnected_ = false;
     GLFWgamepadstate pad_{};
+    int usedPad_ = -1; // the joystick slot pad_ comes from
     int cursorX_ = 0, cursorY_ = 0, clientW_ = 0, clientH_ = 0;
 };
 

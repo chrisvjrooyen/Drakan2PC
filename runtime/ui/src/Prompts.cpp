@@ -448,10 +448,10 @@ std::string install(hle::ResourceService& res, const Options& opt) {
     if (nfiles)
         res.addOverride(dir);
     if (opt.prompts) {
-        Bindings b = opt.touch                   ? Bindings::touch()
-                     : opt.pad != PadStyle::None ? Bindings::pad(opt.pad)
-                                                 : Bindings::load(opt.iniPath, &found);
-        found = found || opt.pad != PadStyle::None;
+        Bindings b = opt.touch ? Bindings::touch()
+                     : opt.pad ? Bindings::pad(*opt.pad)
+                               : Bindings::load(opt.iniPath, &found);
+        found = found || opt.pad;
         auto po = std::make_shared<PromptOverride>(b);
         po->setUserOverride(dir);
         if (opt.onGenerated)

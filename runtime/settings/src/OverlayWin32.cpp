@@ -1,4 +1,4 @@
-// SettingsOverlay's Win32 window platform: the window subclass, imgui_impl_win32, F1 and the XInput gamepad combo.
+// SettingsOverlay's Win32 window platform: the window subclass, imgui_impl_win32, F1 and the gamepad combo.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include "OverlayImpl.h"
@@ -74,7 +74,7 @@ public:
     void poll() override {
         const HWND foreground = GetForegroundWindow();
         const bool focused = foreground && GetAncestor(foreground, GA_ROOT) == GetAncestor(hwnd_, GA_ROOT);
-        pad_ = focused ? drakan_input::pollXInputGamepad(0.24f, true) : drakan_input::GamepadState{};
+        pad_ = focused ? drakan_input::pollHostGamepad(0.24f, true) : drakan_input::GamepadState{};
         if (m_->init.enableGamepadCombo)
             pollGamepadCombo();
     }

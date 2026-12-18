@@ -7,6 +7,7 @@
 #include <string>
 
 #include "gameui/UnifiedOptions.h"
+#include "input/ControllerIcons.h"
 #include "settings/Bindings.h"
 #include "settings/ModernSettings.h"
 #include "settings/Schema.h"
@@ -450,6 +451,28 @@ void testControllerLayout() {
     CHECK(ms.schema().revision > r0);
     CHECK(ms.schema().find("pad_layout.TRIANGLE")->text.rfind("Call Arokh / Use", 0) == 0);
     setControllerScheme(0);
+    // The buttons are named as on the controller in use, as soon as it is picked up.
+    ms.schema();
+    drakan_input::setActiveController({true, 0x045e, 0x0b12, "Xbox controller"});
+    CHECK(ms.schema().find("pad_layout.TRIANGLE")->label == "Y" &&
+          ms.schema().find("pad_layout.START")->label == "Menu");
+    CHECK(ms.schema().find("pad_extra.directional_attack")->label == "Hold LT + Left stick + X");
+    drakan_input::setActiveController({true, 0x054c, 0x0ce6, "DualSense"});
+    CHECK(ms.schema().find("pad_layout.TRIANGLE")->label == "Triangle" &&
+          ms.schema().find("pad_layout.START")->label == "Options");
+    setActivePromptStyle(PromptStyle::Switch); // a chosen set wins over the pad
+    CHECK(padButtonLabel("CROSS") == "B" && padButtonLabel("L2") == "ZL" && padButtonLabel("DPAD_UP") == "D-pad up");
+    setActivePromptStyle(PromptStyle::Keyboard);
+    drakan_input::setActiveController({});
+    CHECK(padButtonLabel("CROSS") == "Cross");
+    // The label rows are there always, and usable with Custom labels.
+    Settings own;
+    CHECK(!buildSettingsSchema(own, env(h)).find("input.gamepad.icon_bottom")->enabled);
+    own.general.prompts = PromptStyle::Custom;
+    own.controls.padIcons[0] = "Q:FF0000"; // typed in the ini
+    const gameui::SettingsSchema custom = buildSettingsSchema(own, env(h));
+    const gameui::SettingRow* bottom = custom.find("input.gamepad.icon_bottom");
+    CHECK(bottom->enabled && bottom->current < 0 && bottom->currentLabel == "Q:FF0000");
 }
 
 } // namespace

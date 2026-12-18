@@ -1021,6 +1021,8 @@ static void testInputSchema() {
     rejected("input.mouse.sensitivity_x", "1e999");
     rejected("input.mouse.camera_follow", "nan");
     rejected("input.general.capture_mouse", "maybe");
+    rejected("input.gamepad.icon_bottom", "TOOLONG");
+    rejected("input.gamepad.icon_bottom", "X:12");
     const auto written = [&](const char* key, const char* value, const char* expected) {
         CHECK(setSettingValue(s, key, value));
         CHECK_EQ(settingValue(s, key), std::string(expected));
@@ -1030,6 +1032,13 @@ static void testInputSchema() {
     written("input.general.toggle_key", "none", "NONE");
     written("input.gamepad.debug_menu_combo", "r3+l3", "L3+R3");
     written("input.mouse.dragon_mode", "direct", "mouse");
+    written("input.gamepad.icon_bottom", "x:3478d6", "X:3478D6");
+    written("input.gamepad.icon_bottom", "Triangle", "TRIANGLE");
+    written("input.gamepad.icon_start", "AUTO", "auto");
+    for (const char* style :
+         {"auto", "keyboard", "ps2", "ps3", "ps4", "ps5", "xbox", "xbox360", "switch", "stadia", "steam", "custom"})
+        written("general.ui_prompts", style, style);
+    rejected("general.ui_prompts", "dreamcast");
     written("input.mouse.bow_aim", "PS2", "native");
     written("input.keyboard.directional_attack", "Always", "always");
     // A value the game rejects in the file leaves the default, like the game.

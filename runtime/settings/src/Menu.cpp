@@ -1181,7 +1181,8 @@ void SettingsMenu::drawControllerView() {
     ImGui::PushTextWrapPos(0);
     ImGui::TextColored(
         kMuted, "%s",
-        Tr("The original PlayStation 2 controls. Button prompts in the game show the pad icons.").c_str());
+        Tr("The original controls, with the buttons of your controller. Button prompts in the game show its icons.")
+            .c_str());
     ImGui::TextColored(kMuted,
                        "Controller scheme %c (change it in the game's Options > Controls). Riding Arokh the game uses "
                        "its own flight layout, shown in the last column.",
@@ -1202,8 +1203,8 @@ void SettingsMenu::drawControllerView() {
             ImGui::TableSetupColumn(Tr("Pad").c_str(), ImGuiTableColumnFlags_WidthStretch, 1.0f);
             ImGui::TableHeadersRow();
             for (const ActionDef& d : gameLayer ? gameActions() : menuActions()) {
-                const char* btn = padButtonName(d.id);
-                if (!*btn)
+                const std::string btn = padButtonLabel(d.id);
+                if (btn.empty())
                     continue;
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
@@ -1219,7 +1220,7 @@ void SettingsMenu::drawControllerView() {
                                            Tr("same").c_str()); // a scheme button the flight table leaves alone
                 }
                 ImGui::TableSetColumnIndex(col);
-                ImGui::TextColored(kCream, "%s", btn);
+                ImGui::TextColored(kCream, "%s", Tr(btn.c_str()).c_str());
             }
             ImGui::EndTable();
         }
@@ -1238,13 +1239,13 @@ void SettingsMenu::drawControls() {
                 view = PromptStyle::Keyboard;
             ImGui::SameLine();
             if (PlateWidget((Tr("Controller") + "###cv1").c_str(), ImVec2(S(250), S(46)), !kb))
-                view = kb ? PromptStyle::Ps2 : view;
+                view = kb ? PromptStyle::Auto : view;
         } else {
             if (ImGui::RadioButton(Tr("Keyboard and mouse").c_str(), kb))
                 view = PromptStyle::Keyboard;
             ImGui::SameLine();
             if (ImGui::RadioButton(Tr("Controller").c_str(), !kb))
-                view = kb ? PromptStyle::Ps2 : view;
+                view = kb ? PromptStyle::Auto : view;
         }
         if (caps_.promptStyle) {
             ImGui::SameLine();

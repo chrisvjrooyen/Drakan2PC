@@ -1,5 +1,5 @@
-// Host side: Windows = Raw Input (mouse + keyboard), XInput, cursor capture. Elsewhere HostInput forwards to a
-// HostInputBackend the window layer installs (GLFW on Linux). No game knowledge here.
+// Host side: Windows = Raw Input (mouse + keyboard), XInput and DirectInput pads, cursor capture. Elsewhere HostInput
+// forwards to a HostInputBackend the window layer installs (GLFW on Linux). No game knowledge here.
 #pragma once
 #include "input/FrameInput.h"
 #include <cstdint>
@@ -23,8 +23,11 @@ void setHostInputBackendFactory(std::unique_ptr<HostInputBackend> (*factory)());
 // Radial stick deadzone shared by the hosts: (x, y) in -1..1 -> rescaled outside `deadzone`; returns the raw length.
 float applyRadialDeadzone(float x, float y, float deadzone, float* outX, float* outY);
 #ifdef _WIN32
-// Shared by gameplay and the Windows menu overlay. Each calling thread keeps its own slot and retry times.
-GamepadState pollXInputGamepad(float deadzone, bool preferActive = false);
+// The controller in use, from XInput or DirectInput, for gameplay and the Windows menu overlay. Pads are never merged:
+// another pad takes over when it is used while the current one is idle (one pad can show up in both systems). Each
+// calling thread keeps its own choice, XInput slot and retry times. Publishes setActiveController(). `waitMs`: wait for
+// the first DirectInput scan (start-up).
+GamepadState pollHostGamepad(float deadzone, bool preferActive = false, unsigned waitMs = 0);
 #endif
 
 class HostInput {
@@ -42,7 +45,7 @@ public:
     // runs DefWindowProc as the Raw Input docs require.
     bool handleMessage(void* hwnd, unsigned msg, uintptr_t wParam, intptr_t lParam, intptr_t* result);
 
-    // Per frame: focus, OS cursor, XInput. Fills in.focused / cursor / gamepad.
+    // Per frame: focus, OS cursor, controllers. Fills in.focused / cursor / gamepad.
     void poll(FrameInput& in, bool gamepadEnabled, float deadzone);
     // Hide + clip (true) or release (false) the OS cursor. Safe to call every frame.
     void setCapture(bool captured);

@@ -5,6 +5,7 @@
 // the pages (the overlay's present thread, like SettingsMenu). Contract: runtime/gameui/README.md, "PC Settings
 // pages".
 #pragma once
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -52,7 +53,8 @@ private:
     bool dirty_ = true;
     double nextCaps_ = 0;
     uint32_t revision_ = 0;
-    int scheme_ = -1; // controllerScheme() the schema was built for
+    int scheme_ = -1;    // controllerScheme() the schema was built for
+    uint64_t icons_ = 0; // controllerIconsRevision() the schema was built for
     gameui::SettingsSchema schema_;
 };
 

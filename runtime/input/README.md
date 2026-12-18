@@ -1,4 +1,4 @@
-# Drakan input module (mouse + keyboard + XInput)
+# Drakan input module (mouse, keyboard and controllers)
 
 Standalone C++20 static library `drakan_input` (no PS2Recomp dependency). The runtime owner plugs it into
 `drakan_overrides.cpp` through a small `IGuest` adapter. The platform-independent core also
@@ -10,8 +10,11 @@ remain separate. Static analysis background: `docs/reference/input.md`.
 include/input/DrakanInput.h    integration API (InputModule + global wrappers init/beginFrame/fillPadSample/...)
 include/input/GuestInterface.h IGuest: read/write guest memory, call guest function
 include/input/Config.h         drakan_input.ini model + parser
-include/input/PadSynth.h       pure logic: keys/mouse/XInput -> 32-byte pad sample, command edge events
-include/input/HostInput.h      Win32 Raw Input + XInput (dynamic) + cursor capture
+include/input/PadSynth.h       pure logic: keys/mouse/controller -> 32-byte pad sample, command edge events
+include/input/HostInput.h      Win32 Raw Input + XInput (dynamic) + DirectInput pads + cursor capture
+include/input/ControllerMap.h  SDL format controller mappings: raw DirectInput state -> GamepadState
+include/input/ControllerIcons.h what is printed on the controller in use: icon sets, detection, custom labels
+src/DirectInputPads.cpp        the controllers XInput does not serve (one event driven thread)
 include/input/FrameInput.h     per-frame snapshot + thread-safe accumulator
 tests/input_test.cpp           unit tests (fake guest)
 tests/*_tests.cpp              more CPU tests (menu mouse); all run via ctest, no game launch
@@ -75,8 +78,8 @@ The defaults follow the game's own **Standard controller scheme** (Options > Con
 | 1 2 3 4 5 | `QUICK1..QUICK5` | use / equip the 1st..5th quick-slot item through the native Quick Inventory bar |
 | 6, wheel | `ACT:` ids | Quick Inventory (0x403a), prev/next item through the shipped PC keymap; while the bar is shown the wheel steps it (D-pad Left / Right) |
 | Arrow keys; Left Alt + movement keys + attack with drawn melee | D-pad | Special Moves (one neutral preparation sample before a buffered attack; keyboard movement resumes on release; bow and mounted movement stay native). Without Left Alt (`DIRECTIONAL_ATTACK`, rebindable) a held movement key gives an ordinary attack and Rynn keeps walking / strafing. `[keyboard] directional_attack = modifier` (default) \| `tap` (movement key pressed within 0.25 s before or with the attack) \| `always` (any held movement key, the old behaviour) \| `off` (arrow keys only); Settings > Controls > Keyboard movement > Directional attacks |
-| XInput | A=Cross B=Circle X=Square Y=Triangle LB/RB=L1/R1 LT/RT=L2/R2 Back/Start, sticks, D-pad | merged with keyboard/mouse |
-| XInput on foot | L2 + left stick + Attack; L3; right stick while Quick Inventory is held | directional special move (`[gamepad] directional_attack` / `directional_modifier`); the scheme's Crouch (`stick_click_crouch`); steps the quick bar (`quick_bar_stick`). See `docs/reference/input.md` "Controller combat layout" |
+| Controller | by position: bottom=Cross right=Circle left=Square top=Triangle, shoulders L1/R1, triggers L2/R2, Select/Start, sticks, D-pad. Sources and layouts: `docs/reference/input.md` "Controllers on Windows" | merged with keyboard/mouse |
+| Controller on foot | L2 + left stick + Attack; L3; right stick while Quick Inventory is held | directional special move (`[gamepad] directional_attack` / `directional_modifier`); the scheme's Crouch (`stick_click_crouch`); steps the quick bar (`quick_bar_stick`). See `docs/reference/input.md` "Controller combat layout" |
 
 **Enter / keypad Enter = CROSS in the gameplay layer too** (confirms info boxes / popups with an "OK" button; also Crouch like Ctrl if no popup is detected). Files written before this
 get the two bindings added at load time (`Config::migrate`) unless Enter is bound to something else. The glue also switches to the menu layer automatically whenever the GUI screen manager

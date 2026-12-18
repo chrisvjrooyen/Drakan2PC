@@ -480,15 +480,9 @@ void hookViewHints(uint8_t* ram, R5900Context* c, PS2Runtime* rt) {
         // Use the menu binding here because the shared Triangle glyph depicts the gameplay binding.
         const uint32_t kEquipmentHintsReturn = guestAddress(0x4335e0u), kHintBufferSize = 0x100u;
         if (getRegU32(c, 31) == kEquipmentHintsReturn) {
-            static const bool keyboardPrompts = [] {
-                if (const char* enabled = std::getenv("DRAKAN_UI_PROMPTS"))
-                    return std::atoi(enabled) != 0;
-                const std::string mode = drakan_cfg::getString("general", "ui_prompts", nullptr, "keyboard");
-                return mode == "keyboard";
-            }();
             const uint32_t text = getRegU32(c, 5) & 0x1fffffffu;
             const uint32_t stack = getRegU32(c, 29) & 0x1fffffffu;
-            if (keyboardPrompts && text == stack + 0x10u && text >= 0x100000u &&
+            if (drakan_cfg::keyboardPrompts() && text == stack + 0x10u && text >= 0x100000u &&
                 text <= PS2_RAM_SIZE - kHintBufferSize) {
                 const auto& bindings = module().config().menu;
                 const auto drop = std::find_if(bindings.begin(), bindings.end(), [](const drakan_input::Binding& b) {

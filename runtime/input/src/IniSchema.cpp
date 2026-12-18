@@ -1,4 +1,5 @@
 #include "input/IniSchema.h"
+#include "input/ControllerIcons.h"
 #include "input/FrameInput.h"
 
 #include <algorithm>
@@ -269,6 +270,16 @@ std::vector<KeySpec> buildKeys() {
         {"gamepad", "directional_modifier", Type::PadCombo, "L2"},
         boolKey("gamepad", "stick_click_crouch", "1"),
         boolKey("gamepad", "quick_bar_stick", "1"),
+        {"gamepad", "icon_bottom", Type::Label, "auto"},
+        {"gamepad", "icon_right", Type::Label, "auto"},
+        {"gamepad", "icon_left", Type::Label, "auto"},
+        {"gamepad", "icon_top", Type::Label, "auto"},
+        {"gamepad", "icon_l1", Type::Label, "auto"},
+        {"gamepad", "icon_r1", Type::Label, "auto"},
+        {"gamepad", "icon_l2", Type::Label, "auto"},
+        {"gamepad", "icon_r2", Type::Label, "auto"},
+        {"gamepad", "icon_select", Type::Label, "auto"},
+        {"gamepad", "icon_start", Type::Label, "auto"},
         // [menu]
         boolKey("menu", "mouse", "1"),
         boolKey("menu", "inventory_mouse", "1"),
@@ -369,6 +380,13 @@ bool parseValue(const KeySpec& spec, const std::string& text, Value& out, std::s
             return keyFromName(text, &out.dik) || reject("unknown key " + text);
         case Type::PadCombo:
             return padComboFromText(text, &out.pad) || reject("bad button combination '" + text + "'");
+        case Type::Label: {
+            PadIcon icon;
+            out.label = asciiUpper(trim(text));
+            if (out.label.empty() || out.label == "AUTO")
+                out.label = "auto";
+            return applyIconLabel(text, icon) || reject("bad button label '" + text + "'");
+        }
         case Type::Ignored:
             return true;
     }
@@ -390,6 +408,8 @@ std::string canonicalText(const KeySpec& spec, const Value& value) {
         }
         case Type::PadCombo:
             return padComboToText(value.pad);
+        case Type::Label:
+            return value.label;
         default:
             return {};
     }
@@ -471,13 +491,30 @@ directional_attack = modifier ; when WASD + attack is a directional special move
 
 [gamepad]
 layout = auto               ; auto = twin-stick on foot in Order of the Flame, native in other campaigns
-enabled = 1                ; XInput pad is merged with keyboard/mouse
+enabled = 1                ; a controller is merged with keyboard/mouse
 deadzone = 0.15
 debug_menu_combo = L3+R3   ; hold 0.5 s to open / close the debug menu (Gameplay > Developer); NONE = off
 directional_attack = modifier ; when left stick + Attack is a directional special move: modifier = while directional_modifier is held the left stick is the D-pad, tap = push the stick and attack together, always = whenever the stick is pushed, off = D-pad only
 directional_modifier = L2  ; held for a stick directional attack (it keeps its own meaning, Next Target in scheme A); NONE = off
 stick_click_crouch = 1     ; L3 crouches on foot, so a moving dodge keeps the thumb on the stick
 quick_bar_stick = 1        ; while Quick Inventory is held, push the right stick left / right to step through the bar; release to use the highlighted item and close the bar
+; icon_*: what is printed on your controller, by position, for [general] ui_prompts = custom in drakan.ini. auto = as
+; detected, CROSS | CIRCLE | SQUARE | TRIANGLE = that symbol, or 1 to 3 characters, with an optional colour: X:3478D6
+; Labels for one controller go in a section with its USB ids as the game's log prints them; they need no custom setting:
+;   [controller 2563:0526]
+;   icons = xbox             ; the set to start from: xbox xbox360 ps5 ps4 ps3 ps2 switch stadia steam
+;   icon_bottom = X
+;   icon_right = Y
+icon_bottom = auto
+icon_right = auto
+icon_left = auto
+icon_top = auto
+icon_l1 = auto
+icon_r1 = auto
+icon_l2 = auto
+icon_r2 = auto
+icon_select = auto
+icon_start = auto
 
 [menu]
 mouse = 1                  ; the mouse drives the game's own menus: hover = highlight, left click = confirm, wheel = up/down (or slider left/right), right click = back

@@ -1,4 +1,5 @@
 #include "input/HostInput.h"
+#include "input/ControllerIcons.h"
 #include "input/ThreadBoost.h"
 #include <algorithm>
 #include <cmath>
@@ -14,12 +15,14 @@
 #endif
 #include <windows.h>
 #include <xinput.h>
+#include "DirectInputPads.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cmath>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -28,6 +31,54 @@ namespace drakan_input {
 
 namespace {
 using PFN_XInputGetState = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
+// xinput1_4 ordinal 108 (undocumented, SDL uses it too): the capabilities with the pad's USB ids.
+struct XInputCapabilitiesEx {
+    XINPUT_CAPABILITIES base;
+    WORD vendor, product, version, unused;
+    DWORD unused2;
+};
+using PFN_XInputGetCapabilitiesEx = DWORD(WINAPI*)(DWORD, DWORD, DWORD, XInputCapabilitiesEx*);
+
+struct XInput {
+    HMODULE library = nullptr;
+    PFN_XInputGetState getState = nullptr;
+    PFN_XInputGetCapabilitiesEx getCapabilitiesEx = nullptr;
+    XInput() {
+        for (const std::wstring_view name : {L"xinput1_4.dll", L"xinput9_1_0.dll", L"xinput1_3.dll"}) {
+            library = LoadLibraryW(name.data());
+            if (library) {
+                getState = reinterpret_cast<PFN_XInputGetState>(GetProcAddress(library, "XInputGetState"));
+                if (getState) {
+                    if (name == L"xinput1_4.dll")
+                        getCapabilitiesEx = reinterpret_cast<PFN_XInputGetCapabilitiesEx>(
+                            GetProcAddress(library, MAKEINTRESOURCEA(108)));
+                    break;
+                }
+                FreeLibrary(library);
+                library = nullptr;
+            }
+        }
+    }
+    ~XInput() {
+        if (library)
+            FreeLibrary(library);
+    }
+};
+const XInput& xinputLibrary() {
+    static const XInput xinput;
+    return xinput;
+}
+
+ControllerInfo xinputInfo(DWORD slot) {
+    ControllerInfo info{true, 0, 0, "Xbox controller"};
+    XInputCapabilitiesEx caps{};
+    const XInput& xinput = xinputLibrary();
+    if (xinput.getCapabilitiesEx && xinput.getCapabilitiesEx(1, slot, 0, &caps) == ERROR_SUCCESS) {
+        info.vendor = caps.vendor;
+        info.product = caps.product;
+    }
+    return info;
+}
 
 // Cursor hiding for windows owned by another thread (GLFW / D3D child): subclass WM_SETCURSOR.
 std::atomic<bool> g_cursorHidden{false};
@@ -287,28 +338,8 @@ bool HostInput::handleMessage(void*, unsigned msg, uintptr_t wParam, intptr_t lP
     }
 }
 
-GamepadState pollXInputGamepad(float deadzone, bool preferActive) {
-    struct XInput {
-        HMODULE library = nullptr;
-        PFN_XInputGetState getState = nullptr;
-        XInput() {
-            for (const wchar_t* name : {L"xinput1_4.dll", L"xinput9_1_0.dll", L"xinput1_3.dll"}) {
-                library = LoadLibraryW(name);
-                if (library) {
-                    getState = reinterpret_cast<PFN_XInputGetState>(GetProcAddress(library, "XInputGetState"));
-                    if (getState)
-                        break;
-                    FreeLibrary(library);
-                    library = nullptr;
-                }
-            }
-        }
-        ~XInput() {
-            if (library)
-                FreeLibrary(library);
-        }
-    };
-    static const XInput xinput;
+static GamepadState pollXInputGamepad(float deadzone, bool preferActive, DWORD* usedSlot) {
+    const XInput& xinput = xinputLibrary();
     if (!xinput.getState)
         return {};
 
@@ -356,12 +387,62 @@ GamepadState pollXInputGamepad(float deadzone, bool preferActive) {
         applyRadialDeadzone(pad.sThumbRX / 32767.0f, pad.sThumbRY / 32767.0f, deadzone, &g.rx, &g.ry);
         if (!preferActive || g.buttons || g.lx || g.ly || g.rx || g.ry) {
             preferredSlot = slot;
+            *usedSlot = slot;
             return g;
         }
-        if (!idle.connected)
+        if (!idle.connected) {
             idle = g;
+            *usedSlot = slot;
+        }
     }
     return idle;
+}
+
+GamepadState pollHostGamepad(float deadzone, bool preferActive, unsigned waitMs) {
+    struct Candidate {
+        unsigned source; // 1 + XInput slot, or kDirectInput + the pad's id
+        GamepadState state;
+        const ControllerInfo* info; // nullptr: XInput, asked for when the pad is chosen
+    };
+    constexpr unsigned kDirectInput = 0x100;
+    thread_local unsigned current = 0;
+
+    const std::vector<DirectInputPad> others = directInputPads(waitMs);
+    std::vector<Candidate> pads;
+    DWORD slot = 0;
+    if (const GamepadState x = pollXInputGamepad(deadzone, preferActive, &slot); x.connected)
+        pads.push_back({1 + slot, x, nullptr});
+    for (const DirectInputPad& p : others) {
+        if (!p.trusted)
+            continue;
+        GamepadState g = p.state;
+        applyRadialDeadzone(g.lx, g.ly, deadzone, &g.lx, &g.ly);
+        applyRadialDeadzone(g.rx, g.ry, deadzone, &g.rx, &g.ry);
+        pads.push_back({kDirectInput + p.id, g, &p.info});
+    }
+    if (pads.empty()) {
+        if (current)
+            setActiveController({});
+        current = 0;
+        return {};
+    }
+    const auto inUse = [](const GamepadState& g) { return g.buttons || g.lx || g.ly || g.rx || g.ry; };
+    const auto find = [&](auto&& wanted) { return std::find_if(pads.begin(), pads.end(), wanted); };
+    auto chosen = find([&](const Candidate& c) { return c.source == current; });
+    if (chosen == pads.end() || !inUse(chosen->state)) {
+        if (const auto active = find([&](const Candidate& c) { return inUse(c.state); }); active != pads.end())
+            chosen = active;
+        else if (chosen == pads.end())
+            chosen = pads.begin();
+    } else if (!chosen->state.buttons) { // only a stick: a button press elsewhere wins
+        if (const auto pressed = find([](const Candidate& c) { return c.state.buttons != 0; }); pressed != pads.end())
+            chosen = pressed;
+    }
+    if (chosen->source != current) {
+        current = chosen->source;
+        setActiveController(chosen->info ? *chosen->info : xinputInfo(current - 1));
+    }
+    return chosen->state;
 }
 
 void HostInput::poll(FrameInput& in, bool gamepadEnabled, float dz) {
@@ -381,7 +462,7 @@ void HostInput::poll(FrameInput& in, bool gamepadEnabled, float dz) {
             in.clientH = rc.bottom - rc.top;
         }
     }
-    in.gamepad = gamepadEnabled ? pollXInputGamepad(dz) : GamepadState{};
+    in.gamepad = gamepadEnabled ? pollHostGamepad(dz) : GamepadState{};
 }
 
 void HostInput::setCapture(bool want) {

@@ -1,4 +1,5 @@
 #include "input/Config.h"
+#include "input/ControllerIcons.h"
 #include "input/FrameInput.h"
 #include "input/IniSchema.h"
 
@@ -89,6 +90,17 @@ const ConfigField kFields[] = {
     FIELD("gamepad", "directional_modifier", c.padDirectionalModifier = v.pad),
     FIELD("gamepad", "stick_click_crouch", c.padStickCrouch = v.b),
     FIELD("gamepad", "quick_bar_stick", c.padQuickBarStick = v.b),
+    // The button labels go to setIconConfig (loadOrCreate), not to Config.
+    {"gamepad", "icon_bottom", [](Config&, const ini::Value&) {}},
+    {"gamepad", "icon_right", [](Config&, const ini::Value&) {}},
+    {"gamepad", "icon_left", [](Config&, const ini::Value&) {}},
+    {"gamepad", "icon_top", [](Config&, const ini::Value&) {}},
+    {"gamepad", "icon_l1", [](Config&, const ini::Value&) {}},
+    {"gamepad", "icon_r1", [](Config&, const ini::Value&) {}},
+    {"gamepad", "icon_l2", [](Config&, const ini::Value&) {}},
+    {"gamepad", "icon_r2", [](Config&, const ini::Value&) {}},
+    {"gamepad", "icon_select", [](Config&, const ini::Value&) {}},
+    {"gamepad", "icon_start", [](Config&, const ini::Value&) {}},
     // [menu]
     FIELD("menu", "mouse", c.menuMouse = v.b),
     FIELD("menu", "inventory_mouse", c.inventoryMouse = v.b),
@@ -288,6 +300,8 @@ void Config::parse(const std::string& text, Config& c, std::string* warn) {
             section = asciiUpper(trim(line.substr(1, line.size() - 2)));
             continue;
         }
+        if (isControllerSection(section))
+            continue; // one controller's button labels (IconConfig::parse)
         size_t eq = line.find('=');
         if (eq == std::string::npos) {
             w("expected key = value");
@@ -359,6 +373,7 @@ Config Config::loadOrCreate(const std::string& path, std::string* warnings) {
     f.close();
     const std::string text = ss.str();
     parse(text, c, warnings);
+    setIconConfig(IconConfig::parse(text));
     if (c.controlsVersion < 3) {
         const std::string upgraded = upgradeText(text, c.controlsVersion);
         parse(upgraded, c, nullptr);

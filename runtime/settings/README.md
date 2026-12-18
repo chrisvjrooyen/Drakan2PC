@@ -49,7 +49,7 @@ Pages (left column; Pg Up / Pg Dn, L2 / R2 or the mouse switch pages), bottom ba
   filtering (game / point / bilinear), anisotropic filtering, texture upscaling + filter, mip bias, HD texture replacement, texture dump. Settings the host cannot do are greyed out with a tooltip.
 * **Audio**: sound on/off, master volume 0..200 %, output device (enumerated by the host). Music/effects balance is separate inside the game's own audio screen and is not
   reachable from the host, so only the master level is offered.
-* **Controls**: a *Keyboard and mouse / Controller* switch at the top (it drives `[general] ui_prompts`, so it is the same setting as *Button prompts* and needs a restart for the in-game prompts). *Controller* shows the
+* **Controls**: a *Keyboard and mouse / Controller* switch at the top (it drives `[general] ui_prompts`, so it is the same setting as *Button prompts* and needs a restart for the in-game prompts). *Controller* selects `auto` and shows the
   game's PS2 pad layout (read-only) and the gamepad options. *Keyboard and mouse* has three tabs. *Gameplay keys* and *Menu keys* are full binding editors for `[bindings]` / `[menu_bindings]` with the game's own action names (Jump, Crouch, Attack,
   Use Magic / Parry, Call Arokh / Use, Quick Inventory, Toggle Targeting, Next Target / Strafe, Inventory / Map, Game Menu, weapon slots, special moves, ...). Click a slot to rebind (press a
   key, scroll the wheel, or click in the capture box with any mouse button; *Bind Esc*, *Clear*, *Cancel* buttons, Esc cancels), right click clears. Conflicts (a key used for several
@@ -88,7 +88,7 @@ set per build; `video.world_rate` always requires a restart because it is read a
 | `[audio] device` | default | Output device | live | name or part of it; the menu stores the endpoint name, `AudioOutput::setOutputDevice` re-opens the stream (list: `AudioOutput::enumerateDevices`) |
 | `[general] skip_memcard_warning` | 1 | Skip memory card warning | live | |
 | `[general] skip_intro_videos` | 0 | Skip intro videos | restart | Bypass the PAL startup logo movie. New Game intros play as usual. Esc skips the logo or a New Game intro during playback. |
-| `[general] ui_prompts` | keyboard | Button prompts | restart | **new key**: `keyboard`, `xbox`, `ps5` or `ps2` (Xbox / PS5 name that pad's buttons in the game's text and in the PC menus; the existing switch is env `DRAKAN_UI_PROMPTS=0`) |
+| `[general] ui_prompts` | keyboard | Button prompts | restart | `keyboard`, `auto` (the connected pad), `ps2` (original), `xbox`, `xbox360`, `ps5`, `ps4`, `ps3`, `switch`, `stadia`, `steam` or `custom` (the labels below); see `docs/reference/ui-prompts.md` section 14. Env `DRAKAN_UI_PROMPTS=0` keeps the original |
 | `[general] language` | english | Language | restart | **new key**: `english\|french\|german\|italian\|spanish` |
 | `[general] settings_ui_scale` | auto | Menu size | live | **new key**, `auto` or 0.75..2.5 |
 | `[general] modern_text_scale` | 1.0 | Gameplay > Modern UI text size | next open | 0.75 to 1.40. Scales the modern UI font sizes after applying the active UI skin. |
@@ -106,6 +106,7 @@ set per build; `video.world_rate` always requires a restart because it is read a
 | `[keyboard] walk_scale, curve_compensation` | 0.5, 1 | | live | |
 | `[keyboard] directional_attack` | modifier | Keyboard movement > Directional attacks | live | **new key**: `modifier` (hold `DIRECTIONAL_ATTACK`, Left Alt by default), `tap`, `always`, `off`; `LALT = DIRECTIONAL_ATTACK` is an implicit binding like F5 / F8 / F3 |
 | `[gamepad] enabled, deadzone` | 1, 0.15 | | live | |
+| `[gamepad] icon_bottom` ... `icon_start` | auto | Controls > Controller button labels | menus live, game text restart | ten labels by position, used with `ui_prompts = custom` |
 | `[gamepad] debug_menu_combo` | L3+R3 | Gamepad > Debug menu shortcut | live | **new key**: buttons held 0.5 s to open / close the debug menu (`L3+R3`, `SELECT+R3`, any `+`-joined names, `NONE`) |
 | `[bindings]`, `[menu_bindings]` | see input README | key editor | live | rewritten line by line, see below |
 

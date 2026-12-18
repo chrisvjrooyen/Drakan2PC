@@ -108,6 +108,9 @@
 #include "ps2_syscalls.h"
 #include "drakan_movie_policy.h"
 #include "drakan_input_flow.h"
+#include "input/Config.h"
+#include "input/ControllerIcons.h"
+#include "input/HostInput.h"
 #if defined(PS2X_HAVE_DRAKAN_INPUT) || defined(PS2X_HAVE_PORTABLE_UI)
 #include "input/DrakanInput.h"
 #endif
@@ -3205,27 +3208,41 @@ void installUiPrompts(HleHost& host) {
         }
     };
 #endif
-    if (!std::getenv("DRAKAN_UI_PROMPTS")) // drakan.ini [general] ui_prompts = keyboard | ps2
+    if (!std::getenv("DRAKAN_UI_PROMPTS")) // drakan.ini [general] ui_prompts
     {
         std::string up = drakan_cfg::getString("general", "ui_prompts", nullptr, "keyboard");
         drakan_text::lowerInPlace(up);
         uiOpt.prompts = up != "ps2";
-        uiOpt.pad = up == "xbox"  ? drakan_ui::PadStyle::Xbox
-                    : up == "ps5" ? drakan_ui::PadStyle::Ps5
-                                  : drakan_ui::PadStyle::None;
+        if (uiOpt.prompts && up != "keyboard") {
+            // The button labels of drakan_input.ini; the input module loads the same file later.
+            const char* env = std::getenv("DRAKAN_INPUT_INI");
+            const bool pads = drakan_input::Config::loadOrCreate(
+                                  env && *env ? std::string(env) : drakan_cfg::exeDir() + "drakan_input.ini", nullptr)
+                                  .gamepadEnabled;
+            drakan_input::IconSet set{};
+            bool usePad = up == "custom" || drakan_input::iconSetFromName(up, &set);
+#ifdef _WIN32
+            if (pads && (up == "auto" || up == "custom")) // finding the pads takes a moment
+                drakan_input::pollHostGamepad(0.15f, false, 2000);
+#endif
+            if (up == "auto")
+                usePad = pads && drakan_input::activeController().connected;
+            if (usePad)
+                uiOpt.pad = drakan_input::padIconsFor(up);
+        }
     }
 #if defined(__ANDROID__)
     uiOpt.prompts = true;
     uiOpt.touch = true;
 #endif
+    drakan_cfg::setKeyboardPrompts(uiOpt.prompts && !uiOpt.pad && !uiOpt.touch);
     std::fprintf(stderr, "[drakan] %s\n", drakan_ui::install(host.iop.res, uiOpt).c_str());
     // The modern screens read the same strings but have no glyph pictures: they name the controls the original UI
     // shows (keys of drakan_input.ini, the chosen controller, or the PS2 pad names).
     if (uiOpt.prompts) {
         const drakan_ui::Bindings bindings = uiOpt.touch ? drakan_ui::Bindings::touch()
-                                             : uiOpt.pad != drakan_ui::PadStyle::None
-                                                 ? drakan_ui::Bindings::pad(uiOpt.pad)
-                                                 : drakan_ui::Bindings::load(uiOpt.iniPath);
+                                             : uiOpt.pad ? drakan_ui::Bindings::pad(*uiOpt.pad)
+                                                         : drakan_ui::Bindings::load(uiOpt.iniPath);
         const drakan_ui::GlyphLabels labels = drakan_ui::glyphLabels(bindings);
         gameui::GlyphNames names;
         names.name = labels.name;

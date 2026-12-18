@@ -10,6 +10,33 @@ Note: `docs/reference/iop-and-io.md` quotes libpad entry points 4 bytes off for 
 `scePadInit` 0x4b0948, `PortOpen` 0x4b0ba8, `Read` 0x4b0ef8, `GetState` 0x4b0f78, `SetMainMode` 0x4b1490, `SetActDirect` 0x4b1548.
 Use the `functions.csv` entry addresses for hooks.
 
+## Controllers on Windows (2026-12-18)
+
+`pollHostGamepad` (`runtime/input/src/HostInput.cpp`) gives gameplay and the settings overlay one controller:
+
+| Source | Devices | Notes |
+|---|---|---|
+| XInput | Xbox pads and everything that presents itself as one (Steam Input, DS4Windows, most "X / D" switch pads in X) | USB ids come from `xinput1_4.dll` ordinal 108, for the icons only |
+| DirectInput 8 (`DirectInputPads.cpp`) | Every other HID game controller | Devices with `IG_` in their path are XInput pads and skipped; so are those in `SDL_GAMECONTROLLER_IGNORE_DEVICES` (Steam sets it for pads it wraps) |
+
+* Pads are never merged. The current one stays until it is idle and another is used; a button press also beats a stick.
+* The DirectInput thread opens devices background / non-exclusive and sleeps on their events and on
+  `WM_DEVICECHANGE` (hot plug). Only a device that reports `DI_POLLEDDEVICE` is polled, every 4 ms.
+* Layouts (`ControllerMap.h`): SDL's DirectInput mappings (`third_party/sdl-gamepad-db/dinput.inc`), then for an unknown
+  pad a guess: 15 or more buttons = the Android order, fewer = the PlayStation order. `gamecontrollerdb.txt` next to
+  `drakan_input.ini` and `SDL_GAMECONTROLLERCONFIG` win over both. Buttons are numbered in DirectInput order, axes by
+  rank among X Y Z Rx Ry Rz slider slider, as in SDL, so SDL's lines apply unchanged.
+* Mappings are by position: `a` (bottom) is Cross. Analog triggers press at 30 / 255 and are ignored until they leave
+  their power-on value, which reads as half pressed.
+* A guessed "joystick" (not a gamepad by Windows' own class) counts after its first button press, because a throttle's
+  axes rest off centre. Wheels, flight sticks and the like are ignored unless a mapping names them.
+* Not supported: Switch Pro over USB (needs a handshake DirectInput cannot send; Bluetooth works), a PlayStation 3 pad
+  without a driver, rumble.
+* `controller_probe [seconds]` (runtime tests build) prints the pad the game would use, its icons and what it sends.
+
+Linux reads controllers through GLFW (`drakan_input_glfw.cpp`), the browser and Android through their own hosts.
+Which icons belong to a pad: [ui-prompts.md](ui-prompts.md) section 14.
+
 ## Gamepad layout on foot
 
 In Settings > Controls > Gamepad, **On-foot stick layout** defaults to **Automatic**. Order of the Flame uses left

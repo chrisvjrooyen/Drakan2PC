@@ -3,6 +3,7 @@
 #include <cmath>
 #include <sstream>
 
+#include "input/ControllerIcons.h"
 #include "settings/Apply.h"
 #include "settings/Bindings.h"
 
@@ -34,8 +35,11 @@ void ModernSettings::tick(double now, double period) {
 }
 
 const gameui::SettingsSchema& ModernSettings::schema() {
-    if (dirty_ || controllerScheme() != scheme_) { // the Controls page's layout follows the game's scheme at once
+    // The Controls page's layout follows the game's scheme and the controller in use at once.
+    const uint64_t icons = drakan_input::controllerIconsRevision();
+    if (dirty_ || controllerScheme() != scheme_ || icons != icons_) {
         scheme_ = controllerScheme();
+        icons_ = icons;
         SchemaEnv env;
         env.caps = caps_;
         env.monitor = monitor_;

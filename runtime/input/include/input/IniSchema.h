@@ -39,6 +39,7 @@ enum class Type {
     Choice,   // one of `choices` (any case)
     Key,      // a key name (keyFromName) or NONE
     PadCombo, // DualShock buttons joined by '+' (padComboFromText), or NONE / OFF
+    Label,    // a controller button's icon (applyIconLabel in input/ControllerIcons.h): auto, CROSS, "ZL" ...
     Ignored,  // obsolete key: any value is accepted and has no effect (old files stay quiet)
 };
 
@@ -61,12 +62,13 @@ struct KeySpec {
 
 // A parsed value; only the member for the key's type is meaningful.
 struct Value {
-    bool b = false;   // Bool
-    float f = 0.0f;   // Float
-    long long i = 0;  // Int
-    int choice = 0;   // Choice: Choice::value of the matched spelling
-    int dik = -1;     // Key: scancode, -1 = NONE
-    uint16_t pad = 0; // PadCombo: DualShock mask, 0 = NONE
+    bool b = false;    // Bool
+    float f = 0.0f;    // Float
+    long long i = 0;   // Int
+    int choice = 0;    // Choice: Choice::value of the matched spelling
+    int dik = -1;      // Key: scancode, -1 = NONE
+    uint16_t pad = 0;  // PadCombo: DualShock mask, 0 = NONE
+    std::string label; // Label: as written back
 };
 
 // Every scalar key, grouped by section in file order.
@@ -79,8 +81,8 @@ bool isScalarSection(std::string_view section);
 // Parses `text` (already trimmed) by the rule of spec.type. False when the value is rejected; *why (if given) then
 // holds the warning without a line number ("bad number for walk_scale").
 bool parseValue(const KeySpec& spec, const std::string& text, Value& out, std::string* why = nullptr);
-// The spelling written back for a parsed value of a Choice / Key / PadCombo / Bool key ("twin_stick", "F10", "L3+R3",
-// "1"); empty for the other types (their number format is the writer's choice).
+// The spelling written back for a parsed value of a Choice / Key / PadCombo / Label / Bool key ("twin_stick", "F10",
+// "L3+R3", "1"); empty for the other types (their number format is the writer's choice).
 std::string canonicalText(const KeySpec& spec, const Value& value);
 // Parse + canonicalText in one step: "TWIN_STICK" -> "twin_stick". False (out unchanged) when rejected.
 bool canonicalize(const KeySpec& spec, const std::string& text, std::string& out);

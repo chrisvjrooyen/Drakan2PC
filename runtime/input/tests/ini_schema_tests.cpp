@@ -94,6 +94,8 @@ std::string otherValue(const ini::KeySpec& k) {
             return "G";
         case ini::Type::PadCombo:
             return "SELECT+START";
+        case ini::Type::Label:
+            return "ZL";
         case ini::Type::Ignored:
             return "anything";
     }

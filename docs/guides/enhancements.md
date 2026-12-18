@@ -12,7 +12,7 @@ Everything here is optional. Windows has the full set; Linux and browser builds 
 | Resolution | Standard definition, 4:3 | Up to 4K, widescreen |
 | Textures | Original | HD texture pack generated from your disc, or live upscaling |
 | Rendering | Original | Optional DLSS / DLAA, ray-traced water and shadows |
-| Controls | DualShock | Mouse look, WASD, rebindable keys, XInput controllers |
+| Controls | DualShock | Mouse look, WASD, rebindable keys, Xbox, PlayStation, Switch, Stadia and other controllers with their own button icons |
 | Bow | Original sight | Crosshair aiming: hold left mouse to aim, release to shoot |
 | Combat | Weapon and shield | Optional dual wielding |
 | Inventory | Inventory pages | Modern Tab inventory, M map, I inventory strip |

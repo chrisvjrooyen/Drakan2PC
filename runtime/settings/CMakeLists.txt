@@ -21,7 +21,7 @@ endif()
 add_library(drakan_settings_core STATIC src/IniDoc.cpp src/Store.cpp src/Bindings.cpp src/Apply.cpp src/ModsModel.cpp)
 target_include_directories(drakan_settings_core PUBLIC include)
 # drakan::input_ini: the drakan_input.ini schema shared with the game's reader (runtime/input/include/input/IniSchema.h).
-target_link_libraries(drakan_settings_core PRIVATE drakan::input_ini drakan::common drakan::options)
+target_link_libraries(drakan_settings_core PUBLIC drakan::input_ini PRIVATE drakan::common drakan::options)
 
 # The schema both settings UIs draw (the F1 overlay and gameui::SettingsPages) and the modern pages' apply glue.
 add_library(drakan_settings_schema STATIC src/Schema.cpp src/ModernSettings.cpp src/ModsPage.cpp

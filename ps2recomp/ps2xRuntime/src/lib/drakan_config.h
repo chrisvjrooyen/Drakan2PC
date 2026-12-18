@@ -37,4 +37,8 @@ int compareNoCase(const char* a, const char* b);
 // us.
 void enableDpiAwareness();
 bool isSet(const char* section, const char* key, const char* env);
+// The game's text names keys and mouse buttons ([general] ui_prompts as resolved at start: auto without a controller is
+// the keyboard too).
+void setKeyboardPrompts(bool keyboard);
+bool keyboardPrompts();
 } // namespace drakan_cfg
