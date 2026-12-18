@@ -405,7 +405,10 @@ pixel, not over the 900-unit cap. Without that, a figure several hundred units i
 wall in the shape of its silhouette (issue #46, `docs/journal/2026-12-10/issue46-hbao-halo.md`) and her legs printed
 streaks on the ground around her (issue #55). An angle bias of 0.2 ignores samples less than about 12 degrees above
 the plane, so the shallow creases between large terrain and water triangles are not outlined (issue #54,
-`docs/journal/2026-12-18/issue54-55-ao-streaks.md`). SSAO averages nearby depth samples.
+`docs/journal/2026-12-18/issue54-55-ao-streaks.md`). With distance the reach shrinks to a few pixels on screen and the
+shading of a steeper fold turns into a thin line along the polygon edge, so occlusion fades out between half and a
+fifth of the capped screen radius, about 5,700 to 14,300 units away (issue #55,
+`docs/journal/2026-12-18/issue54-55-foam-and-folds.md`). SSAO averages nearby depth samples.
 HBAO follows the highest
 occluding horizon in each sampled direction. The setting takes effect live and stores `[video] ambient_occlusion =
 off | ssao | hbao` in `drakan.ini`. Ray-traced shadows already include ambient occlusion. Enabling both effects can

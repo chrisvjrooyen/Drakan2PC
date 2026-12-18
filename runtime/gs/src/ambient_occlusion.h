@@ -57,6 +57,9 @@ inline bool setup(Constants& k, AmbientOcclusion mode, const SceneGuideCamera& c
 // be fitted on an axis gets no occlusion: a level plane facing the camera would make every nearer sample count as an
 // occluder, which drew dark lines along triangle edges and thin geometry. The angle bias ignores the shallow creases
 // between large terrain and water triangles, which otherwise outlined every polygon of a river bed (issue #54).
+// With distance the reach shrinks on screen, until the shading of a real fold in the terrain is a band a few pixels
+// wide that reads as a line drawn along the polygon edge (issue #55, seen from the air). Occlusion fades out between
+// half and a fifth of the capped screen radius, about 5,700 to 14,300 units away at the game's usual field of view.
 inline constexpr char hlsl[] = R"HLSL(
 cbuffer Ao : register(b0) { uint4 dims; float4 camera; float4 zmap; };
 Texture2D<float> Depth : register(t0);
@@ -119,7 +122,8 @@ float4 main(float4 pixel : SV_Position) : SV_Target {
         }
         occ += horizon;
     }
-    return float4(0, 0, 0, min(0.45, occ * (dims.z == 2 ? 0.23 : 0.30)));
+    float distanceFade = smoothstep(0.2, 0.5, min(radius.x / zmap.z, radius.y / zmap.w));
+    return float4(0, 0, 0, distanceFade * min(0.45, occ * (dims.z == 2 ? 0.23 : 0.30)));
 }
 )HLSL";
 
@@ -194,7 +198,8 @@ fn positionAt(p: vec2i, z: f32) -> vec3f {
         }
         occ += horizon;
     }
-    return vec4f(0, 0, 0, min(0.45, occ * select(0.30, 0.23, hbao)));
+    let distanceFade = smoothstep(0.2, 0.5, min(radius.x / ao.zmap.z, radius.y / ao.zmap.w));
+    return vec4f(0, 0, 0, distanceFade * min(0.45, occ * select(0.30, 0.23, hbao)));
 }
 )WGSL";
 

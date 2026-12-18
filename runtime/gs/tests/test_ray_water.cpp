@@ -335,6 +335,39 @@ int main(int argc, char** argv) {
         assert(halfToFloat(band[flat]) > .8f &&
                halfToFloat(band[flat + 1]) < .01f); // a flat bank under the surface does not
         std::cout << "Shoreline foam stays on sloped shores and leaves flat shallow banks\n";
+        // Issue #54: the native surface (y = -20) meets the sloped bed at z = -100, screen height -.2. On the left the
+        // raster layers go on up the bank, on the right they end at that line. Foam belongs to the drawn edge only.
+        bedDepth([](float ndcY, unsigned) { return 50.f / (.3f - ndcY); });
+        std::vector<gsr::surface::Triangle> layers;
+        auto screen = [&](float x0, float x1, float top) {
+            gsr::surface::Triangle t;
+            t.water = true;
+            t.shadowGeometry = false;
+            t.p[0] = {x0, -40, -40};
+            t.p[1] = {x1, -40, -40};
+            t.p[2] = {x1, top * 40, -40};
+            layers.push_back(t);
+            t.p[1] = {x1, top * 40, -40};
+            t.p[2] = {x0, top * 40, -40};
+            layers.push_back(t);
+        };
+        screen(-40, 0, 1);
+        screen(0, 40, -.2f);
+        gsr::surface::RayOptions covered;
+        covered.requireWaterCoverage = true;
+        water.setStaticWorld(triangles, 1, 1);
+        assert(water.render(color.Get(), depth.Get(), output.Get(), c, layers, 1, false, {}, nullptr, covered));
+        const auto drawn = read();
+        water.setStaticWorld({}, 0, 0);
+        const size_t open = at(16, 40), bank = at(16, 37), edge = at(48, 40), dryBank = at(48, 36);
+        std::cout << "drawn edge: open " << halfToFloat(drawn[open + 1]) << ", bank " << halfToFloat(drawn[bank]) << ' '
+                  << halfToFloat(drawn[bank + 1]) << ", edge " << halfToFloat(drawn[edge + 1]) << std::endl;
+        assert(halfToFloat(drawn[open]) > .8f && halfToFloat(drawn[open + 1]) < .01f); // no stripe in open water
+        assert(halfToFloat(drawn[bank]) > .8f && halfToFloat(drawn[bank + 1]) < .01f); // the bank strip is water too
+        assert(halfToFloat(drawn[edge + 1]) > .8f);                                    // the visible shore keeps foam
+        const auto before = read(color.Get());
+        assert(drawn[dryBank] == before[dryBank]); // nothing drawn there: the bank stays as it was
+        std::cout << "Shoreline foam follows the edge of the drawn water\n";
         return 0;
     }
     if (lostSignal) {

@@ -3076,6 +3076,66 @@ static void ambientOcclusionHaloTest(Config cfg) {
         expectPixel(image, 750, 768, 120, 120, 120, 1, "near silhouette stays lit");
     }
 }
+
+// Issue #55: the folds between large terrain triangles far below a flying camera must not be outlined. Two triangles
+// meet along the quad's diagonal, farthest from the camera there (view depth 30000), with a 23 degree bend.
+static void ambientOcclusionFoldTest(Config cfg) {
+    cfg.scale = 3;
+    for (const auto mode : {AmbientOcclusion::Ssao, AmbientOcclusion::Hbao}) {
+        cfg.ambientOcclusion = mode;
+        auto gs = Renderer::create(cfg);
+        expectTrue(gs != nullptr, "terrain fold ambient occlusion renderer");
+        if (!gs)
+            return;
+        SceneGuideCamera camera{};
+        camera.flags = SceneGuideCamera::Valid | SceneGuideCamera::World | SceneGuideCamera::HaveViewport |
+                       SceneGuideCamera::InfiniteFar;
+        camera.frameWidth = camera.frameHeight = 512;
+        camera.projectionScale[0] = camera.projectionScale[1] = 1;
+        camera.viewportScale[0] = camera.viewportScale[1] = 400.0f;
+        camera.viewportScale[2] = 268435456.0f;
+        camera.viewportOffset[0] = camera.viewportOffset[1] = 2048 + 256;
+        gs->noteSceneCamera(camera);
+
+        Gif world;
+        world.ad({{FRAME_1, 8ull << 16},
+                  {ZBUF_1, 140ull},
+                  {XYOFFSET_1, kOfs},
+                  {SCISSOR_1, 511ull << 16 | 511ull << 48},
+                  {PRMODECONT, 1},
+                  {COLCLAMP, 1},
+                  {TEST_1, mkTest(0, 1, 0, 0, 0, 0, 1, 2)}});
+        // Reciprocal depth rises by 0.2 / focal length per pixel away from the fold on both sides.
+        constexpr uint32_t fold = 4581298, corner = 5410513;
+        world.tag(4, true, true, mkPrim(4, 0, 0, 0, 0, 0), 0, 2, 0x51);
+        for (unsigned i = 0; i < 4; ++i) {
+            world.qw(180 | (180ull << 32), 180 | (128ull << 32));
+            world.qw(xy(i & 1 ? 512 : 0, i & 2 ? 512 : 0), i == 1 || i == 2 ? fold : corner);
+        }
+        gs->submitGifPacket(GifPath::Path3, world.d.data(), static_cast<uint32_t>(world.d.size()));
+        camera = {};
+        camera.flags = SceneGuideCamera::EndWorld;
+        gs->noteSceneCamera(camera);
+        Gif hud;
+        hud.ad({{ZBUF_1, 140ull | (1ull << 32)}, {TEST_1, mkTest(0, 1, 0, 0, 0, 0, 0, 1)}});
+        sprite(hud, 0, 0, 8, 8, 240, 40, 50, 128, 0, static_cast<int>(mkPrim(6, 0, 0, 0, 0, 0)));
+        gs->submitGifPacket(GifPath::Path3, hud.d.data(), static_cast<uint32_t>(hud.d.size()));
+        Image image;
+        if (!gs->captureFramebuffer(0, 8, 0, 512, 512, image)) {
+            expectTrue(false, "terrain fold ambient occlusion readback");
+            continue;
+        }
+        unsigned shaded = 0, darkest = 255;
+        for (unsigned y = 16 * cfg.scale; y < 496 * cfg.scale; ++y)
+            for (unsigned x = 16 * cfg.scale; x < 496 * cfg.scale; ++x) {
+                const unsigned red = image.rgba[(y * image.width + x) * 4];
+                shaded += red < 179;
+                darkest = std::min(darkest, red);
+            }
+        std::printf("terrain fold: %u shaded pixels, darkest %u of 180\n", shaded, darkest);
+        expectTrue(shaded == 0, "a distant fold between terrain triangles is not outlined");
+    }
+}
 int main(int argc, char** argv) {
     // --device-loss-only [--device-loss-site <site>]: the forced-loss case alone (deviceLossTest). The switches are
     // set before the first renderer reads them.
@@ -3169,6 +3229,7 @@ int main(int argc, char** argv) {
             ambientOcclusionGrazingTest(cfg);
             ambientOcclusionSilhouetteTest(cfg);
             ambientOcclusionHaloTest(cfg);
+            ambientOcclusionFoldTest(cfg);
             return g_fail ? 1 : 0;
         }
     for (int i = 1; i < argc; ++i)
@@ -3428,6 +3489,7 @@ int main(int argc, char** argv) {
     ambientOcclusionGrazingTest(cfg);
     ambientOcclusionSilhouetteTest(cfg);
     ambientOcclusionHaloTest(cfg);
+    ambientOcclusionFoldTest(cfg);
     mipChainLimitTest(cfg, 1);
     mipChainLimitTest(cfg, 4);
 

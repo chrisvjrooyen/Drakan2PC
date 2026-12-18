@@ -61,6 +61,8 @@ const kAttributes = 7u;
 const kWaterExtinction = 0.35 / kMetre;
 const kFoamDepth = 0.06 * kMetre;
 const kFoamWidth = 0.5 * kMetre; // horizontal reach of shoreline foam from the waterline
+const kFoamEdge = 0.25 * kMetre; // reach of that foam from the edge of the drawn water
+const kBankWater = 0.5 * kMetre; // how far a bank may rise above the native surface under drawn water
 const kCausticStrength = 0.9;
 const kRefraction = 0.12;
 const kWind = 0.6;
@@ -669,8 +671,26 @@ fn worldPosition(pixel: vec2f, depth: f32) -> vec3f {
 // Shoreline foam band: thin water against the bed, limited to a strip along the waterline. Over a bed almost parallel
 // to the surface a thin vertical band spans metres: the native grid's waves lift a whole tile just clear of a flat bank
 // and the band filled it with a sheet of foam (issue #47). The bed slope comes from the neighbouring raster depths.
+// Where raster layers prove coverage, the foam follows the edge of those layers, found by a short search up the bed, not
+// the line where the native surface meets the bed, which drew a stripe in open water (issue #54). Off the screen the edge
+// is unknown; counting that as water avoids a sheet of foam along the screen border.
+fn waterDrawn(p: vec3f) -> bool {
+    let clip = C.projection * vec4f(viewPosition(p), 1.0);
+    if (clip.w <= 0.0) {
+        return true;
+    }
+    let q = vec2i(floor((clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5) * size() + C.jitter.xy));
+    if (any(q < vec2i(0)) || any(q >= vec2i(size()))) {
+        return true;
+    }
+    coverageOpacity = 0.0;
+    coverageSeen = false;
+    coverageSceneDepth = depthAt(q);
+    _ = trace(vec3f(0.0), normalize(p), 0.5, 1e7, 2u, kCoverage, kNoInstance);
+    return coverageSeen && coverageOpacity > 0.05;
+}
 fn shoreBand(pixel: vec2i, sceneDepth: f32, depth: f32, geometric: vec3f) -> f32 {
-    let band = 1.0 - smoothstep(0.0, kFoamDepth, depth);
+    var band = 1.0 - smoothstep(0.0, kFoamDepth, depth);
     if (band <= 0.0 || sceneDepth <= 0.0) {
         return band;
     }
@@ -691,7 +711,31 @@ fn shoreBand(pixel: vec2i, sceneDepth: f32, depth: f32, geometric: vec3f) -> f32
     let c = abs(dot(n, geometric)) / len;
     let rise = sqrt(saturate(1.0 - c * c));
     let reach = depth * c / max(rise, 1e-4); // horizontal distance to where the bed meets the surface
-    return band * (1.0 - smoothstep(0.5 * kFoamWidth, kFoamWidth, reach));
+    band *= 1.0 - smoothstep(0.5 * kFoamWidth, kFoamWidth, reach);
+    if ((L.effects.w & 2u) == 0u || band <= 0.0) {
+        return band;
+    }
+    let up = n * select(1.0, -1.0, dot(n, geometric) < 0.0) / len;
+    var uphill = geometric - up * dot(up, geometric);
+    let climb = length(uphill);
+    if (climb < 0.02) {
+        return 0.0; // a level bed has no shore direction
+    }
+    uphill /= climb * max(c, 0.25); // one unit of reach is one horizontal unit, shortened on steep faces
+    if (waterDrawn(bed + uphill * kFoamEdge)) {
+        return 0.0;
+    }
+    var inside = 0.0;
+    var outside = kFoamEdge;
+    for (var i = 0u; i < 7u; i++) {
+        let middle = 0.5 * (inside + outside);
+        if (waterDrawn(bed + uphill * middle)) {
+            inside = middle;
+        } else {
+            outside = middle;
+        }
+    }
+    return band * (1.0 - smoothstep(0.0, kFoamEdge, inside));
 }
 fn faceNormal(h: Hit) -> vec3f { return normalize(toWorld(localFace(h.primitive), h.instance)); }
 struct Surface { p: vec3f, normal: vec3f, shading: vec3f, confidence: f32, self_: u32, ok: bool, hit: Hit }
@@ -933,6 +977,18 @@ fn waterSurface(o: vec3f, d: vec3f, tmin: f32, sceneDepth: f32) -> Water {
         _ = trace(o, d, tmin, 1e7, 2u, kCoverage, kNoInstance);
         w.opacity = coverageOpacity;
         w.ok = coverageSeen;
+        // The GS also draws water a little up a bank, past the line where the native surface dips under it. The surface
+        // follows the bank there up to the edge of the drawn water (issue #54, see ray_water.hlsl).
+        let a = C.projection * vec4f(viewPosition(d), 0.0);
+        let b = C.projection * vec4f(0.0, 0.0, 0.0, 1.0);
+        let bank = (sceneDepth * b.w - b.z) / (a.z - sceneDepth * a.w);
+        if (w.ok && sceneDepth > 0.0 && finite(bank) && bank > tmin && bank < w.distance) {
+            let above = (w.distance - bank) * abs(dot(d, w.normal));
+            if (above < kBankWater) {
+                w.distance = bank;
+                w.opacity *= 1.0 - smoothstep(0.5 * kBankWater, kBankWater, above);
+            }
+        }
         return w;
     }
     w.opacity = saturate(dot(vec3f(1.0 - h.bary.x - h.bary.y, h.bary),
@@ -1367,7 +1423,8 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
     let fresnel = 0.0204 + 0.9796 * pow(1.0 - ndv, 5.0);
     let thickness = max(0.0, bottom - distance);
     let depth = thickness * cosine;
-    let coverage = water.opacity * smoothstep(0.0, max(1.0, footprint), thickness);
+    // Raster coverage already ends at the drawn edge; fading there too would leave a line where the bed crosses it.
+    let coverage = water.opacity * select(smoothstep(0.0, max(1.0, footprint), thickness), 1.0, (L.effects.w & 2u) != 0u);
     if (coverage <= 0.0) {
         textureStore(Output, id.xy, result);
         return;

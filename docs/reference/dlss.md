@@ -260,6 +260,11 @@ a layer the GS hid under a low bank no longer marks the bank as water. Shoreline
 of horizontal reach from the waterline, estimated from the bed slope of neighbouring raster depths, so a flat
 bank just under a wave-lifted native water tile gets no sheet of foam
 ([issue47-water-square.md](../journal/2026-12-10/issue47-water-square.md)).
+The GS also draws water a little up a bank, past the line where the native surface dips under it. Where the raster
+layers prove coverage, the surface follows the bank there (up to 0.5 m above the native surface), and foam is placed
+by its distance (0.25 m) to the edge of the drawn water, found by a short search up the bed. Foam at the old line
+drew a white stripe in open water
+([issue54-55-foam-and-folds.md](../journal/2026-12-18/issue54-55-foam-and-folds.md)).
 
 On opaque surfaces, ray-traced shadows retain some of the native picture as indirect fill when the frame
 lights are heavily blocked. The fill eases in as more direct light is blocked, up to 35% of the native

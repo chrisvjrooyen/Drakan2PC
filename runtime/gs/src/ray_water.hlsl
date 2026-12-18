@@ -46,6 +46,8 @@ static const uint kMaterialGlossy=65536; // kRayMaterialGlossy in attribute 6.w
 static const float kWaterExtinction=.35/kMetre;  // Beer-Lambert extinction outside the water's own colour
 static const float kFoamDepth=.06*kMetre;        // vertical depth over which shoreline foam forms
 static const float kFoamWidth=.5*kMetre;         // horizontal reach of shoreline foam from the waterline
+static const float kFoamEdge=.25*kMetre;         // reach of that foam from the edge of the drawn water
+static const float kBankWater=.5*kMetre;         // how far a bank may rise above the native surface under drawn water
 static const float kCausticStrength=.9;
 static const float kRefraction=.12;              // screen-space refraction per unit of wave slope
 // Directional wave spectrum: wavelength (m), slope amplitude, direction relative to the wind (rad).
@@ -581,7 +583,16 @@ bool waterSurface(RayDesc ray,float sceneDepth,out float distance,out float3 nor
     if(Effects.w&2){
         // CPU-clipped water uses a different GS depth scale. Its triangles
         // prove screen coverage and opacity only; native grids own world XYZ.
-        return coverageOpacity(ray,sceneDepth,opacity);
+        if(!coverageOpacity(ray,sceneDepth,opacity))return false;
+        // That depth scale also lets the GS draw water a little up a bank, past the line where the native surface
+        // dips under it. The surface follows the bank there up to the edge of the drawn water (issue #54).
+        float4 a=mul(float4(viewPosition(ray.Direction),0),Projection),b=mul(float4(0,0,0,1),Projection);
+        float bank=(sceneDepth*b.w-b.z)/(a.z-sceneDepth*a.w);
+        if(sceneDepth>0 && isfinite(bank) && bank>ray.TMin && bank<distance){
+            float above=(distance-bank)*abs(dot(ray.Direction,normal));
+            if(above<kBankWater){distance=bank;opacity*=1-smoothstep(.5*kBankWater,kBankWater,above);}
+        }
+        return true;
     }
     float2 bary=water.CommittedTriangleBarycentrics();
     opacity=saturate(dot(float3(1-bary.x-bary.y,bary),float3(Materials[wi].a,Materials[wi+1].a,Materials[wi+2].a)));
@@ -616,6 +627,16 @@ bool waterLayer(uint primitive,float height,float3 geometric) {
 // Shoreline foam band: thin water against the bed, limited to a strip along the waterline. Over a bed almost parallel
 // to the surface a thin vertical band spans metres: the native grid's waves lift a whole tile just clear of a flat bank
 // and the band filled it with a sheet of foam (issue #47). The bed slope comes from the neighbouring raster depths.
+// Where raster layers prove coverage, the visible shore is the edge of those layers, not the line where the native
+// surface meets the bed: foam there drew a stripe in open water (issue #54). A short search up the bed finds the edge.
+// Off the screen the edge is unknown; counting that as water avoids a sheet of foam along the screen border.
+bool waterDrawn(float3 p) {
+    float4 clip=mul(float4(viewPosition(p),1),Projection);if(clip.w<=0)return true;
+    int2 q=int2(floor((clip.xy/clip.w*float2(.5,-.5)+.5)*SizeTime.xy+Jitter.xy));
+    if(any(q<0) || any(q>=int2(SizeTime.xy)))return true;
+    RayDesc ray;ray.Origin=0;ray.Direction=normalize(p);ray.TMin=.5;ray.TMax=1e7;float opacity;
+    return coverageOpacity(ray,Depth.Load(int3(q,0)),opacity) && opacity>.05;
+}
 float shoreBand(int2 pixel,float sceneDepth,float depth,float3 geometric) {
     float band=1-smoothstep(0,kFoamDepth,depth);
     if(band<=0 || sceneDepth<=0)return band;
@@ -627,7 +648,19 @@ float shoreBand(int2 pixel,float sceneDepth,float depth,float3 geometric) {
     if(!(len>0) || !isfinite(len))return band;
     float c=abs(dot(n,geometric))/len,rise=sqrt(saturate(1-c*c));
     float reach=depth*c/max(rise,1e-4); // horizontal distance to where the bed meets the surface
-    return band*(1-smoothstep(.5*kFoamWidth,kFoamWidth,reach));
+    band*=1-smoothstep(.5*kFoamWidth,kFoamWidth,reach);
+    if(!(Effects.w&2) || band<=0)return band;
+    n*=(dot(n,geometric)<0?-1:1)/len;
+    float3 uphill=geometric-n*dot(n,geometric);float climb=length(uphill);
+    if(climb<.02)return 0; // a level bed has no shore direction
+    uphill/=climb*max(c,.25); // one unit of reach is one horizontal unit, shortened on steep faces
+    if(waterDrawn(bed+uphill*kFoamEdge))return 0;
+    float inside=0,outside=kFoamEdge;
+    [loop]for(uint i=0;i<7;++i){
+        float middle=.5*(inside+outside);
+        if(waterDrawn(bed+uphill*middle))inside=middle;else outside=middle;
+    }
+    return band*(1-smoothstep(0,kFoamEdge,inside));
 }
 // Caustic web on the bed: bright lines along the zero crossings of two drifting wave fields.
 float caustic(float2 p) {
@@ -848,7 +881,8 @@ void main(uint3 id : SV_DispatchThreadID,uint3 local : SV_GroupThreadID,uint lan
     // the old blue water along shallow banks even when coverage is proven.
     // Fresnel reflection still exists in shallow water; thickness controls
     // absorption below, not a broad fade back to the original water material.
-    float coverage=waterOpacity*smoothstep(0,max(1,footprint),thickness);
+    // Raster coverage already ends at the drawn edge; fading there too would leave a line where the bed crosses it.
+    float coverage=(Effects.w&2)?waterOpacity:waterOpacity*smoothstep(0,max(1,footprint),thickness);
     if(coverage<=0)return;
     float2 refracted=clamp(uv+(normal.xz-geometric.xz)*kRefraction*saturate(thickness/(.5*kMetre)),.001,.999);
     int2 rp=int2(refracted*SizeTime.xy);
