@@ -144,6 +144,31 @@ void finishGsWork(GS& gs) {
 
 void register_ps2_memory_tests() {
     MiniTest::Case("PS2Memory", [](TestCase& tc) {
+        tc.Run("I/O register table keeps each register apart and knows which were written", [](TestCase& t) {
+            IoRegisterFile regs;
+            // First and last register of both flat ranges, their neighbours outside and an unaligned address.
+            const uint32_t addresses[] = {0x10000000u, 0x1000FFFCu, 0x12000000u, 0x12001FFCu,
+                                          0x0FFFFFFCu, 0x10010000u, 0x12002000u, 0x10000002u};
+            for (const uint32_t address : addresses) {
+                t.IsTrue(regs.find(address) == nullptr, "a register should not exist before its first write");
+                t.Equals(regs.value(address), 0u, "a register should read 0 before its first write");
+            }
+            uint32_t next = 1u;
+            for (const uint32_t address : addresses)
+                regs[address] = next++;
+            next = 1u;
+            for (const uint32_t address : addresses) {
+                t.Equals(regs.value(address), next, "each register should keep its own value");
+                t.IsTrue(regs.find(address) != nullptr && *regs.find(address) == next, "find should see the value");
+                ++next;
+            }
+            regs[0x1000E000u] = 0u;
+            t.IsTrue(regs.find(0x1000E000u) != nullptr, "a written 0 should differ from a register never written");
+            regs.clear();
+            for (const uint32_t address : addresses)
+                t.IsTrue(regs.find(address) == nullptr && regs.value(address) == 0u, "clear should forget all");
+        });
+
         tc.Run("uncached aliases map to same RDRAM bytes", [](TestCase& t) {
             PS2Memory mem;
             t.IsTrue(mem.initialize(), "PS2Memory initialize should succeed");

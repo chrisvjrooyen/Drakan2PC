@@ -1,6 +1,7 @@
 #ifndef PS2_MEMORY_H
 #define PS2_MEMORY_H
 
+#include "runtime/ps2_io_registers.h"
 #include "runtime/ps2_ipu.h"
 #include "runtime/object_motion_job_fwd.h"
 #include <cstddef>
@@ -443,7 +444,7 @@ public:
     std::atomic<uint64_t> m_vu0CodeGeneration{0};
     std::atomic<uint64_t> m_vu1CodeGeneration{0};
     // I/O registers
-    std::unordered_map<uint32_t, uint32_t> m_ioRegisters;
+    IoRegisterFile m_ioRegisters;
 
     // Registers
     GSRegisters gs_regs;

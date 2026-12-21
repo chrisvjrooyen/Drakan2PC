@@ -560,9 +560,8 @@ uint32_t PS2Memory::advanceEeTimers(uint64_t eeCycles) noexcept {
 
     constexpr uint32_t kGifStat = 0x10003020u;
     constexpr uint32_t kGifFqcMask = 0x1F000000u;
-    auto gifStatIt = m_ioRegisters.find(kGifStat);
-    if (gifStatIt != m_ioRegisters.end())
-        gifStatIt->second &= ~kGifFqcMask;
+    if (uint32_t* gifStat = m_ioRegisters.find(kGifStat))
+        *gifStat &= ~kGifFqcMask;
 
     uint32_t interruptMask = 0u;
     for (size_t index = 0; index < m_eeTimers.size(); ++index) {
@@ -922,8 +921,8 @@ uint64_t PS2Memory::read64(uint32_t address) {
     // 64-bit IO read: compose from the two adjacent 32-bit IO register slots
     // to avoid any side-effects from read32 handlers.
     if (isIoRegister(address)) {
-        uint32_t lo = m_ioRegisters.count(address) ? m_ioRegisters[address] : 0u;
-        uint32_t hi = m_ioRegisters.count(address + 4) ? m_ioRegisters[address + 4] : 0u;
+        uint32_t lo = m_ioRegisters.value(address);
+        uint32_t hi = m_ioRegisters.value(address + 4);
         return static_cast<uint64_t>(lo) | (static_cast<uint64_t>(hi) << 32);
     }
     return (uint64_t)read32(address) | ((uint64_t)read32(address + 4) << 32);
@@ -1308,8 +1307,7 @@ void PS2Memory::writeGsPrivilegedRegister(uint32_t address, uint32_t value) {
 
 void PS2Memory::writeDmacStat(uint32_t value) {
     using namespace ps2hw;
-    const auto it = m_ioRegisters.find(kDmacStat);
-    const uint32_t current = it != m_ioRegisters.end() ? it->second : 0u;
+    const uint32_t current = m_ioRegisters.value(kDmacStat);
     // Channel flags (low bits) are write-1-to-clear; the mask bits (16..25) toggle where a 1 is written.
     const uint32_t status = (current & kDStatChannelMask) & ~(value & kDStatChannelMask);
     const uint32_t mask =
@@ -1324,8 +1322,7 @@ void PS2Memory::writeDmacStat(uint32_t value) {
 // Sets channel `cause`'s D_STAT flag and recomputes the summary bit.
 void PS2Memory::raiseDmacStatus(uint32_t cause) {
     using namespace ps2hw;
-    const auto it = m_ioRegisters.find(kDmacStat);
-    uint32_t dstat = (it != m_ioRegisters.end() ? it->second : 0u) | (1u << cause);
+    uint32_t dstat = m_ioRegisters.value(kDmacStat) | (1u << cause);
     const uint32_t status = dstat & kDStatChannelMask;
     const uint32_t mask = (dstat >> kDStatMaskShift) & kDStatChannelMask;
     if ((status & mask) != 0u)
@@ -1408,8 +1405,8 @@ std::vector<PS2Memory::PendingTransfer>& PS2Memory::pendingTransfersFor(uint32_t
 // handled by the kernel stubs, so their start is only recorded.
 void PS2Memory::startDmaChannel(uint32_t channelBase, uint32_t chcr) {
     using namespace ps2hw;
-    const auto dctrlIt = m_ioRegisters.find(kDmacCtrl);
-    const bool dmacEnabled = (dctrlIt == m_ioRegisters.end()) || ((dctrlIt->second & kDmacCtrlEnable) != 0u);
+    const uint32_t* dctrl = m_ioRegisters.find(kDmacCtrl);
+    const bool dmacEnabled = dctrl == nullptr || ((*dctrl & kDmacCtrlEnable) != 0u);
     if (!dmacEnabled)
         return;
 
@@ -2204,8 +2201,8 @@ bool PS2Memory::tryProcessNativeGifImageUploadChain(GS& gs, uint32_t tadr, uint3
     if ((chcr & (1u << 7u)) != 0u || ((chcr >> 4u) & 0x3u) != 0u)
         return false;
 
-    const auto dctrlIt = m_ioRegisters.find(D_CTRL);
-    if (dctrlIt != m_ioRegisters.end() && ((dctrlIt->second & 0x1u) == 0u))
+    const uint32_t* dctrl = m_ioRegisters.find(D_CTRL);
+    if (dctrl != nullptr && ((*dctrl & 0x1u) == 0u))
         return false;
 
     auto resolveContiguous = [&](uint32_t guestAddr, uint32_t bytes, const uint8_t*& out) -> bool {
@@ -2341,7 +2338,7 @@ bool PS2Memory::tryProcessNativeGifImageUploadChain(GS& gs, uint32_t tadr, uint3
     m_ioRegisters[GIF_CHANNEL + 0x00u] = ((chcr & 0x0000FFFFu) | (lastTagUpper << 16u)) & ~0x100u;
     m_ioRegisters[GIF_CHANNEL + 0x20u] = 0u;
 
-    uint32_t dstat = m_ioRegisters.count(D_STAT) ? m_ioRegisters[D_STAT] : 0u;
+    uint32_t dstat = m_ioRegisters.value(D_STAT);
     dstat |= (1u << 2u);
     const uint32_t status = dstat & 0x3FFu;
     const uint32_t mask = (dstat >> 16u) & 0x3FFu;
@@ -2371,8 +2368,8 @@ bool PS2Memory::tryProcessNativeGifPackedChain(GS& gs, uint32_t tadr, uint32_t c
     if ((chcr & (1u << 7u)) != 0u || ((chcr >> 4u) & 0x3u) != 0u)
         return false;
 
-    const auto dctrlIt = m_ioRegisters.find(D_CTRL);
-    if (dctrlIt != m_ioRegisters.end() && ((dctrlIt->second & 0x1u) == 0u))
+    const uint32_t* dctrl = m_ioRegisters.find(D_CTRL);
+    if (dctrl != nullptr && ((*dctrl & 0x1u) == 0u))
         return false;
 
     auto resolveContiguous = [&](uint32_t guestAddr, uint32_t bytes, const uint8_t*& out) -> bool {
@@ -2419,7 +2416,7 @@ bool PS2Memory::tryProcessNativeGifPackedChain(GS& gs, uint32_t tadr, uint32_t c
     m_ioRegisters[GIF_CHANNEL + 0x00u] = ((chcr & 0x0000FFFFu) | (tag.upper << 16u)) & ~0x100u;
     m_ioRegisters[GIF_CHANNEL + 0x20u] = 0u;
 
-    uint32_t dstat = m_ioRegisters.count(D_STAT) ? m_ioRegisters[D_STAT] : 0u;
+    uint32_t dstat = m_ioRegisters.value(D_STAT);
     dstat |= (1u << 2u);
     const uint32_t status = dstat & 0x3FFu;
     const uint32_t mask = (dstat >> 16u) & 0x3FFu;
@@ -2442,8 +2439,7 @@ uint32_t PS2Memory::readIORegister(uint32_t address) {
     // neither observes nor changes worker-owned state. The register table is
     // also EE-owned; VIF1 jobs use vif1_regs and the ordered GIF arbiter.
     if (address == kGifMode && vu1async::renderQueueEnabled()) {
-        const auto it = m_ioRegisters.find(address);
-        return it == m_ioRegisters.end() ? 0u : it->second;
+        return m_ioRegisters.value(address);
     }
     if (address >= kGifVifRegsBegin && address < kGifVifRegsEnd)
         vu1async::sync(); // the VU1 worker updates GIF / VIF state
@@ -2484,9 +2480,9 @@ uint32_t PS2Memory::readIORegister(uint32_t address) {
     }
 
     if (address == kGifStat) {
-        uint32_t stat = m_ioRegisters.count(address) ? m_ioRegisters[address] : 0u;
-        const uint32_t mode = m_ioRegisters.count(kGifMode) ? m_ioRegisters[kGifMode] : 0u;
-        const uint32_t ctrl = m_ioRegisters.count(kGifCtrl) ? m_ioRegisters[kGifCtrl] : 0u;
+        uint32_t stat = m_ioRegisters.value(address);
+        const uint32_t mode = m_ioRegisters.value(kGifMode);
+        const uint32_t ctrl = m_ioRegisters.value(kGifCtrl);
 
         // M3R and IMT mirror GIF_MODE, PSE mirrors GIF_CTRL, and M3P is the
         // effective PATH3 mask controlled by the VIF1 MSKPATH3 command.
@@ -2520,12 +2516,7 @@ uint32_t PS2Memory::readIORegister(uint32_t address) {
         }
     }
 
-    auto it = m_ioRegisters.find(address);
-    if (it != m_ioRegisters.end()) {
-        return it->second;
-    }
-
-    return 0;
+    return m_ioRegisters.value(address);
 }
 
 void PS2Memory::registerCodeRegion(uint32_t start, uint32_t end) {
