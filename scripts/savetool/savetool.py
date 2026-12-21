@@ -2,7 +2,7 @@
 
 An .rsg is an SRSC container: a 16-byte header ('SRSC', u16 version, u32 index offset, u32 count, u16 pad),
 zlib-compressed payloads laid out in file order with optional gap bytes between them, and a 14-byte-per-entry
-index that runs to EOF. There is no checksum; each payload's zlib Adler-32 is the only integrity check.
+index. Bytes after the index are left over from a longer save written over; they are ignored. There is no checksum; each payload's zlib Adler-32 is the only integrity check.
 Layout and field evidence: docs/journal/2026-10-31/save-editor.md.
 
 Commands:
@@ -125,8 +125,8 @@ def parse(blob: bytes) -> Save:
     magic, version, index_off, count, pad = HEADER.unpack_from(blob, 0)
     if magic != MAGIC:
         raise SaveFormatError(f"bad magic {magic!r}, expected b'SRSC'")
-    if index_off < HEADER_SIZE or index_off + count * INDEX_SIZE != len(blob):
-        raise SaveFormatError("index table does not run to EOF (index offset or count mismatch)")
+    if index_off < HEADER_SIZE or index_off + count * INDEX_SIZE > len(blob):
+        raise SaveFormatError("index table runs past the end of the file (index offset or count mismatch)")
     rows = [INDEX.unpack_from(blob, index_off + INDEX_SIZE * i) for i in range(count)]
     built: dict[int, Entry] = {}
     cursor = HEADER_SIZE
@@ -792,10 +792,10 @@ def _report_write(path: str, backup: Path | None) -> None:
 def info(save_path: str) -> int:
     blob = _read(save_path)
     save = parse(blob)
-    _, offsets = assemble(save)
+    data, offsets = assemble(save)
     print(
         f"SRSC version 0x{save.version:04x}, {len(save.entries)} entries, {len(blob)} bytes, "
-        f"index at 0x{len(blob) - INDEX_SIZE * len(save.entries):x}, tail {len(save.tail)} bytes"
+        f"index at 0x{len(data) - INDEX_SIZE * len(save.entries):x}, tail {len(save.tail)} bytes"
     )
     print(f"{'idx':>4} {'type':>7} {'id':>5} {'sub':>4} {'offset':>9} {'stored':>7} {'inflated':>9}  note")
     for entry in save.entries:

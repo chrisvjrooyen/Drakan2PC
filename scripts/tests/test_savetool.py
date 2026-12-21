@@ -137,6 +137,10 @@ class SaveToolTest(unittest.TestCase):
             blob = sample_save(level=level)
             self.assertEqual(st.assemble(st.parse(blob))[0], blob, f"level {level}")
 
+    def test_bytes_after_the_index_are_dropped(self):
+        blob = sample_save()
+        self.assertEqual(st.assemble(st.parse(blob + b"\x24" * 3292))[0], blob)
+
     def test_dump_then_pack_is_byte_identical(self):
         for level in (1, 6):
             src = self.write(f"s{level}.rsg", sample_save(level=level))
