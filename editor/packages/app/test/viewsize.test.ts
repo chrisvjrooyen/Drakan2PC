@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RESIZE_SETTLE_MS, canvasSize, fullRatio, inBurst, sameSize, settled } from '../src/scene/viewsize.ts';
+import { RESIZE_SETTLE_MS, canvasSize, fullRatio, inBurst, isShown, sameSize, settled } from '../src/scene/viewsize.ts';
 
 describe('viewport canvas size', () => {
     it('caps the pixel ratio at 2 and falls back to 1 for nonsense', () => {
@@ -19,6 +19,12 @@ describe('viewport canvas size', () => {
     it('gives a hidden host a 1 x 1 canvas', () => {
         expect(canvasSize(0, 0, 1, false)).toEqual({ w: 1, h: 1, ratio: 1 });
         expect(canvasSize(640.6, 480.2, 1, false)).toEqual({ w: 640, h: 480, ratio: 1 });
+    });
+
+    it('draws nothing while the host is hidden or collapsed', () => {
+        expect(isShown({ clientWidth: 800, clientHeight: 600 })).toBe(true);
+        expect(isShown({ clientWidth: 0, clientHeight: 0 })).toBe(false);
+        expect(isShown({ clientWidth: 800, clientHeight: 0 })).toBe(false);
     });
 
     it('skips a resize to the same size', () => {

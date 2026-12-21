@@ -32,6 +32,11 @@ export function canvasSize(cssW: number, cssH: number, devicePixelRatio: number,
     };
 }
 
+/** False while the view's host is hidden (another tab) or collapsed: its frame loop then has nothing to draw. */
+export function isShown(host: { clientWidth: number; clientHeight: number }): boolean {
+    return host.clientWidth > 0 && host.clientHeight > 0;
+}
+
 export function sameSize(a: CanvasSize | null, b: CanvasSize): boolean {
     return !!a && a.w === b.w && a.h === b.h && a.ratio === b.ratio;
 }

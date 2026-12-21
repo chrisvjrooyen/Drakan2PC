@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { TextureResult } from './rpc.ts';
 import { onThemeChange } from './editor/theme.ts';
+import { isShown } from './scene/viewsize.ts';
 
 export interface QuadInfo {
     index: number;
@@ -63,6 +64,7 @@ export class TextureViewport {
         this.reset();
         const tick = (): void => {
             this.raf = requestAnimationFrame(tick);
+            if (!isShown(this.host)) return;
             this.controls.update();
             this.renderer.render(this.scene, this.camera);
         };

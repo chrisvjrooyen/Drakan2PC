@@ -26,7 +26,7 @@ import { drawResource } from './scene/standin.ts';
 import { docInstanceMatrix } from './scene/models.ts';
 import { clientToNdc, nearestScreenPoint, pointsInRect, type ScreenPoint } from './scene/pickmath.ts';
 import { DEFAULT_VIEW_OPTIONS, LIGHTING, type ViewOptions } from './scene/viewopts.ts';
-import { canvasSize, inBurst, sameSize, settled, type CanvasSize } from './scene/viewsize.ts';
+import { canvasSize, inBurst, isShown, sameSize, settled, type CanvasSize } from './scene/viewsize.ts';
 
 /** Game units to scene units. World coordinates run to about 7.4e5; y is up. */
 const S = 0.001;
@@ -1661,6 +1661,7 @@ export class LevelView {
         const now = performance.now();
         const dt = Math.min((now - this.lastTick) / 1000, 0.1);
         this.lastTick = now;
+        if (!isShown(this.host)) return;
         // Resize here, just before drawing, so the cleared canvas is drawn again in the same frame.
         if (this.sizeDirty || settled(this.size, this.lastResizeAt, now, window.devicePixelRatio)) this.resize();
         this.fly(dt);

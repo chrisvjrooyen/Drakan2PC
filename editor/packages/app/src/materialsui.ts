@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { baseName, parseMaterial, standardSettings, type MaterialDesc } from './materialpack.ts';
+import { isShown } from './scene/viewsize.ts';
 
 type Shape = 'sphere' | 'plane';
 
@@ -259,9 +260,10 @@ function makeStage(host: HTMLElement) {
         camera.updateProjectionMatrix();
     };
     const loop = (): void => {
+        requestAnimationFrame(loop);
+        if (!isShown(host)) return;
         controls.update();
         renderer.render(scene, camera);
-        requestAnimationFrame(loop);
     };
     resize();
     loop();
