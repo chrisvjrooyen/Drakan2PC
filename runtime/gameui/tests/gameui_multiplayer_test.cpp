@@ -886,6 +886,14 @@ int main() {
         g.st.roster = {{1, "Host", -1, false, false, true, 0, 0}, {2, "Me", -1, false, true, false, 0, 0}};
         g.s.setPage(MpPage::Lobby, g.st);
         CHECK(g.rowOf(RowId::LobbyKick) < 0);
+        // A dedicated server can delegate kick and results controls without delegating Start Match.
+        g.st.roster[0].host = false;
+        g.st.roster[1].host = true;
+        g.press(UiKey::Down);
+        CHECK(g.rowOf(RowId::LobbyKick) >= 0 && g.rowOf(RowId::LobbyStart) < 0);
+        g.st.roster[1].host = false;
+        g.press(UiKey::Down);
+        CHECK(g.rowOf(RowId::LobbyKick) < 0);
         Rig a;
         a.st.conn = Conn::Connected;
         a.st.hosting = true;

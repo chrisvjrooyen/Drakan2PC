@@ -590,6 +590,7 @@ bool ServerHost::startServer() {
         log(LogLine::Info, ts + line);
     };
     server_->onSaveUploaded = [this](const UploadedSave& up) { storeUpload(up); };
+    server_->beforeLoading = [this] { applyWaitingSettings(); };
     active_ = cfg;
     runningSettings_ = settings_;
     appliedSettings_ = settings_;

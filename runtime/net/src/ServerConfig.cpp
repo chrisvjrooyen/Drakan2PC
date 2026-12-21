@@ -394,6 +394,7 @@ bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefin
     opt.modes = modes.modes();
 
     const bool coop = opt.config.mode == MatchMode::Coop;
+    opt.playerLimit = opt.config.maxPlayers;
     const ModeDef* mode = nullptr;
     if (!cfg.gameMode.empty()) {
         if (coop) {

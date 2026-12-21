@@ -22,6 +22,7 @@ ArenaDef arena(const std::string& name, bool dm = true) {
 
 ServerOptions options(size_t maps) {
     ServerOptions o;
+    o.hostKick = true;
     o.config.level = "alpha";
     o.config.fragLimit = 0;
     o.config.timeLimitSec = 0;
@@ -136,6 +137,26 @@ void hostNextMapUsesVote() {
     CHECK(q.rig.server->config().level == "beta");
 }
 
+void editRotationDuringVote() {
+    ServerOptions o = options(4);
+    Results r(o);
+    r.a->sendMapVote(0); // beta
+    r.b->sendMapVote(1); // gamma
+    r.rig.run(100);
+    o.rotation.erase(o.rotation.begin() + 1);
+    CHECK(r.rig.server->applyLive(o));
+    r.rig.run(100);
+    CHECK(r.a->mapVote().candidates == std::vector<std::string>({"gamma", "delta", "alpha"}));
+    CHECK(r.a->myMapVote() == kNoVote && r.b->myMapVote() == 0);
+    CHECK(r.a->mapVote().tally == std::vector<uint8_t>({1, 0, 0}));
+    o.rotation.resize(1); // no other map remains
+    CHECK(r.rig.server->applyLive(o));
+    r.rig.run(100);
+    CHECK(r.b->mapVote().candidates.empty() && r.b->myMapVote() == kNoVote);
+    r.rig.run(5000);
+    CHECK(r.rig.server->config().level == "alpha");
+}
+
 void fewMaps() {
     Results two(options(2)); // one other map: the current one fills the list
     CHECK(two.a->mapVote().candidates.size() == 2 && two.a->mapVote().candidates[0] == "beta" &&
@@ -159,6 +180,7 @@ int main() {
     candidatesAndTally();
     tiesAndNoVotes();
     hostNextMapUsesVote();
+    editRotationDuringVote();
     fewMaps();
     std::puts("net_map_vote_test: ok");
     return 0;

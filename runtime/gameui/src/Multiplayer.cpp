@@ -605,7 +605,8 @@ void MultiplayerScreen::buildRows(const MpState& st) {
             add(RowId::LobbyReady, RowKind::Toggle, tr("Ready"), st.selfReady ? tr("Ready") : tr("Not ready"), lobby);
             if (st.hosting)
                 add(RowId::LobbyStart, RowKind::Action, tr("Start Match"), {}, lobby && !st.roster.empty());
-            if (st.hosting) {
+            if (st.hosting ||
+                std::any_of(st.roster.begin(), st.roster.end(), [](const RosterRow& p) { return p.self && p.host; })) {
                 const std::vector<const RosterRow*> others = [&] {
                     std::vector<const RosterRow*> o;
                     for (const RosterRow& pl : st.roster)

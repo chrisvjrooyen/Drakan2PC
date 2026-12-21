@@ -519,6 +519,7 @@ drakan::net::ServerOptions buildServerOptions(const Cmd& c) {
     if (const char* tl = std::getenv("DRAKAN_MP_TIME_LIMIT_SEC"); tl && *tl)
         so.config.timeLimitSec = static_cast<uint16_t>(std::clamp(std::atoi(tl), 0, 65535));
     so.config.maxPlayers = static_cast<uint8_t>(std::clamp(c.host.maxPlayers, 1, static_cast<int>(kMaxPlayers)));
+    so.playerLimit = so.config.maxPlayers;
     if (so.hasArena)
         so.config.maxPlayers = std::min<uint8_t>(so.config.maxPlayers, so.arena.maxPlayers);
     so.password = c.host.password.substr(0, kMaxPasswordLength);
@@ -1234,7 +1235,7 @@ private:
             s.allowedCharacters.assign(cf.allowedCharacters.begin(), cf.allowedCharacters.end());
             s.campaign = cf.campaign;
             s.teamCount = client_.teamCount();
-            s.hostId = client_.hostPlayer() != kNoPlayer ? client_.hostPlayer() : 1;
+            s.hostId = base_.hosting ? client_.playerId() : client_.hostPlayer();
             s.selfId = client_.playerId();
             {
                 uint32_t ms = 0;
@@ -1317,8 +1318,8 @@ private:
             }
             b.voteMine = client_.myMapVote() == kNoVote ? -1 : client_.myMapVote();
             b.voteWinner = client_.mapVote().winner == kNoVote ? -1 : client_.mapVote().winner;
-            b.selfHost = client_.hostPlayer() != kNoPlayer ? client_.hostPlayer() == client_.playerId()
-                                                           : client_.playerId() == 1;
+            b.selfHost =
+                base_.hosting || (client_.hostPlayer() != kNoPlayer && client_.hostPlayer() == client_.playerId());
             for (const drakan::net::ScoreRow& n : client_.scoreboard()) {
                 drakan_netplay::ScoreRow r;
                 r.id = n.player;

@@ -34,7 +34,7 @@ struct ServerOptions {
     uint8_t autoStartPlayers = 0;     // 0 = never start on its own (host calls startMatch())
     uint32_t lobbyCountdownMs = 5000; // countdown once autoStartPlayers have joined
     uint32_t startCountdownMs = 0;    // startMatch(): 0 = Loading at once, else a countdown (Status shows it) first
-    bool hostKick = false; // honour Kick from the host (the longest connected player); a listen server sets it
+    bool hostKick = false; // let the longest connected player kick and choose results actions (on for a listen server)
     // Lobby: once every connected player pressed Ready, start the match (startMatch(), so with its countdown); a player
     // taking Ready back during that countdown cancels it. A dedicated server has no host to press Start Match, so it
     // sets this; a listen server leaves it off (its host starts the match).
@@ -72,6 +72,7 @@ struct ServerOptions {
     // The maps "Next map" on the results screen walks through (the arena after the current one that the mode fits,
     // wrapping around); empty = the same map again. The game fills it from its multiplayer map list.
     std::vector<ArenaDef> rotation;
+    uint8_t playerLimit = 0; // configured slots before the current arena's cap (0 uses config.maxPlayers)
     bool autoRotateArena = false;
     // Chat, Ready and Character messages are rebroadcast reliably to everybody, so one flooding client could fill every
     // peer's reliable backlog. Each player gets a token bucket of this many messages, refilled at lobbyMsgPerSec; the
@@ -221,7 +222,7 @@ public:
     const std::string& launchSaveLevel() const { return launchSaveLevel_; }
     // What the host's results screen buttons do, for the dedicated server's admin. Results phase only.
     bool resultsChoice(ResultsChoice choice);
-    // End the current match early (Playing -> Results).
+    // End the current match early (Loading or Playing -> Results).
     void endMatch(uint64_t nowMs);
     // A system chat line to every player (the dedicated server console's `say`, the shutdown notice).
     void announce(const std::string& text);
@@ -261,6 +262,8 @@ public:
 
     // Optional log sink (joins, leaves, phase changes, rejections).
     std::function<void(const std::string&)> onLog;
+    // A zero-countdown rematch can pass through the lobby inside a single tick.
+    std::function<void()> beforeLoading;
     // A complete co-op save the world owner uploaded (ServerOptions::serverSaves). The receiver stores it.
     std::function<void(const UploadedSave&)> onSaveUploaded;
 
@@ -301,7 +304,8 @@ private:
     void returnToLobby(bool byHost = false);
     bool advanceMap();
     bool applyArena(const ArenaDef& a);
-    void beginVote();
+    void updateVote(bool newMatch);
+    void collectCandidates();
     void onMapVote(ServerPlayer& p, const std::vector<uint8_t>& data);
     void sendVoteState(uint8_t winner = kNoVote);
     int voteLeader() const;

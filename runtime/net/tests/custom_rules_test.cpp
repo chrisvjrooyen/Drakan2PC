@@ -13,6 +13,7 @@ namespace {
 
 ServerOptions baseOptions() {
     ServerOptions o;
+    o.hostKick = true;
     o.config.level = "alpha";
     o.config.fragLimit = 0;
     o.config.timeLimitSec = 0;

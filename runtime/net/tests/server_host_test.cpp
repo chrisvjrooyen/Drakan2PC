@@ -241,6 +241,84 @@ struct LiveRig {
     std::string log() { return newLog(host, seq); }
 };
 
+void immediateRestarts() {
+    LiveRig rig;
+    std::string error;
+    for (const char* key : {"auto-start", "start-countdown", "time-limit"})
+        CHECK(rig.host.settings().set(key, "0", error));
+    CHECK(rig.host.settings().set("start-empty", "yes", error));
+    CHECK(rig.host.settings().set("keep-running", "yes", error));
+    CHECK(rig.host.settings().set("results-sec", "1", error));
+    CHECK(rig.host.startServer());
+    rig.run(100);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Playing);
+
+    // A restart from the console works even with no players, and applies the pending match before loading.
+    rig.host.post("mode coop 3B");
+    rig.host.post("restart");
+    rig.run(100);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Playing);
+    CHECK(rig.host.matchServer()->config().level == "Level 3B - Crystal Mine");
+    CHECK(!rig.host.snapshot().changesWaiting);
+
+    // A keep-running server with no countdown can leave Results and enter Loading in the same tick.
+    rig.host.post("mode tdm city-skeleton-square");
+    rig.host.post("end");
+    rig.run(1200);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Playing);
+    CHECK(rig.host.matchServer()->config().mode == MatchMode::TeamDeathmatch);
+    CHECK(rig.host.matchServer()->options().arena.id == "city-skeleton-square");
+    CHECK(!rig.host.snapshot().changesWaiting);
+
+    // No changes queued: an ordinary next map still advances.
+    rig.host.post("end");
+    rig.host.post("nextmap");
+    rig.run(100);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Playing);
+    CHECK(rig.host.matchServer()->options().arena.id == "inquisitor-depths");
+    CHECK(rig.host.matchServer()->config().maxPlayers == 6);
+    rig.host.post("set name Updated");
+    rig.run(50);
+    CHECK(rig.host.matchServer()->config().maxPlayers == 6);
+    rig.host.post("end");
+    rig.run(1200);
+    CHECK(rig.host.matchServer()->options().arena.id == "surdana-meadow");
+    CHECK(rig.host.matchServer()->config().maxPlayers == 8);
+}
+
+void dedicatedResults() {
+    LiveRig rig;
+    std::string error;
+    CHECK(rig.host.settings().set("auto-start", "0", error));
+    CHECK(rig.host.settings().set("start-countdown", "0", error));
+    CHECK(rig.host.startServer());
+    MatchClient& a = rig.add("Alpha");
+    rig.run(1100);
+    CHECK(a.connected() && a.hostPlayer() == kNoPlayer);
+    rig.host.post("start");
+    rig.run(100);
+    a.sendLoadDone();
+    rig.run(100);
+    rig.host.post("end");
+    rig.run(100);
+    a.sendResultsAction(ResultsChoice::Rematch);
+    rig.run(100);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Results);
+    rig.host.post("set host-kick yes");
+    rig.run(1100);
+    CHECK(a.hostPlayer() == a.playerId());
+    rig.host.post("mode coop 1A");
+    a.sendResultsAction(ResultsChoice::Rematch);
+    rig.run(100);
+    CHECK(a.phase() == MatchPhase::Loading && a.config().mode == MatchMode::Coop);
+    CHECK(!rig.host.snapshot().changesWaiting);
+    rig.host.post("end");
+    rig.host.post("set host-kick no");
+    rig.run(1100);
+    CHECK(rig.host.matchServer()->phase() == MatchPhase::Results);
+    CHECK(a.hostPlayer() == kNoPlayer);
+}
+
 void liveCommands() {
     LiveRig rig;
     std::string error;
@@ -676,6 +754,8 @@ int main() {
     settingsTable();
     saveKeepsComments();
     docsCoverEverything();
+    immediateRestarts();
+    dedicatedResults();
     liveCommands();
     matchControl();
     firstTimeSetup();

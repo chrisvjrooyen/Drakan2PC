@@ -766,7 +766,7 @@ void MatchServer::sendStatus() {
     uint32_t ms = 0;
     st.countdown = countdown(ms);
     st.countdownMs = ms;
-    st.host = hostPlayer();
+    st.host = options_.hostKick ? hostPlayer() : kNoPlayer;
     for (const auto& kv : players_)
         if (st.pings.size() < kMaxStatusPlayers)
             st.pings.push_back({kv.first, kv.second.pingMs, kv.second.character});
@@ -870,6 +870,8 @@ void MatchServer::beginLoading() {
     emptyStart_ = false;
     if (phase_ != MatchPhase::Lobby || (players_.empty() && !empty))
         return;
+    if (beforeLoading)
+        beforeLoading();
     fixTeams();
     resetMatch();
     outcome_ = MatchOutcome{};
@@ -920,7 +922,7 @@ void MatchServer::beginPlaying() {
 
 void MatchServer::endMatch(uint64_t nowMs) {
     now_ = nowMs;
-    if (phase_ == MatchPhase::Playing)
+    if (phase_ == MatchPhase::Playing || phase_ == MatchPhase::Loading)
         endMatchWith(EndReason::Ended);
 }
 
@@ -933,7 +935,7 @@ void MatchServer::endMatchWith(EndReason reason) {
         log("match over: player " + std::to_string(outcome_.winner) + " wins");
     else
         log("match over: team " + std::to_string(outcome_.winningTeam) + " wins");
-    beginVote();
+    updateVote(true);
 }
 
 std::vector<ScoreRow> MatchServer::scoreboard() const {
@@ -1314,8 +1316,8 @@ bool MatchServer::applyArena(const ArenaDef& a) {
     c.startHealth = a.startHealth;
     if (mode && mode->startHealth)
         c.startHealth = mode->startHealth;
-    c.maxPlayers = std::max<uint8_t>(static_cast<uint8_t>(players_.size()),
-                                     std::min<uint8_t>(options_.config.maxPlayers, a.maxPlayers));
+    const uint8_t slots = options_.playerLimit ? options_.playerLimit : options_.config.maxPlayers;
+    c.maxPlayers = std::max<uint8_t>(static_cast<uint8_t>(players_.size()), std::min(slots, a.maxPlayers));
     if (!setConfig(c))
         return false;
     options_.hasArena = true;
@@ -1327,9 +1329,8 @@ bool MatchServer::applyArena(const ArenaDef& a) {
 // The vote opens with the results: up to kMaxVoteCandidates maps of the rotation that follow the current one and fit
 // the mode; with fewer than that the current map fills the list, so there are two or three choices (none when the
 // rotation offers no other map, in co-op or without a rotation).
-void MatchServer::beginVote() {
+void MatchServer::collectCandidates() {
     voteCands_.clear();
-    votes_.clear();
     if (options_.rotation.empty() || options_.config.mode == MatchMode::Coop)
         return;
     const size_t n = options_.rotation.size();
@@ -1350,9 +1351,33 @@ void MatchServer::beginVote() {
     }
     if (cur != n && !voteCands_.empty() && voteCands_.size() < kMaxVoteCandidates)
         voteCands_.push_back(options_.rotation[cur]);
-    if (voteCands_.size() < 2) {
+    if (voteCands_.size() < 2)
         voteCands_.clear();
+}
+
+void MatchServer::updateVote(bool newMatch) {
+    // A live rotation edit can remove or reorder the cards. Votes follow the map, never the old card index.
+    const auto previous = std::move(voteCands_);
+    collectCandidates();
+    if (newMatch) {
+        votes_.clear();
+        if (voteCands_.empty())
+            return;
+    } else if (std::equal(previous.begin(), previous.end(), voteCands_.begin(), voteCands_.end(),
+                          [](const ArenaDef& a, const ArenaDef& b) { return a.name == b.name; })) {
         return;
+    } else {
+        for (auto it = votes_.begin(); it != votes_.end();) {
+            const std::string& name = previous[it->second].name;
+            const auto found =
+                std::find_if(voteCands_.begin(), voteCands_.end(), [&](const ArenaDef& a) { return a.name == name; });
+            if (found == voteCands_.end()) {
+                it = votes_.erase(it);
+            } else {
+                it->second = static_cast<uint8_t>(found - voteCands_.begin());
+                ++it;
+            }
+        }
     }
     sendVoteState();
 }
@@ -1424,7 +1449,7 @@ bool MatchServer::leaveResults(bool byHost) {
 // needs no message.
 void MatchServer::onResultsAction(ServerPlayer& p, const std::vector<uint8_t>& data) {
     ResultsAction a;
-    if (!decode(data, a) || phase_ != MatchPhase::Results || p.id != hostPlayer())
+    if (!options_.hostKick || !decode(data, a) || phase_ != MatchPhase::Results || p.id != hostPlayer())
         return;
     switch (a.choice) {
         case ResultsChoice::BackToLobby:
@@ -2083,8 +2108,7 @@ bool MatchServer::resultsChoice(ResultsChoice choice) {
             returnToLobby(true);
             break;
     }
-    startMatch(now_);
-    return true;
+    return startMatchEvenEmpty(now_);
 }
 
 // Dedicated server admin: the settings a running match takes at once (MatchServer.h). The rest waits for the lobby.
@@ -2092,7 +2116,9 @@ bool MatchServer::applyLive(const ServerOptions& next) {
     MatchConfigData c = options_.config;
     c.fragLimit = next.config.fragLimit;
     c.timeLimitSec = next.config.timeLimitSec;
-    c.maxPlayers = std::max<uint8_t>(next.config.maxPlayers, static_cast<uint8_t>(players_.size()));
+    const uint8_t slots = next.playerLimit ? next.playerLimit : next.config.maxPlayers;
+    const uint8_t limit = options_.hasArena ? std::min(slots, options_.arena.maxPlayers) : slots;
+    c.maxPlayers = std::max<uint8_t>(limit, static_cast<uint8_t>(players_.size()));
     c.respawnDelayMs = next.config.respawnDelayMs;
     c.serverName = next.config.serverName;
     c.friendlyFire = next.config.friendlyFire;
@@ -2101,6 +2127,7 @@ bool MatchServer::applyLive(const ServerOptions& next) {
         next.requiredMods.size() > kMaxHelloMods)
         return false;
     options_.password = next.password;
+    options_.playerLimit = next.playerLimit;
     options_.profileHash = next.profileHash;
     options_.mods = next.mods;
     options_.requiredMods = next.requiredMods;
@@ -2115,8 +2142,11 @@ bool MatchServer::applyLive(const ServerOptions& next) {
     options_.keepRunning = next.keepRunning;
     options_.serverSaves = next.serverSaves;
     c.serverSaves = options_.serverSaves;
-    if (options_.config.mode != MatchMode::Coop)
+    if (options_.config.mode != MatchMode::Coop) {
         options_.rotation = next.rotation;
+        if (phase_ == MatchPhase::Results)
+            updateVote(false);
+    }
     const bool changed = encode(MatchConfigMsg{c}) != encode(MatchConfigMsg{options_.config});
     options_.config = c;
     if (changed) {

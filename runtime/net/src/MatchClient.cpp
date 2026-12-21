@@ -415,9 +415,13 @@ void MatchClient::handleMessage(const TransportEvent& ev) {
             if (decode(ev.data, s) && phase_ == MatchPhase::Results) {
                 for (std::string& c : s.candidates)
                     c = cleanText(c);
+                if (myVote_ < mapVote_.candidates.size()) {
+                    const auto choice =
+                        std::find(s.candidates.begin(), s.candidates.end(), mapVote_.candidates[myVote_]);
+                    myVote_ =
+                        choice == s.candidates.end() ? kNoVote : static_cast<uint8_t>(choice - s.candidates.begin());
+                }
                 mapVote_ = std::move(s);
-                if (myVote_ != kNoVote && myVote_ >= mapVote_.candidates.size())
-                    myVote_ = kNoVote;
             }
             break;
         }
@@ -593,8 +597,7 @@ void MatchClient::applyStatus(const Status& st) {
     countdownKind_ = st.countdown;
     countdownMs_ = st.countdownMs;
     countdownAtMs_ = now_;
-    if (st.host != kNoPlayer)
-        host_ = st.host;
+    host_ = st.host;
     for (const PlayerPing& pp : st.pings) {
         auto it = roster_.find(pp.player);
         if (it != roster_.end()) {

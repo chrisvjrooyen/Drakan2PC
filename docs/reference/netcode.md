@@ -93,7 +93,7 @@ enabled buttons, Confirm presses, the mouse hovers and clicks. Only the host's b
 
 ### Map vote (2026-11-01, no version bump)
 
-At the start of a non-co-op results phase the server (`MatchServer::beginVote`) offers up to three maps: the maps of
+At the start of a non-co-op results phase the server (`MatchServer::updateVote`) offers up to three maps: the maps of
 `ServerOptions::rotation` that follow the current one and fit the mode; fewer than three are filled up with the current map
 (two choices at least; a rotation with no other map, co-op or no rotation: no vote). `MapVote` (type 31, C>S, reliable,
 Results only; candidate index or `kNoVote` to withdraw; a vote can be changed) and `MapVoteState` (type 32, S>C, reliable:
@@ -105,6 +105,10 @@ vote. A voter that leaves takes the vote with it. Client: `MatchClient::sendMapV
 (`VoteCandidate` with the map picture id), `mapVoteRects / mapVoteFrame` (click a card, or Q / E = LB / RB cycle the pick).
 The cards show the cached map pictures (`ImageKind::LevelPreview`), the drawn sketch for maps without one. Tests:
 `net_map_vote_test`, `gameui_mapvote_test`.
+
+When an admin changes the rotation during voting, votes follow their map names. Removing a map removes its votes.
+With fewer than two choices the cards disappear. Each new arena caps the configured player limit for that map alone.
+Moving from a six-player arena to an eight-player arena restores all eight slots when the host requested eight.
 
 ### Dedicated server
 
@@ -197,12 +201,17 @@ every server.ini key with its label, group, help, default and when a change appl
 * **next match**: `mode`, `campaign`, `level`, `maps`, `game-mode`. `ServerHost` rebuilds the whole
   `DedicatedServerConfig` from the settings (`finalizeServerConfig`, so a level that does not fit the mode is refused
   before anything changes) and calls `MatchServer::applyOptions()` when the phase is Lobby: at once in the lobby, else
-  when the results give way to it.
+  when the results give way to it. The server also checks for pending settings before loading, since a zero-countdown
+  restart or an always-on server can pass through the lobby within one tick.
   `applyOptions` (lobby only) swaps the options, keeps `serverId`, raises `maxPlayers` to the connected count, broadcasts
   the `MatchConfig` (`setConfig`) and drops the old map vote; teams are placed for the new mode when the match loads
   (`fixTeams`). `MatchServer::resultsChoice()` is the host's results screen buttons for the admin (`nextmap`, `rematch`,
   `lobby`, `restart`);
 * **restart**: `port`, `bind`, `tick-rate`, `start-empty` (`server restart` closes and reopens the listener).
+
+The console and window can restart a match with no players and end it while a level loads. With `host-kick = no` the
+server sends a zero host ID and keeps results controls with the administrator. With it enabled, the longest connected
+player gets the lobby kick control and results buttons. Either way, players can vote and the co-op world owner can migrate.
 
 The replies of `set` and `get` say which of the three applies; the password's value is never shown or logged (`set
 password` answers "password set" / "password cleared", `commandForLog()` hides it in the command-file and window echo).
