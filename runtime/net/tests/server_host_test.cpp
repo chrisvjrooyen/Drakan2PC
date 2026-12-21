@@ -730,6 +730,23 @@ void matchControl() {
         rig.run(50);
         CHECK(!fs::exists(dir / "saves" / "vale" / "Before the keep.dsave") && rig.host.snapshot().launchSave.empty());
         CHECK(!rig.host.matchServer()->hasLaunchSave());
+        // A queued save belongs to its campaign and save directory, even if another has the same filename.
+        rig.host.post("saves launch \"Exported save\"");
+        rig.run(50);
+        CHECK(rig.host.matchServer()->hasLaunchSave());
+        rig.host.postSettings({{"campaign", ""}, {"level", "1A"}});
+        rig.run(50);
+        CHECK(rig.host.matchServer()->config().campaign.empty());
+        CHECK(!rig.host.matchServer()->hasLaunchSave() && rig.host.snapshot().launchSave.empty());
+        rig.host.postSettings({{"campaign", "vale"}, {"level", "9B"}});
+        rig.host.post("saves launch \"Exported save\"");
+        rig.run(50);
+        CHECK(rig.host.matchServer()->hasLaunchSave());
+        rig.host.postSettings({{"saves-folder", (dir / "other").string()}});
+        rig.run(50);
+        CHECK(!rig.host.matchServer()->hasLaunchSave() && rig.host.snapshot().launchSave.empty());
+        rig.host.postSettings({{"saves-folder", saves}});
+        rig.run(50);
         // keep only `saves-max` of the uploads; a world owner uploading as often as it may never pushes out a save the
         // admin named or the one the next match starts from.
         CHECK(store.store("vale", "Level 9A - Green Vale", "x", "", std::vector<uint8_t>(10, 1), 3, name, error));

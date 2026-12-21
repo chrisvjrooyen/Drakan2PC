@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -218,8 +219,8 @@ public:
     // The co-op save the next match starts from (a dedicated server's `saves launch`): when a Coop match loads, the
     // server sends it to the world owner (SaveChunk, paced over several ticks). Empty data = start from the level.
     void setLaunchSave(std::vector<uint8_t> data, const std::string& level, const std::string& label);
-    bool hasLaunchSave() const { return !launchSave_.empty(); }
-    const std::string& launchSaveLevel() const { return launchSaveLevel_; }
+    bool hasLaunchSave() const { return launchSave_.data != nullptr; }
+    const std::string& launchSaveLevel() const { return launchSave_.level; }
     // What the host's results screen buttons do, for the dedicated server's admin. Results phase only.
     bool resultsChoice(ResultsChoice choice);
     // End the current match early (Loading or Playing -> Results).
@@ -411,12 +412,15 @@ private:
     std::vector<ArenaDef> voteCands_;                               // the results screen's candidates
     std::map<PlayerId, uint8_t> votes_;                             // player -> candidate index
     std::map<PlayerId, ServerPlayer> players_;
-    // The save the next co-op match starts from and how far it went out to the world owner this match.
-    std::vector<uint8_t> launchSave_;
-    std::string launchSaveLevel_, launchSaveLabel_;
+    // Editing the next start must leave the current owner's transfer intact, including during migration.
+    struct LaunchSave {
+        std::shared_ptr<const std::vector<uint8_t>> data;
+        std::string level, label;
+    };
+    LaunchSave launchSave_, currentSave_;
+    std::string levelBeforeSave_;
     PlayerId launchSaveTo_ = kNoPlayer;
     size_t launchSaveSent_ = 0;
-    bool launchSavePending_ = false;
     ServerStats stats_;
     MatchOutcome outcome_;
 };

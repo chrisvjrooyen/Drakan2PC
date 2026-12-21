@@ -664,6 +664,12 @@ void MatchServer::setPhase(MatchPhase p, bool byHost, EndReason reason) {
     pc.endReason = p == MatchPhase::Results ? static_cast<uint8_t>(reason) : 0;
     broadcast(encode(pc), Channel::Reliable);
     log(std::string("phase -> ") + phaseName(p));
+    if (p == MatchPhase::Lobby && currentSave_.data) {
+        // A save supplies the level for just this match. Restore the configured starting level for a fresh game.
+        currentSave_ = {};
+        options_.config.level = std::move(levelBeforeSave_);
+        broadcast(encode(MatchConfigMsg{options_.config}), Channel::Reliable);
+    }
     if (p == MatchPhase::Lobby)
         for (auto& kv : players_)
             if (kv.second.ready) {
@@ -877,11 +883,11 @@ void MatchServer::beginLoading() {
     fixTeams();
     resetMatch();
     outcome_ = MatchOutcome{};
-    launchSavePending_ = false;
-    if (options_.config.mode == MatchMode::Coop && !launchSave_.empty()) {
+    if (options_.config.mode == MatchMode::Coop && hasLaunchSave()) {
         // The match starts from the save: its level is the match's level, the world owner gets the save.
-        options_.config.level = launchSaveLevel_;
-        launchSavePending_ = true;
+        currentSave_ = launchSave_;
+        levelBeforeSave_ = options_.config.level;
+        options_.config.level = currentSave_.level;
         launchSaveTo_ = kNoPlayer;
         launchSaveSent_ = 0;
     }
@@ -2166,21 +2172,21 @@ bool MatchServer::applyLive(const ServerOptions& next) {
 }
 
 void MatchServer::setLaunchSave(std::vector<uint8_t> data, const std::string& level, const std::string& label) {
-    if (data.size() > kMaxSaveBytes)
-        data.clear();
-    launchSave_ = std::move(data);
-    launchSaveLevel_ = launchSave_.empty() ? std::string() : level.substr(0, kMaxLevelLength);
-    launchSaveLabel_ = launchSave_.empty() ? std::string() : label.substr(0, kMaxSaveLabelLength);
-    if (launchSave_.empty())
-        launchSavePending_ = false;
+    if (data.empty() || data.size() > kMaxSaveBytes) {
+        launchSave_ = {};
+        return;
+    }
+    launchSave_ = {std::make_shared<const std::vector<uint8_t>>(std::move(data)), level.substr(0, kMaxLevelLength),
+                   label.substr(0, kMaxSaveLabelLength)};
 }
 
 // The save the match starts from goes to the world owner in slices, at most kLaunchSaveBytesPerTick a tick so the
 // reliable backlog never fills. A new world owner (the first left) gets it from the start.
 void MatchServer::pumpLaunchSave() {
     constexpr size_t kLaunchSaveBytesPerTick = 16 * 1024;
-    if (!launchSavePending_ || coopAuthority_ == kNoPlayer || launchSave_.empty())
+    if (!currentSave_.data || launchSaveSent_ >= currentSave_.data->size() || coopAuthority_ == kNoPlayer)
         return;
+    const auto& data = *currentSave_.data;
     const auto it = players_.find(coopAuthority_);
     if (it == players_.end())
         return;
@@ -2190,23 +2196,21 @@ void MatchServer::pumpLaunchSave() {
         log("sending the save to start from to player " + std::to_string(coopAuthority_));
     }
     size_t budget = kLaunchSaveBytesPerTick;
-    while (budget > 0 && launchSaveSent_ < launchSave_.size()) {
+    while (budget > 0 && launchSaveSent_ < data.size()) {
         SaveChunk c;
-        c.total = static_cast<uint32_t>(launchSave_.size());
+        c.total = static_cast<uint32_t>(data.size());
         c.offset = static_cast<uint32_t>(launchSaveSent_);
-        c.level = launchSaveLevel_;
-        c.label = launchSaveLabel_;
-        const size_t n = std::min(kMaxSaveChunk, launchSave_.size() - launchSaveSent_);
-        c.data.assign(launchSave_.begin() + static_cast<std::ptrdiff_t>(launchSaveSent_),
-                      launchSave_.begin() + static_cast<std::ptrdiff_t>(launchSaveSent_ + n));
+        c.level = currentSave_.level;
+        c.label = currentSave_.label;
+        const size_t n = std::min(kMaxSaveChunk, data.size() - launchSaveSent_);
+        c.data.assign(data.begin() + static_cast<std::ptrdiff_t>(launchSaveSent_),
+                      data.begin() + static_cast<std::ptrdiff_t>(launchSaveSent_ + n));
         sendTo(it->second.peer, encode(c), Channel::Reliable);
         launchSaveSent_ += n;
         budget -= std::min(budget, n);
     }
-    if (launchSaveSent_ >= launchSave_.size()) {
-        launchSavePending_ = false;
+    if (launchSaveSent_ >= data.size())
         log("the save to start from reached player " + std::to_string(coopAuthority_));
-    }
 }
 
 // A slice of the world owner's save upload. True = fine (or quietly dropped), false = abuse: drop the player.

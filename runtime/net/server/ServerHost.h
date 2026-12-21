@@ -213,6 +213,7 @@ private:
     void cmdSaves(const std::vector<std::string>& a);
     void applyLiveSettings();
     void storeUpload(const net::UploadedSave& up);
+    void checkLaunchSave();
     void refreshSaves();
     const std::vector<net::ServerModPack>& packsFor(const std::string& folder) const;
     SaveStore saveStore() const { return SaveStore(settings_.get("saves-folder")); }
@@ -224,6 +225,7 @@ private:
     ServerSettings runningSettings_; // what the listener was started with (restart keys)
     ServerSettings appliedSettings_; // what the match runs with (next-match keys as last applied)
     std::string launchSaveName_;     // `saves launch`: the co-op save the next match starts from
+    std::string launchSaveCampaign_, launchSaveFolder_;
     mutable std::string modsFolderCached_;
     mutable std::vector<net::ServerModPack> modsCache_;
     mutable bool modsCacheValid_ = false;

@@ -172,12 +172,21 @@ void launchSave() {
     MatchClient& guest = rig.addClient("Guest");
     rig.run(200);
     CHECK(rig.server->startMatch(rig.now));
+    // Changing the next start while the current owner is downloading must not cut off that transfer.
+    rig.run(10);
+    rig.server->setLaunchSave({}, "", "");
     rig.run(300);
     CHECK(owner.config().level == "Level 3B - Crystal Mine" && guest.config().level == "Level 3B - Crystal Mine");
     MatchClient::ReceivedSave got;
     CHECK(owner.takeReceivedSave(got) && got.data == blob && got.level == "Level 3B - Crystal Mine");
     CHECK(!guest.takeReceivedSave(got)); // only the world owner gets it
     CHECK(!owner.takeReceivedSave(got)); // taken once
+    rig.server->endMatch(rig.now);
+    CHECK(rig.server->resultsChoice(ResultsChoice::Rematch));
+    rig.run(200);
+    CHECK(rig.server->config().level == o.config.level);
+    CHECK(owner.config().level == o.config.level && guest.config().level == o.config.level);
+    CHECK(!owner.takeReceivedSave(got));
 }
 
 } // namespace

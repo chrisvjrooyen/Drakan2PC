@@ -569,7 +569,18 @@ void ServerHost::refreshCatalog() {
     refreshSaves();
 }
 
+void ServerHost::checkLaunchSave() {
+    if (launchSaveName_.empty() ||
+        (launchSaveCampaign_ == campaignFolder(chosenCampaign()) && launchSaveFolder_ == settings_.get("saves-folder")))
+        return;
+    launchSaveName_.clear();
+    if (server_)
+        server_->setLaunchSave({}, "", "");
+    reply("the campaign or saves folder changed, so the next co-op match starts fresh");
+}
+
 void ServerHost::refreshSaves() {
+    checkLaunchSave();
     std::string error;
     std::vector<SaveInfo> saves = saveStore().list(chosenCampaign(), error);
     std::lock_guard<std::mutex> l(snapMutex_);
@@ -649,6 +660,7 @@ bool ServerHost::startServer() {
     runningSettings_ = settings_;
     appliedSettings_ = settings_;
     changesWaiting_ = false;
+    checkLaunchSave();
     if (!launchSaveName_.empty()) {
         std::vector<uint8_t> data;
         SaveInfo info;
@@ -726,6 +738,7 @@ size_t ServerHost::stopServer() {
     server_.reset();
     transport_.reset();
     addresses_.clear();
+    refreshSaves();
     updateSnapshot();
     return dropped;
 }
@@ -1747,6 +1760,8 @@ void ServerHost::cmdSaves(const std::vector<std::string>& a) {
             return;
         }
         launchSaveName_ = info.name;
+        launchSaveCampaign_ = campaignFolder(campaign);
+        launchSaveFolder_ = settings_.get("saves-folder");
         if (server_)
             server_->setLaunchSave(std::move(data), info.level, info.label);
         const bool coop = settings_.get("mode") == "coop" || settings_.get("mode") == "co-op";
