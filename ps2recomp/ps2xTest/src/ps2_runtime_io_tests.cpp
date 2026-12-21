@@ -538,6 +538,53 @@ void register_ps2_runtime_io_tests() {
                      "sceMcOpen/sceMcWrite should create the host file under mcRoot");
         });
 
+        // A shorter save written over a longer one kept the old end of the file.
+        tc.Run("sceMcOpen with CREAT empties a file that is already there", [](TestCase& t) {
+            TestContext test;
+            clearContext(test.ctx);
+            ps2_stubs::sceMcInit(test.rdram.data(), &test.ctx, nullptr); // another test leaves the card unformatted
+            const std::filesystem::path hostPath = test.paths.mcRoot / "level.rsg";
+            {
+                std::ofstream out(hostPath, std::ios::binary);
+                out << "a longer save from before";
+            }
+            const std::string payload = "short";
+            const uint32_t pathAddr = GUEST_STRING_AREA_START + 0x700;
+            const uint32_t bufAddr = GUEST_STRING_AREA_START + 0x800;
+            writeGuestString(test.rdram.data(), pathAddr, "/level.rsg");
+            std::memcpy(test.rdram.data() + bufAddr, payload.data(), payload.size());
+
+            const auto open = [&](uint32_t flags) {
+                clearContext(test.ctx);
+                setRegU32(test.ctx, 6, pathAddr);
+                setRegU32(test.ctx, 7, flags);
+                ps2_stubs::sceMcOpen(test.rdram.data(), &test.ctx, nullptr);
+                return syncMc(test.rdram, nullptr);
+            };
+            const auto writeAndClose = [&](int32_t fd) {
+                clearContext(test.ctx);
+                setRegU32(test.ctx, 4, static_cast<uint32_t>(fd));
+                setRegU32(test.ctx, 5, bufAddr);
+                setRegU32(test.ctx, 6, static_cast<uint32_t>(payload.size()));
+                ps2_stubs::sceMcWrite(test.rdram.data(), &test.ctx, nullptr);
+                t.Equals(syncMc(test.rdram, nullptr), static_cast<int32_t>(payload.size()), "the write should succeed");
+                clearContext(test.ctx);
+                setRegU32(test.ctx, 4, static_cast<uint32_t>(fd));
+                ps2_stubs::sceMcClose(test.rdram.data(), &test.ctx, nullptr);
+                t.Equals(syncMc(test.rdram, nullptr), 0, "the close should succeed");
+            };
+
+            writeAndClose(open(PS2_FIO_O_WRONLY));
+            t.Equals(std::filesystem::file_size(hostPath), std::uintmax_t{25},
+                     "a write without CREAT should keep the rest of the file");
+            for (const uint32_t access : {0u, PS2_FIO_O_WRONLY, PS2_FIO_O_RDWR}) {
+                std::filesystem::resize_file(hostPath, 25);
+                writeAndClose(open(access | PS2_FIO_O_CREAT));
+                t.Equals(std::filesystem::file_size(hostPath), static_cast<std::uintmax_t>(payload.size()),
+                         "CREAT should leave only what was written after it");
+            }
+        });
+
         tc.Run("sceMcGetDir includes dot entries and file metadata", [](TestCase& t) {
             TestContext test;
 

@@ -390,10 +390,11 @@ int32_t allocateMcFdLocked(FILE* file, int32_t port, const std::filesystem::path
 FILE* openMcHostFile(const std::filesystem::path& hostPath, uint32_t flags) {
     const uint32_t access = flags & PS2_FIO_O_RDWR;
     const bool read = (access == PS2_FIO_O_RDONLY) || (access == PS2_FIO_O_RDWR);
-    const bool write = (access == PS2_FIO_O_WRONLY) || (access == PS2_FIO_O_RDWR);
-    const bool append = (flags & PS2_FIO_O_APPEND) != 0u;
     const bool create = (flags & PS2_FIO_O_CREAT) != 0u;
-    const bool truncate = (flags & PS2_FIO_O_TRUNC) != 0u;
+    // As on the card: creating a file opens it for writing, and one that is already there starts empty again (mcman).
+    const bool write = create || (access == PS2_FIO_O_WRONLY) || (access == PS2_FIO_O_RDWR);
+    const bool append = (flags & PS2_FIO_O_APPEND) != 0u;
+    const bool truncate = create || (flags & PS2_FIO_O_TRUNC) != 0u;
 
     std::error_code ec;
     const bool exists = std::filesystem::exists(hostPath, ec) && !ec;
@@ -402,7 +403,7 @@ FILE* openMcHostFile(const std::filesystem::path& hostPath, uint32_t flags) {
     if (read && write) {
         if (append) {
             mode = exists ? "a+b" : "w+b";
-        } else if (truncate || (create && !exists)) {
+        } else if (truncate) {
             mode = "w+b";
         } else {
             mode = "r+b";
@@ -410,7 +411,7 @@ FILE* openMcHostFile(const std::filesystem::path& hostPath, uint32_t flags) {
     } else if (write) {
         if (append) {
             mode = exists ? "ab" : "wb";
-        } else if (truncate || (create && !exists)) {
+        } else if (truncate) {
             mode = "wb";
         } else {
             mode = "r+b";
@@ -949,7 +950,7 @@ void sceMcOpen(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime) {
                         result = exists ? kMcResultDeniedPermit : kMcResultNoEntry;
                     } else {
                         const uint32_t access = flags & PS2_FIO_O_RDWR;
-                        const bool writable = access == PS2_FIO_O_WRONLY || access == PS2_FIO_O_RDWR;
+                        const bool writable = create || access == PS2_FIO_O_WRONLY || access == PS2_FIO_O_RDWR;
                         result = allocateMcFdLocked(file, port, hostPath, writable);
                         if (result < 0) {
                             std::fclose(file);

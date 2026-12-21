@@ -409,6 +409,11 @@ Folder `BESCES-50006` (@0x424668/0x44c2c8) and `BESCES-50006Settings` (@0x44c2d4
 `%s/%s.rlt` (level state), `%s/icon.sys`, `FolderIcon.ico`, `%s/*.cfg` (settings). Accessed with libmc through
 the `File` class (mc backend; strings "!! ERROR %d returned from sceMcRead!").
 
+`sceMcOpen` with the create flag empties a file that is already there and opens it for writing, as `mcman` does (ps2sdk
+`mcman_open2`). Until 2026-12-22 our host card kept the old contents, so a level-start save written over a longer one
+ended in left-over bytes after its index. The game goes by the header and ignores them; so do the save editor and
+`savetool.py`.
+
 ---------------------------------------------------------------------------------------------------
 
 ## 6. Existing runtime assets
