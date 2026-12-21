@@ -5,7 +5,7 @@
     "alt": "",
     "width": 1920,
     "height": 972,
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/hero.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/hero.jpg",
     "sha256": "562fb0bdde8b548a92e4086e23b16c4f1acf1b2575d1b3544ffdd01ff4f9580a",
     "source": "build/harness/site-hd-on/tent.png (top 10% cropped)"
   },
@@ -19,8 +19,8 @@
       {
         "id": "surdana-field",
         "label": "Surdana",
-        "before_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/hd-surdana-field-original.jpg",
-        "after_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/hd-surdana-field-hd.jpg",
+        "before_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/hd-surdana-field-original.jpg",
+        "after_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/hd-surdana-field-hd.jpg",
         "before_sha256": "c34b046a270fb6534a10b67b0976c6d557e1c4dcabba87f703262ef79146e4a4",
         "after_sha256": "23039314f43a73754fc5858a17fa8c01bae26fa813a072ec9c0ed2c754ee7fc2",
         "source": "build/harness/site-hd-off/field.png / build/harness/site-hd-on/field.png"
@@ -28,8 +28,8 @@
       {
         "id": "surdana-gate",
         "label": "Palace gate",
-        "before_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/hd-surdana-gate-original.jpg",
-        "after_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/hd-surdana-gate-hd.jpg",
+        "before_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/hd-surdana-gate-original.jpg",
+        "after_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/hd-surdana-gate-hd.jpg",
         "before_sha256": "070a1af7c57b97a7ea1591b9280fbe93114c1bfdf7154cfe1ba35ac5b57c95a4",
         "after_sha256": "04eac2f12e87035781806fde4d26bf28de96c4f3e8326ef3b9ddc09a8efc1490",
         "source": "build/harness/site-hd-off/gate_far.png / build/harness/site-hd-on/gate_far.png"
@@ -37,8 +37,8 @@
       {
         "id": "catacombs",
         "label": "Catacombs",
-        "before_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/hd-catacombs-original.jpg",
-        "after_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/hd-catacombs-hd.jpg",
+        "before_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/hd-catacombs-original.jpg",
+        "after_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/hd-catacombs-hd.jpg",
         "before_sha256": "ea9a2638037afb42ba3bd680908f13114a321d319d925a6e8b884e03c5a1d869",
         "after_sha256": "91ab0ec5363df2499eceb5e9030944b5f30c685510ab6863444cd7eae73408e6",
         "source": "build/harness/site-hd-1c-off/a.png / build/harness/site-hd-1c-on/a.png"
@@ -46,8 +46,8 @@
       {
         "id": "city-of-the-damned",
         "label": "City of the Damned",
-        "before_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/hd-city-of-the-damned-original.jpg",
-        "after_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/hd-city-of-the-damned-hd.jpg",
+        "before_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/hd-city-of-the-damned-original.jpg",
+        "after_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/hd-city-of-the-damned-hd.jpg",
         "before_sha256": "e4dc3deeac1c78669bdee2bf61ebce7a3538352cbd573b4906dd8803a7abc87d",
         "after_sha256": "c64fa6a54ade39c48e2bddab9fc235e15a78dd519e5b38825d694b60d23059f6",
         "source": "build/harness/site-hd-1d-off/c.png / build/harness/site-hd-1d-on/c.png"
@@ -62,9 +62,9 @@
     "height": 720,
     "source": "build/harness/site-look2",
     "video": "mouse-look.mp4",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/mouse-look.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/mouse-look.mp4",
     "video_sha256": "31a5ef94913367a396f3cddfe8c87cb37ee813dfeb2f8c3c239121eb16825402",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/mouse-look.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/mouse-look.jpg",
     "sha256": "0b6489da9948dee6820c6a71f3dffb49d0b11f9f287d9a86c988c349a58ca8d2"
   },
   "bow-aim": {
@@ -75,9 +75,9 @@
     "height": 720,
     "source": "build/harness/site-bow",
     "video": "bow-aim.mp4",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/bow-aim.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/bow-aim.mp4",
     "video_sha256": "f41fca0e5407e4640e37f72ec06a3d433e0018601e19cfbff0c85dd551bb7eb4",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/bow-aim.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/bow-aim.jpg",
     "sha256": "a5b0e94469e9e3718ce6dbc7c6f389322ec7b4f0487cdc575e519175b159349e"
   },
   "modern-inventory": {
@@ -88,7 +88,7 @@
     "height": 720,
     "source": "build/harness/aui-after/tab_inv.png",
     "sha256": "ab28a0ab7ab87958c9afb3fe1ef568512148d1a751a22fc2ffd9286a272fa517",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/modern-inventory.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/modern-inventory.jpg"
   },
   "fullscreen-map": {
     "file": "fullscreen-map.jpg",
@@ -98,7 +98,7 @@
     "height": 720,
     "source": "build/harness/aui-after/map.png",
     "sha256": "42b825d7f123bca6273176a5b6c83df8a2c7c8b18374d0b85b8d62921bab1c0b",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/fullscreen-map.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/fullscreen-map.jpg"
   },
   "inventory-strip": {
     "file": "inventory-strip.jpg",
@@ -107,10 +107,10 @@
     "width": 1280,
     "height": 720,
     "source": "build/harness/rec-ui (live window recording)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/inventory-strip.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/inventory-strip.jpg",
     "sha256": "b5907f0c4731a25d1d44f6a0503515975549d874f2b01d1f9b3d51f09905d570",
     "video": "inventory-strip.mp4",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/inventory-strip.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/inventory-strip.mp4",
     "video_sha256": "55d8fd9659c957baa9c144c9b9981b785bf747c875bd73af77d690e01e4dcd18"
   },
   "pc-settings": {
@@ -121,7 +121,7 @@
     "height": 960,
     "source": "build/modern6-settings-linux.png",
     "sha256": "8cf4b0f14be4fbc6882bc2d40c52e42ae4edb0472da1501fa509dae63db8cc1e",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/pc-settings.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/pc-settings.jpg"
   },
   "display-settings": {
     "file": "display-settings.jpg",
@@ -131,7 +131,7 @@
     "height": 960,
     "source": "build/modern8-display-linux.png",
     "sha256": "ad4504403be83ce445f9965d0dfaf2ef31e30025aacdf8e49c7cb8a8966523f9",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/display-settings.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/display-settings.jpg"
   },
   "save-browser": {
     "file": "save-browser.jpg",
@@ -141,7 +141,7 @@
     "height": 960,
     "source": "build/modern6-save-linux.png",
     "sha256": "459a4de91097b7438f512ba2ba1c8692f71ef0b39c98f8d87bc90a306263c2af",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/save-browser.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/save-browser.jpg"
   },
   "linux-gameplay": {
     "file": "linux-gameplay.jpg",
@@ -151,7 +151,7 @@
     "height": 960,
     "source": "build/high-resolution-profile6-game-linux.png",
     "sha256": "85a357b7a52afe12691efb9b1bdc25a96622db1f1196672eef58ad2422be303c",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/linux-gameplay.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/linux-gameplay.jpg"
   },
   "browser-gameplay": {
     "file": "browser-gameplay.jpg",
@@ -161,7 +161,7 @@
     "height": 574,
     "source": "build/portable-clarity-browser-game.png",
     "sha256": "35a6fa84264fd38863c821273471f843f6f6d1954a65cce6411aa9ead49cfc7d",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/browser-gameplay.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/browser-gameplay.jpg"
   },
   "narration-subtitles": {
     "file": "narration-subtitles.jpg",
@@ -171,7 +171,7 @@
     "height": 720,
     "source": "build/screenshots/r3_subtitle_intro_1.png",
     "sha256": "21c3ccc14f30761e88b462d4b727edb2eb5db3fd8af31350a24362737d4cee2d",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/narration-subtitles.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/narration-subtitles.jpg"
   },
   "dual-wield": {
     "file": "dual-wield-loop.jpg",
@@ -181,10 +181,10 @@
     "height": 720,
     "loop": true,
     "source": "build/site-media/inv6.mp4 (recipes/inv.txt, dualwield08 card; 0.6-10 s at 1.25x)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261101/dual-wield-loop.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261101/dual-wield-loop.jpg",
     "sha256": "2ac75484405c5dce9df1f5e83a3529366e4a3bd7e6fb43e1f8b8aab5941a9399",
     "video": "dual-wield.mp4",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261101/dual-wield.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261101/dual-wield.mp4",
     "video_sha256": "b8b7ab834ca70b7204e863ef5d6f8b765b12d3f0bc9680b51d84ed21d1a47e2c"
   },
   "hd-movie": {
@@ -196,8 +196,8 @@
     "source": "build/site-media/hd-movie-preview.jpg",
     "sha256": "5ec3e9665090d66d22015e3e84cac4339433f06122fe39f21332b4be7d5a6527",
     "animation": "hd-movie.gif",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/hd-movie.jpg",
-    "animation_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/hd-movie.gif"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/hd-movie.jpg",
+    "animation_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/hd-movie.gif"
   },
   "rt-compare": {
     "kind": "compare",
@@ -210,8 +210,8 @@
       {
         "id": "rt-pond",
         "label": "Surdana pond",
-        "before_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/rt-pond-off.jpg",
-        "after_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/rt-pond-on.jpg",
+        "before_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/rt-pond-off.jpg",
+        "after_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/rt-pond-on.jpg",
         "before_sha256": "acabd886031e57cadef14acbea7debf8f4c7d8c40bd2d4e24aedba92f9d70856",
         "after_sha256": "ac0065210ef1f64529e135d3d7ede1e6e407f7ce62f21b1b5e5f79e56716f7fe",
         "source": "build/harness/st-open-pond-rt-{off,on}/a.png"
@@ -219,8 +219,8 @@
       {
         "id": "rt-river",
         "label": "Frozen river",
-        "before_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/rt-river-off.jpg",
-        "after_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/rt-river-on.jpg",
+        "before_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/rt-river-off.jpg",
+        "after_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/rt-river-on.jpg",
         "before_sha256": "a7c9f8c8c305433763b6c3269f1d596a2be5dc712d5b3008285190e56e0f4eec",
         "after_sha256": "785d1778a2080b362960b41ab23f9b562a2c7af3f7a0c0ee6b12ce2daeba16b8",
         "source": "build/harness/st-coast-bank-rt-{off,on}/a.png"
@@ -238,8 +238,8 @@
       {
         "id": "dlaa-gate",
         "label": "Palace gate",
-        "before_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/dlaa-gate-off.jpg",
-        "after_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/dlaa-gate-on.jpg",
+        "before_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/dlaa-gate-off.jpg",
+        "after_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/dlaa-gate-on.jpg",
         "before_sha256": "1b22eb77db024316afae3a0fa92704fb77a875f708f6a3cd732d84cf31eec134",
         "after_sha256": "0bbd12774a3889b4393dbf5029a1b53365326a38a07e28d5117a5e1ff71a3eaa",
         "source": "build/harness/st-dlss1-{off,on}/gate_far.png"
@@ -247,8 +247,8 @@
       {
         "id": "dlaa-field",
         "label": "Surdana",
-        "before_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/dlaa-field-off.jpg",
-        "after_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/dlaa-field-on.jpg",
+        "before_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/dlaa-field-off.jpg",
+        "after_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/dlaa-field-on.jpg",
         "before_sha256": "dee7658bd22cc43f349d47308bcd6f51174074dc95ee80b0006984e2d12e6ea7",
         "after_sha256": "03f868aa0771ca569584f6f0d2e37545b388dd4dd7a92e6d45516bacad3acee5",
         "source": "build/harness/st-dlss1-{off,on}/field.png"
@@ -262,10 +262,10 @@
     "width": 1920,
     "height": 540,
     "source": "build/harness/rec-fps-{30,uncapped} (live window recording)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/frame-rate.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/frame-rate.jpg",
     "sha256": "3f0e08da8cfec90ad4ddad596891bdc6b469de44ba07ee5598c6787de7985a0b",
     "video": "frame-rate.mp4",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/frame-rate.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/frame-rate.mp4",
     "video_sha256": "310310b68a8053c69228a23de112bc9e24f18e6cc645658c64993c9b738812a6"
   },
   "tab-inventory": {
@@ -275,10 +275,10 @@
     "width": 1280,
     "height": 720,
     "source": "build/harness/rec-ui (live window recording)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/tab-inventory.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/tab-inventory.jpg",
     "sha256": "020489f857fb7039dacd5961a8f99584b31587aff23f75c50c2bf353dd71498f",
     "video": "tab-inventory.mp4",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/tab-inventory.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/tab-inventory.mp4",
     "video_sha256": "d69925e33c7e7a0a79643883eb10a599899c9bcd343585f176ef3ab98da8492a"
   },
   "map-view": {
@@ -288,10 +288,10 @@
     "width": 1280,
     "height": 720,
     "source": "build/harness/rec-ui (live window recording)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/map-view.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/map-view.jpg",
     "sha256": "78dca3a015184633463b0c09480ff1e4df90b1c0fa05ae92136a15956779fe23",
     "video": "map-view.mp4",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261030/map-view.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261030/map-view.mp4",
     "video_sha256": "0e7a11239bc008cceedd3302d29a758c97925f18e7bcd99ea478e3bedf90b3ec"
   },
   "art-installer": {
@@ -330,8 +330,8 @@
       {
         "id": "movie-intro",
         "label": "Dragon attack",
-        "before_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/movie-intro-original.jpg",
-        "after_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/movie-intro-hd.jpg",
+        "before_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/movie-intro-original.jpg",
+        "after_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/movie-intro-hd.jpg",
         "before_sha256": "cc104807615b05e6a29927b21cd1589167b79a456ac300faec56c9aff500759b",
         "after_sha256": "6ee58cf011d97da463f78027c4a92d8df09ea57d4772f05d5bcdaea478941319",
         "source": "level0ro_6 frame 700: IPU frame decoded from the ISO without filters / the same frame of dist/DrakanPC/movies (build/site-media/movie_frames.py)"
@@ -339,8 +339,8 @@
       {
         "id": "movie-intro-dragons",
         "label": "Dragons in flight",
-        "before_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/movie-intro-dragons-original.jpg",
-        "after_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/movie-intro-dragons-hd.jpg",
+        "before_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/movie-intro-dragons-original.jpg",
+        "after_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/movie-intro-dragons-hd.jpg",
         "before_sha256": "4823e4601ee3bc610aa09eb88daaf6b2321058795520db33adc2d53a80d7d014",
         "after_sha256": "6ff47751f475934012824096468af4ec1bb2713d0ac948e9dcd93c28b1c648f1",
         "source": "level0ro_6 frame 2300: IPU frame decoded from the ISO without filters / the same frame of dist/DrakanPC/movies (build/site-media/movie_frames.py)"
@@ -348,8 +348,8 @@
       {
         "id": "movie-outro",
         "label": "Outro",
-        "before_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/movie-outro-original.jpg",
-        "after_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/movie-outro-hd.jpg",
+        "before_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/movie-outro-original.jpg",
+        "after_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/movie-outro-hd.jpg",
         "before_sha256": "8506d98ffc44dc1aa16dd486198efa1d59c20bfd6b232dafd4aeb95e7ddef8d2",
         "after_sha256": "312197a90d5c87d28bccef03180f95517c7f8c06313fe65d5f8ba9f95cdc95a0",
         "source": "level0ro_7 frame 250: IPU frame decoded from the ISO without filters / the same frame of dist/DrakanPC/movies (build/site-media/movie_frames.py)"
@@ -364,7 +364,7 @@
     "height": 1326,
     "source": "build/site-media/web/launcher.png (Playwright, Chrome, dark theme)",
     "sha256": "de9fcf877c03695a95df8a2e9ede5fd948a99df31117c4327e527fec02716f16",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/browser-launcher.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/browser-launcher.jpg"
   },
   "browser-title": {
     "file": "browser-title.jpg",
@@ -374,7 +374,7 @@
     "height": 960,
     "source": "build/site-media/web/game-03.png (Play-Browser launcher, headless Chrome, fresh profile)",
     "sha256": "bdb159b40d95d8fae3fc3767d6d74b7447aea0fd13637b49103c3bfde9b20d18",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/browser-title.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/browser-title.jpg"
   },
   "browser-wrong-folder": {
     "file": "browser-wrong-folder.jpg",
@@ -384,7 +384,7 @@
     "height": 790,
     "source": "build/site-media/web/launcher-wrong-folder.png (an empty folder named dist)",
     "sha256": "e3bc10d3197809c99770cf3d6e5c03135123a91ce631be3ebe01bec4bd109217",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/browser-wrong-folder.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/browser-wrong-folder.jpg"
   },
   "browser-unsupported": {
     "file": "browser-unsupported.jpg",
@@ -394,7 +394,7 @@
     "height": 790,
     "source": "build/site-media/web/launcher-unsupported.png (folder-access API removed to reproduce an unsupported browser)",
     "sha256": "0a4c2c0abefd84823c3892b7d92c27a6e096807074cba9b398f4bf53fd2f840c",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/browser-unsupported.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/browser-unsupported.jpg"
   },
   "quicksave": {
     "file": "quicksave.jpg",
@@ -404,7 +404,7 @@
     "height": 540,
     "source": "build/site-media/ovf/q_1.5.png, q_3.0.png, q_14.0.png (harness run site-overlay, gdigrab frames)",
     "sha256": "d83d6690b2b4f7bd1984f28a551bf1e8e8ff4323801f2f1c4e70299626579be8",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/quicksave.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/quicksave.jpg"
   },
   "pc-settings-windows": {
     "file": "pc-settings-windows.jpg",
@@ -414,7 +414,7 @@
     "height": 720,
     "source": "build/site-media/ovshots/site-ov/settings.bmp (DRAKAN_OVERLAY_SHOT_DIR)",
     "sha256": "91055492891dc9cf16074815a438ed01047bc6968fcccb7c4f8ddf2d1b63623c",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/pc-settings-windows.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/pc-settings-windows.jpg"
   },
   "fps-counter": {
     "file": "fps-counter.jpg",
@@ -424,7 +424,7 @@
     "height": 720,
     "source": "build/site-media/ovshots/site-ov/fps.bmp (DRAKAN_OVERLAY_SHOT_DIR), inset added",
     "sha256": "f9868ccbbf93e9a58e35ae7cb6cd6f233e9a4c4b93b6df71b46778c47abf8c4c",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/fps-counter.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/fps-counter.jpg"
   },
   "diagram-architecture": {
     "kind": "diagram",
@@ -466,7 +466,7 @@
     "height": 720,
     "source": "build/harness/site-load/ms_0021421.png (DRAKAN_MENU_SHOTS, saves from a test card)",
     "sha256": "0bef3e1ac7401df80b68e3a35839553bdc475fe8ccaeab92df857f1716b10d8e",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/load-game.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/load-game.jpg"
   },
   "title-continue": {
     "file": "title-continue.jpg",
@@ -476,7 +476,7 @@
     "height": 720,
     "source": "build/harness/site-load/ms_0017176.png (DRAKAN_MENU_SHOTS)",
     "sha256": "eac1b185f2102d9c19cbc35220f5c55233fc6ba233a0da868c39c8452a90d9e0",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261031/title-continue.jpg"
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261031/title-continue.jpg"
   },
   "clip-widescreen": {
     "kind": "clip",
@@ -488,9 +488,9 @@
     "width": 1280,
     "height": 720,
     "source": "build/site-media/ws2.mp4 (record_steps.py, F1 Display page, 0-12.4 s)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261101/widescreen.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261101/widescreen.jpg",
     "sha256": "8a584455a4b3dc78f837a062c6bd21e1ae58a8b4a90681f8ca9ac9d3b0d64596",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261101/widescreen.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261101/widescreen.mp4",
     "video_sha256": "e46e2b24f2a6406f9c7d3dbb56a07ece8ddd48f3b2dba9e78c7f30bb3d242bf7"
   },
   "clip-rebind": {
@@ -503,9 +503,9 @@
     "width": 1280,
     "height": 720,
     "source": "build/site-media/rebind2.mp4 (record_steps.py, J added as secondary Jump, 0.4-13.4 s)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261101/rebind-keys.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261101/rebind-keys.jpg",
     "sha256": "374d267f25ea4f2755ae493f09370ef5debaae9a40661d3c9b19b00c3be59276",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261101/rebind-keys.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261101/rebind-keys.mp4",
     "video_sha256": "53d2c94706bc8c2e20f1a5a6f8e581d144137d840ff19f3b828fc8f5ecd1f16b"
   },
   "clip-quicksave": {
@@ -518,9 +518,9 @@
     "width": 1280,
     "height": 720,
     "source": "build/site-media/qs2.mp4 (recipes/qs.txt; save and load cards trimmed)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261101/quicksave-clip.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261101/quicksave-clip.jpg",
     "sha256": "86f9feb9a334bf573290b3bb1593fe3d6f77d85dedb5352e61e7beb9cb883fe6",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261101/quicksave.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261101/quicksave.mp4",
     "video_sha256": "b85eb714993683ec75910d8169e78dba78bb4701af68bd74125e95ebc95d9a04"
   },
   "clip-save-previews": {
@@ -533,9 +533,9 @@
     "width": 1280,
     "height": 720,
     "source": "build/site-media/saves4.mp4 (recipes/saves.txt with card-fixture, 4.0-14.5 s)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261101/save-previews.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261101/save-previews.jpg",
     "sha256": "22e04430c20e699291054677b9a4ef26342933c25afc3b5f7304c0e79173b93e",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261101/save-previews.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261101/save-previews.mp4",
     "video_sha256": "3a71a43a05fd35cf5b67396bb899cbb01aa6cfc6c7b669d127b2f72e10087ed7"
   },
   "clip-pc-settings": {
@@ -548,9 +548,9 @@
     "width": 1280,
     "height": 720,
     "source": "build/site-media/f1tour.mp4 (record_steps.py, F1 page tour, 0.5-10.7 s)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261101/pc-settings.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261101/pc-settings.jpg",
     "sha256": "07743a750fe2568942e6b5013efc822e5e1478c7a1a72c45103ed8db803bbb0d",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261101/pc-settings.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261101/pc-settings.mp4",
     "video_sha256": "3684caa0ece070a11cc2c026a581123674f5a54d3ef74949d07467fce63ab812"
   },
   "editor-start": {
@@ -560,11 +560,11 @@
     "width": 1280,
     "height": 800,
     "source": "scripts/buildtool/capture_editor_media.py, scene editor-start (editor browser build, no disc, synthetic data)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261102/editor-start.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261102/editor-start.jpg",
     "sha256": "9d0819d670f5f31896a1fa7ba55b690d6e526244b76db60a64c8b41c0ab4c1d8",
     "loop": true,
     "video": "editor-start.mp4",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261102/editor-start.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261102/editor-start.mp4",
     "video_sha256": "2742ab55fe82565ac20b0277effef60894d78af2dd0175845c964e1bb3591425"
   },
   "editor-add-menu": {
@@ -574,7 +574,7 @@
     "width": 1280,
     "height": 800,
     "source": "scripts/buildtool/capture_editor_media.py, scene editor-start (editor browser build, no disc, synthetic data)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261102/editor-add-menu.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261102/editor-add-menu.jpg",
     "sha256": "248006a71e299024bebf459047e7ae01cc84704f2943852782e276df53ec299c"
   },
   "editor-help": {
@@ -584,11 +584,11 @@
     "width": 1280,
     "height": 800,
     "source": "scripts/buildtool/capture_editor_media.py, scene editor-help (editor browser build, no disc, synthetic data)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261102/editor-help.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261102/editor-help.jpg",
     "sha256": "f574091af58a48ba6a356006efc65e295d4b30804ce3fa27f3e3d65f1b11dc45",
     "loop": true,
     "video": "editor-help.mp4",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261102/editor-help.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261102/editor-help.mp4",
     "video_sha256": "9d32c69908312aaedb9f0827aa1bc23c636f078a42f81ba109035804dc8a763a"
   },
   "editor-palette": {
@@ -598,7 +598,7 @@
     "width": 1280,
     "height": 800,
     "source": "scripts/buildtool/capture_editor_media.py, scene editor-palette (editor browser build, no disc, synthetic data)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261102/editor-palette.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261102/editor-palette.jpg",
     "sha256": "e568fd1697f7f95162ba44ae3fa7f4a0405d5de0a74187ed2ad09d7b6219df7c"
   },
   "editor-project": {
@@ -608,11 +608,11 @@
     "width": 1280,
     "height": 800,
     "source": "scripts/buildtool/capture_editor_media.py, scene editor-project (editor browser build, no disc, synthetic data)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261102/editor-project.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261102/editor-project.jpg",
     "sha256": "5bca3e0082dccab036b4804c34efee61df77680b6cbbd99a2ac9a9fee6badadb",
     "loop": true,
     "video": "editor-project.mp4",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261102/editor-project.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261102/editor-project.mp4",
     "video_sha256": "ab2dcf70aa11891a95ff2a63e22935d4335dd91b713f8ee1c2094643118b7f5c"
   },
   "editor-campaign-map": {
@@ -622,7 +622,7 @@
     "width": 1280,
     "height": 800,
     "source": "scripts/buildtool/capture_editor_media.py, scene editor-project (editor browser build, no disc, synthetic data)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261102/editor-campaign-map.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261102/editor-campaign-map.jpg",
     "sha256": "c0351b851335e25b8af4446a68c8fadfa921af180dda5bb1712737eef4073e95"
   },
   "save-editor-tour": {
@@ -632,11 +632,11 @@
     "width": 1280,
     "height": 800,
     "source": "scripts/buildtool/capture_editor_media.py, scene save-editor-tour (editor browser build, no disc, synthetic data)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261102/save-editor-tour.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261102/save-editor-tour.jpg",
     "sha256": "501cb7add2773d65c5c1698b4820b46c05761b1d69d6c1b1e1ad6e957688a8c8",
     "loop": true,
     "video": "save-editor-tour.mp4",
-    "video_url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261102/save-editor-tour.mp4",
+    "video_url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261102/save-editor-tour.mp4",
     "video_sha256": "7e25efa9b2e4a5b9cd13e4e0f0a4d87091fcaec1e25d834eaca0ac57c5cfa1a0"
   },
   "save-editor-inventory": {
@@ -646,7 +646,7 @@
     "width": 1280,
     "height": 800,
     "source": "scripts/buildtool/capture_editor_media.py, scene save-editor-tour (editor browser build, no disc, synthetic data)",
-    "url": "https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261102/save-editor-inventory.jpg",
+    "url": "https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261102/save-editor-inventory.jpg",
     "sha256": "afb284fd3d82be6d4d87a54ce95073708684a57e520a31f64a7083a58e11aff5"
   }
 }

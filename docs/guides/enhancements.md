@@ -53,15 +53,15 @@ All of these are separate switches in [Graphics & PC settings](settings.md).
 
 Mouse turns Rynn and tilts the camera directly, with no stick emulation. **F10** releases the pointer.
 
-![Rynn turning and looking up and down with the mouse in Surdana](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/mouse-look.jpg)
+![Rynn turning and looking up and down with the mouse in Surdana](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/mouse-look.jpg)
 
 **Modern bow aiming**: with a bow out, hold left mouse to draw and aim at the crosshair, release to shoot. Choose **Classic** for the original controls.
 
-![Rynn drawing the bow, aiming at the crosshair and firing two arrows](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/bow-aim.jpg)
+![Rynn drawing the bow, aiming at the crosshair and firing two arrows](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/bow-aim.jpg)
 
 **Dual wielding** puts a second one-handed weapon in Rynn's left hand instead of a shield. Turn it on under **PC Settings → Gameplay → Combat**.
 
-![Rynn holding a one-handed weapon in each hand](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/dual-wield.jpg)
+![Rynn holding a one-handed weapon in each hand](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/dual-wield.jpg)
 
 Bindings and settings: [Controls & combat](controls.md).
 
@@ -75,15 +75,15 @@ Bindings and settings: [Controls & combat](controls.md).
 
 <!-- media:inventory-strip -->
 
-![Modern save browser with a Surdana save preview](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/save-browser.jpg)
+![Modern save browser with a Surdana save preview](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/save-browser.jpg)
 
 ## Movies and subtitles
 
 The intro, ending and logo movies can be replaced with 4× upscaled versions built from your disc. Intro and ending narration can show subtitles from local SRT files. Setup: [extras guide](extras.md).
 
-![A dragon illustration in the locally upscaled intro movie](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/hd-movie.jpg)
+![A dragon illustration in the locally upscaled intro movie](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/hd-movie.jpg)
 
-![Intro narration with the added subtitle overlay](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/narration-subtitles.jpg)
+![Intro narration with the added subtitle overlay](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/narration-subtitles.jpg)
 
 ## Order of the Flame
 

@@ -153,7 +153,7 @@ function Show-BuilderRelease([string]$Python, [string]$PlayFolder) {
         if ($choice -ne 'on') { return }
     }
 
-    $releases = 'https://github.com/ChristopherVR/Drakan2PC/releases'
+    $releases = 'https://github.com/chrisvjrooyen/Drakan2PC/releases'
     $tagPrefix = "$releases/tag/"
     $handler = [Net.Http.HttpClientHandler]::new()
     $handler.AllowAutoRedirect = $false

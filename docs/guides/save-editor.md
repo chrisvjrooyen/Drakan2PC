@@ -12,7 +12,7 @@ The Save Game Editor opens the PC version's save files (`.rsg`) and lets you cha
 
 ## Install
 
-Download **DrakanSaveEditor-Setup.exe** or **DrakanSaveEditor-Portable.zip** from the [latest release](https://github.com/ChristopherVR/Drakan2PC/releases/latest). The level editor can also open it: **Tools > Save Editor**, or the **Edit a save** card on its start page. In a browser build it is the `save.html` page next to the editor.
+Download **DrakanSaveEditor-Setup.exe** or **DrakanSaveEditor-Portable.zip** from the [latest release](https://github.com/chrisvjrooyen/Drakan2PC/releases/latest). The level editor can also open it: **Tools > Save Editor**, or the **Edit a save** card on its start page. In a browser build it is the `save.html` page next to the editor.
 
 ## Open a save
 

@@ -15,7 +15,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "docs" / "site"
-REPOSITORY = "https://github.com/ChristopherVR/Drakan2PC"
+REPOSITORY = "https://github.com/chrisvjrooyen/Drakan2PC"
 PLAYER_FILES = ("loader.js", "handles.js", "sw.js", "loader.css")
 EDITOR_GUIDES = ROOT / "editor" / "packages" / "editor-core" / "src" / "guides.ts"
 EDITOR_GUIDES_URL = "guides/editor-tasks.html"

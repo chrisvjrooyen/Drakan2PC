@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -103,6 +104,23 @@ class BuilderReleaseTests(unittest.TestCase):
 
 
 class LinuxUpdateTests(unittest.TestCase):
+    def test_every_updater_asks_the_same_repository_as_the_download_links(self):
+        # The updaters refuse GitHub's redirect from a renamed repository, so an old name stops updates silently.
+        root = Path(__file__).resolve().parents[2]
+        source = r"github\.com/([\w.-]+/Drakan2PC)"
+        expected = re.search(source + "/releases/latest", (root / "README.md").read_text(encoding="utf-8"))[1]
+        runtime = "ps2recomp/ps2xRuntime/src/lib"
+        for name, pattern in (
+            ("scripts/buildtool/drakan_update_linux.py", source),
+            ("scripts/buildtool/Build-Drakan.ps1", source),
+            (f"{runtime}/drakan_update_linux.cpp", source),
+            (f"{runtime}/drakan_update_win.cpp", r"/([\w.-]+/Drakan2PC)/releases"),
+            (f"{runtime}/drakan_update_installer_win.cpp", r"/([\w.-]+/Drakan2PC)/releases"),
+        ):
+            with self.subTest(file=name):
+                found = set(re.findall(pattern, (root / name).read_text(encoding="utf-8")))
+                self.assertEqual(found, {expected})
+
     def test_checksum_and_redirect_are_scoped_to_release_asset(self):
         digest = "a" * 64
         text = f"{digest}  DrakanPC-Builder.zip\n{'b' * 64}  DrakanPC-Setup.exe\n"

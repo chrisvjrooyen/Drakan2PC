@@ -250,7 +250,7 @@ bool download(const ReleaseVersion& version, const wchar_t* asset, DWORD maxSize
                                          WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session || !WinHttpSetTimeouts(session.get(), 5000, 15000, 15000, 30000))
         return false;
-    RequestTarget target{L"github.com", L"/ChristopherVR/Drakan2PC/releases/download/" + version.tag + L"/" + asset};
+    RequestTarget target{L"github.com", L"/chrisvjrooyen/Drakan2PC/releases/download/" + version.tag + L"/" + asset};
     const auto deadline = Clock::now() + 30min;
     for (int redirects = 0; redirects < 4; ++redirects) {
         const HttpHandle connection(WinHttpConnect(session.get(), target.host.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0));

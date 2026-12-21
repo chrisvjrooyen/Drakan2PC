@@ -27,7 +27,7 @@ namespace {
 namespace fs = std::filesystem;
 using namespace std::chrono_literals;
 
-constexpr std::string_view kReleaseUrl = "https://github.com/ChristopherVR/Drakan2PC/releases/tag/";
+constexpr std::string_view kReleaseUrl = "https://github.com/chrisvjrooyen/Drakan2PC/releases/tag/";
 constexpr size_t kMaxOutput = 64;
 
 struct Release {

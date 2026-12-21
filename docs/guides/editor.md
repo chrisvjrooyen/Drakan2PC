@@ -12,7 +12,7 @@ The Drakan editor lets you change the game you own: move creatures and treasure,
 
 ## Install the editor
 
-1. Open the [latest release](https://github.com/ChristopherVR/Drakan2PC/releases/latest) and download **DrakanEditor-Setup.exe** (or **DrakanEditor-Portable.zip** if you would rather not install anything).
+1. Open the [latest release](https://github.com/chrisvjrooyen/Drakan2PC/releases/latest) and download **DrakanEditor-Setup.exe** (or **DrakanEditor-Portable.zip** if you would rather not install anything).
 2. Run the installer and start **Drakan Editor** from the Start menu. The Save Game Editor is a separate download on the same page (**DrakanSaveEditor-Setup.exe**); see [Save Game Editor](save-editor.md).
 3. The apps have no automatic update check. When a new game release comes out, download the editor again from the same page.
 

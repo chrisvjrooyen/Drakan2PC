@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-REPOSITORY = "ChristopherVR/Drakan2PC"
+REPOSITORY = "chrisvjrooyen/Drakan2PC"
 FORMATS = "editor/packages/formats"
 REQUIRED = ("package.json", "src/index.ts")
 ARCHIVE_STAMP = Path("scripts/buildtool/source-archive.txt")

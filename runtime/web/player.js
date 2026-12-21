@@ -202,7 +202,7 @@ function showIssueReport(crashed, screen = '', campaign = '', level = '') {
     environment: details.join('\n'),
   });
   if (module.drakanBuild) query.set('build', module.drakanBuild);
-  issueForm.href = `https://github.com/ChristopherVR/Drakan2PC/issues/new?${query}`;
+  issueForm.href = `https://github.com/chrisvjrooyen/Drakan2PC/issues/new?${query}`;
   if (!issueReport.open) issueReport.showModal();
 }
 issueReport.addEventListener('close', () => {

@@ -19,7 +19,7 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
-RELEASES = "https://github.com/ChristopherVR/Drakan2PC/releases"
+RELEASES = "https://github.com/chrisvjrooyen/Drakan2PC/releases"
 ASSET = "DrakanPC-Builder.zip"
 TAG = re.compile(r"v(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})")
 ASSET_HOSTS = {

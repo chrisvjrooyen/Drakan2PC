@@ -367,9 +367,9 @@ def manifest() -> None:
         "UI only, recorded without a disc by `scripts/buildtool/capture_editor_media.py`. Review each file first.\n\n"
         f"| File | Size | SHA-256 |\n| --- | --- | --- |\n{table}\n\n"
         "```powershell\n"
-        f'gh release create {RELEASE} --repo ChristopherVR/Drakan2PC --title "Site media 2026-11-02" '
+        f'gh release create {RELEASE} --repo chrisvjrooyen/Drakan2PC --title "Site media 2026-11-02" '
         '--notes "Editor documentation captures (UI only, no game content)." --prerelease --latest=false\n'
-        f"gh release upload {RELEASE} --repo ChristopherVR/Drakan2PC --clobber {files}\n"
+        f"gh release upload {RELEASE} --repo chrisvjrooyen/Drakan2PC --clobber {files}\n"
         "```\n\n"
         "Then check that `docs/site/media.json` has the same SHA-256 values, delete the `pending` flags of the\n"
         "`editor-*` and `save-editor-*` entries, and rebuild the site.\n",

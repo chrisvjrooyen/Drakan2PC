@@ -53,7 +53,7 @@ inline void appendQuery(std::string& url, std::string_view field, std::string_vi
 inline std::string formUrl(bool crash, std::string_view platform, std::string_view screen = {},
                            std::string_view campaign = {}, std::string_view level = {},
                            const SystemDetails& system = {}) {
-    std::string url = "https://github.com/ChristopherVR/Drakan2PC/issues/new?template=";
+    std::string url = "https://github.com/chrisvjrooyen/Drakan2PC/issues/new?template=";
     url += crash ? "crash-report.yml" : "bug-report.yml";
     const std::string location = compactContext(level);
     const std::string screenName = compactContext(screen);

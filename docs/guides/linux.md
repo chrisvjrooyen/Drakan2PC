@@ -4,7 +4,7 @@ Build and play the native Linux version from your own PAL or USA disc image. Use
 
 The Linux builder produces an x86-64 play folder at `dist/DrakanPC-linux` for PAL or `dist/DrakanPC-usa-linux` for USA. The release builder ZIP can also package your local build as an AppImage. The [Android guide](android.md) covers ARM64 and x86-64 builds from the same builder kit.
 
-![Rynn in Surdana in the native Linux player](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/linux-gameplay.jpg)
+![Rynn in Surdana in the native Linux player](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/linux-gameplay.jpg)
 
 ## Before you start
 
@@ -36,7 +36,7 @@ The Linux player uses the same WebGPU renderer as Windows, including the portabl
 
 ## Get the builder
 
-Download and extract **DrakanPC-Builder.zip** from a [Drakan PC release](https://github.com/ChristopherVR/Drakan2PC/releases/latest).
+Download and extract **DrakanPC-Builder.zip** from a [Drakan PC release](https://github.com/chrisvjrooyen/Drakan2PC/releases/latest).
 Use the extracted directory for the build commands below. Release ZIP installs can check for and install updates from
 the game. A Git checkout is useful for development and manual builds.
 
@@ -47,7 +47,7 @@ Install Git if your system does not already have it. On Debian/Ubuntu:
 ```sh
 sudo apt update
 sudo apt install git
-git clone --recursive https://github.com/ChristopherVR/Drakan2PC.git
+git clone --recursive https://github.com/chrisvjrooyen/Drakan2PC.git
 cd Drakan2PC
 ```
 
@@ -120,7 +120,7 @@ over at its first button press. If its buttons are mixed up, save the
 `gamecontrollerdb.txt` next to `drakan_input.ini` and restart the game. The game also reads the
 `SDL_GAMECONTROLLERCONFIG` environment variable, which Steam sets for its controller configurations.
 
-![Display settings in the native Linux player](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/display-settings.jpg)
+![Display settings in the native Linux player](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/display-settings.jpg)
 
 ## Build a local AppImage
 

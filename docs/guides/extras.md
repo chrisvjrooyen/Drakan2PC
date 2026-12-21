@@ -61,7 +61,7 @@ Set `hd_movies = 1` to enable it again. Missing HD frames fall back to the origi
 
 <!-- media:movie-compare -->
 
-![A dragon illustration in the locally upscaled intro movie](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/hd-movie.jpg)
+![A dragon illustration in the locally upscaled intro movie](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/hd-movie.jpg)
 
 ## Dialogue versus narration subtitles
 
@@ -80,7 +80,7 @@ Enable **Narration subtitles** in PC Settings and ensure the game's **Show Subti
 
 **Order of the Flame scene captions.** Setup automatically uses the bundled English or German track that matches your Order of the Flame installation. To transcribe your own copy, choose **Generate subtitles from my recordings** or run `Build-Drakan.cmd -OotfSubtitles generate`. You can also place `ootf-subtitles.json` in the install folder.
 
-![Intro narration with the added subtitle overlay](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/narration-subtitles.jpg)
+![Intro narration with the added subtitle overlay](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/narration-subtitles.jpg)
 
 ## DLSS and ray tracing
 

@@ -37,7 +37,7 @@ No changes in this release.
 #### {{ group | striptags | trim }}
 {% for commit in group_commits %}
 - {% if commit.breaking %}**Breaking:** {% endif %}{{ commit.message | split(pat="\n") | first | trim }} \
-([{{ commit.id | truncate(length=7, end="") }}](https://github.com/ChristopherVR/Drakan2PC/commit/{{ commit.id }}))
+([{{ commit.id | truncate(length=7, end="") }}](https://github.com/chrisvjrooyen/Drakan2PC/commit/{{ commit.id }}))
 {%- endfor %}
 {% endfor -%}
 {% endif -%}

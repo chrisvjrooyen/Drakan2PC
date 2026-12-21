@@ -31,8 +31,8 @@ namespace fs = std::filesystem;
 using namespace std::chrono_literals;
 
 constexpr wchar_t kHost[] = L"github.com";
-constexpr wchar_t kLatestPath[] = L"/ChristopherVR/Drakan2PC/releases/latest";
-constexpr std::wstring_view kReleaseUrl = L"https://github.com/ChristopherVR/Drakan2PC/releases/tag/";
+constexpr wchar_t kLatestPath[] = L"/chrisvjrooyen/Drakan2PC/releases/latest";
+constexpr std::wstring_view kReleaseUrl = L"https://github.com/chrisvjrooyen/Drakan2PC/releases/tag/";
 constexpr wchar_t kCacheSection[] = L"update";
 constexpr auto kCheckInterval = 24h;
 using HttpHandle = std::unique_ptr<void, decltype([](HINTERNET handle) { WinHttpCloseHandle(handle); })>;

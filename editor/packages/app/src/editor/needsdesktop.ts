@@ -3,7 +3,7 @@
 
 import { h, icon } from './dom.ts';
 
-export const DESKTOP_RELEASES_URL = 'https://github.com/ChristopherVR/Drakan2PC/releases';
+export const DESKTOP_RELEASES_URL = 'https://github.com/chrisvjrooyen/Drakan2PC/releases';
 
 const STYLE = `
 dialog.nd-dlg { background: var(--surface-2); color: var(--fg); border: 1px solid var(--border-strong);

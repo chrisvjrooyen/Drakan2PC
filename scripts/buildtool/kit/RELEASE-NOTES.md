@@ -32,4 +32,4 @@ or use `EDITOR-SHA256SUMS.txt` for the editor downloads. If your scanner blocks 
 [Open an issue](https://github.com/chrisvjrooyen/Drakan2PC/issues) with the exact filename, checksum and detection name
 so the maintainers can investigate.
 
-See the [README](https://github.com/ChristopherVR/Drakan2PC#readme) for requirements, controls and the legal notice.
+See the [README](https://github.com/chrisvjrooyen/Drakan2PC#readme) for requirements, controls and the legal notice.

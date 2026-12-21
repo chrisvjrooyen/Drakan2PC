@@ -2,7 +2,7 @@
 
 Press **F1** for PC Settings. Some options depend on your platform and GPU; Windows has the most.
 
-![PC Settings categories in the native Linux player](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/pc-settings.jpg)
+![PC Settings categories in the native Linux player](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/pc-settings.jpg)
 
 ## Apply changes
 
@@ -26,7 +26,7 @@ Choose a window size, internal render scale and aspect ratio. Widescreen widens 
 
 Use F11 or Alt+Enter for borderless fullscreen on Windows. On Direct3D 11 shared-memory GPUs, **Auto** renders at the original 1× internal resolution and scales the result to the window. A fixed scale lets you trade frame rate and memory for a sharper image.
 
-![Display settings in the native Linux player](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/display-settings.jpg)
+![Display settings in the native Linux player](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/display-settings.jpg)
 
 ## Optional visual enhancements
 

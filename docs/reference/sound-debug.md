@@ -108,7 +108,7 @@ capstone does not decode = `sqrt.s $f21, $f1`) -> generated code `FPU_SQRT_S(ctx
 
 ## 5. Open / not done
 
-Current reported regression (2026-11-04): [GitHub #1](https://github.com/ChristopherVR/Drakan2PC/issues/1) describes a
+Current reported regression (2026-11-04): [GitHub #1](https://github.com/chrisvjrooyen/Drakan2PC/issues/1) describes a
 persistent high-pitched tone in v0.1.2, including the title menu and system recordings. A deployed internal PCM capture
 reproduced narrow tones at exactly half the playback rates of voices parked at SSA `0x5000` (for example pitch `0x6ff`
 produces 10494.14 Hz). `sdInit` filled the supposedly silent HLE parking block's payload with `0x0707`, decoding to

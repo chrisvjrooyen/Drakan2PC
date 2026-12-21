@@ -356,4 +356,4 @@ Safety
   from the network has fixed size limits.
 
 DrakanServer is free software under the GNU General Public License version 3 (LICENSE.txt). Source code:
-https://github.com/ChristopherVR/Drakan2PC
+https://github.com/chrisvjrooyen/Drakan2PC

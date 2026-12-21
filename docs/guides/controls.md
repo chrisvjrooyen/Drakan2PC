@@ -38,7 +38,7 @@ Quickload discards unsaved progress without asking and uses its own slot, not yo
 
 The pointer is captured during gameplay and released in menus or when the window loses focus. **F10** toggles capture. Clicking back into the game recaptures it without attacking.
 
-![Rynn turning and looking up and down with the mouse in Surdana](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/mouse-look.jpg)
+![Rynn turning and looking up and down with the mouse in Surdana](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/mouse-look.jpg)
 
 In menus, use the mouse or arrows/WASD to select, **Enter / Space** to confirm and **Backspace / right mouse** to go back. **PgUp / PgDn** switch inventory sections or save pages where supported.
 
@@ -103,7 +103,7 @@ The corresponding setting in `drakan_input.ini` is:
 bow_aim = ootf     ; or native, or modern
 ```
 
-![Rynn drawing the bow, aiming at the crosshair and firing two arrows](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261029/bow-aim.jpg)
+![Rynn drawing the bow, aiming at the crosshair and firing two arrows](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261029/bow-aim.jpg)
 
 ## Optional dual wielding
 
@@ -118,7 +118,7 @@ dual_wield = 1
 
 Set it to `0` to turn it off; the off-hand weapon goes back to the inventory. Details: [combat reference](../reference/combat-controls.md).
 
-![Rynn holding a one-handed weapon in each hand](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/dual-wield.jpg)
+![Rynn holding a one-handed weapon in each hand](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/dual-wield.jpg)
 
 ## Tab inventory, I strip and M map
 

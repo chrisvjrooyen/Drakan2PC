@@ -676,7 +676,7 @@ Auto uses the fitted picture height divided by 512, rounded up and clamped to 1â
 world fit the full height of a 3840x2160 screen and use 5x. A letterboxed 21:9 picture on that screen uses 4x,
 and stretch mode uses the full height at 5x. The old policy raised the square GS target to 8x in
 that widescreen world, increasing its pixel count and rebuilding targets as the aspect changed. Fixed scale
-choices still control the target directly. See [issue #31](https://github.com/ChristopherVR/Drakan2PC/issues/31).
+choices still control the target directly. See [issue #31](https://github.com/chrisvjrooyen/Drakan2PC/issues/31).
 
 ## Shipped-settings review (2026-11-08)
 

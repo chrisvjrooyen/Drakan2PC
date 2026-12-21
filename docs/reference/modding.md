@@ -257,7 +257,7 @@ experimental = off
 ### New packs (title notice)
 
 A pack copied into `mods/` by hand (an editor zip, a download) used to sit there as `off` with no hint in game, so a
-campaign never reached the "Choose your game" card ([issue #2](https://github.com/ChristopherVR/Drakan2PC/issues/2)).
+campaign never reached the "Choose your game" card ([issue #2](https://github.com/chrisvjrooyen/Drakan2PC/issues/2)).
 Now:
 
 * `ModManager::load` appends a pack it has not seen as `<name> = new` and reports it as `ModStatus::isNew` (also on

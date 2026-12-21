@@ -380,7 +380,7 @@ void offerReport(bool crashed, std::shared_future<Collected> pending, const fs::
     if (SUCCEEDED(com))
         CoUninitialize();
 } catch (...) {
-    MessageBoxW(nullptr, L"Open github.com/ChristopherVR/Drakan2PC/issues to report the issue.", L"Drakan PC",
+    MessageBoxW(nullptr, L"Open github.com/chrisvjrooyen/Drakan2PC/issues to report the issue.", L"Drakan PC",
                 MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
 }
 

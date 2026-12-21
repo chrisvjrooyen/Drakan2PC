@@ -2,7 +2,7 @@
 
 The browser player opens a **browser build you created locally** plus your own ISO. The website is a launcher; it does not provide a prebuilt game or upload the files you choose.
 
-![Rynn in Surdana in the browser player](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/browser-gameplay.jpg)
+![Rynn in Surdana in the browser player](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/browser-gameplay.jpg)
 
 ## What you need
 

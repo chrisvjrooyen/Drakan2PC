@@ -2,7 +2,7 @@
 
 Save files are part of your local game data. Back them up before moving to another installation or making manual configuration changes.
 
-![Modern save browser with a Surdana save preview](https://github.com/ChristopherVR/Drakan2PC/releases/download/site-media-20261028/save-browser.jpg)
+![Modern save browser with a Surdana save preview](https://github.com/chrisvjrooyen/Drakan2PC/releases/download/site-media-20261028/save-browser.jpg)
 
 ## Windows and Linux save locations
 
