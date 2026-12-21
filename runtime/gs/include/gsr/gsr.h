@@ -270,7 +270,8 @@ public:
     // ---- input from the runtime ------------------------------------------------------------------------
     // Submit raw GIF data (quadword granular). Tags/IMAGE data may continue across calls of the same path.
     // `processGIFPacket` mirrors PS2Recomp's GS::processGIFPacket (treated as PATH3 unless a path is given).
-    void submitGifPacket(GifPath path, const uint8_t* data, uint32_t sizeBytes);
+    // Returns SIGLBLID after the packet, so a caller that mirrors it needs no second locked readPriv() per packet.
+    uint64_t submitGifPacket(GifPath path, const uint8_t* data, uint32_t sizeBytes);
     void processGIFPacket(const uint8_t* data, uint32_t sizeBytes) { submitGifPacket(GifPath::Path3, data, sizeBytes); }
 
     // Write one GS general register (the A+D / PS2Recomp GS::writeRegister path). regAddr = 0x00..0x62.

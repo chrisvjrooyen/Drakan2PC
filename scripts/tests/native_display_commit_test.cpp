@@ -850,6 +850,38 @@ int main() {
     f.presentCv.notify_all();
     check(waiting.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     waiting.get();
+    // A staged GIF record holds its header, the packet and zero padding to 8 bytes, whatever the buffer held before.
+    {
+        GSRegisters gifRegs{};
+        auto gif = bridge(gifRegs, true, true);
+        auto& records = t_stage.records;
+        for (uint32_t bytes : {16u, 21u, 32u}) {
+            const std::vector<uint8_t> packet(bytes, 0xabu);
+            records.assign(256, 0xffu);
+            records.clear();
+            t_stage.depth = 1;
+            gif->submitGif(2, packet.data(), bytes);
+            t_stage.depth = 0;
+            const uint32_t head[4] = {GsrBridge::Impl::RecGif, 8u + bytes, 2u, bytes};
+            check(records.size() == ((16u + bytes + 7u) & ~7u));
+            check(std::memcmp(records.data(), head, sizeof head) == 0);
+            check(std::memcmp(records.data() + 16, packet.data(), bytes) == 0);
+            for (size_t i = 16u + bytes; i < records.size(); ++i)
+                check(records[i] == 0);
+        }
+        records.clear();
+        t_stage.owner = nullptr;
+        // LABEL (A+D register 0x62) written by a packet reaches the guest's SIGLBLID without a separate read.
+        const uint64_t label[4] = {1ull | 1ull << 15 | 1ull << 60, 0xeull, 0xffffffff12345678ull, 0x62ull};
+        uint8_t record[8 + sizeof label];
+        const uint32_t recordHead[2] = {1u, sizeof label};
+        std::memcpy(record, recordHead, sizeof recordHead);
+        std::memcpy(record + 8, label, sizeof label);
+        gif->m_impl->execute(GsrBridge::Impl::RecGif, record, sizeof record);
+        const uint64_t expected = gif->m_impl->gs->readPriv(0x12001080u);
+        check(expected != 0 && gifRegs.siglblid == expected);
+        check(gif->m_impl->eeSig.load() == expected);
+    }
     // Registration copies host pixels and keeps the first atlas immutable.
     uint32_t atlasPixels[4] = {0x80ffffff, 0, 0x400000ff, 0x8000ffff};
     check(!gsr::registerRuntimeTexture(0, 2, 2, atlasPixels));

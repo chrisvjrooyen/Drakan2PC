@@ -2257,14 +2257,15 @@ void Renderer::reset() {
     s.csr = 0;
 }
 
-void Renderer::submitGifPacket(GifPath path, const uint8_t* data, uint32_t sizeBytes) {
+uint64_t Renderer::submitGifPacket(GifPath path, const uint8_t* data, uint32_t sizeBytes) {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     if (!data)
-        return;
+        return m_impl->siglblid;
     if (m_impl->packedVertexGroups)
         m_impl->gifSubmit<true>((uint32_t)path % 3, data, sizeBytes);
     else
         m_impl->gifSubmit<false>((uint32_t)path % 3, data, sizeBytes);
+    return m_impl->siglblid;
 }
 
 void Renderer::writeRegister(uint8_t regAddr, uint64_t value) {

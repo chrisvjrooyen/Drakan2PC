@@ -1834,6 +1834,8 @@ void PS2Runtime::handleBreak(uint8_t* rdram, R5900Context* ctx) {
 }
 
 void PS2Runtime::drainCompletedDmacHandlers(uint8_t* rdram) {
+    if (!m_memory.hasCompletedDmacCauses()) // runs after every store outside main RAM; almost always empty
+        return;
     for (uint32_t cause : m_memory.consumeCompletedDmacCauses()) {
         ps2_syscalls::dispatchDmacHandlersForCause(rdram, this, cause);
     }

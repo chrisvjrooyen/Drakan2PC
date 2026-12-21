@@ -430,8 +430,8 @@ struct GsrBridge::Impl {
             gs->writePriv(kPrivBase + 0x1080, lastSig);
         }
     }
-    void pullSigFromGsr() {
-        const uint64_t v = gs->readPriv(kPrivBase + 0x1080);
+    void pullSigFromGsr() { applySig(gs->readPriv(kPrivBase + 0x1080)); }
+    void applySig(uint64_t v) {
         if (v != lastSig) {
             lastSig = v;
             priv->siglblid = v;
@@ -486,11 +486,10 @@ void GsrBridge::Impl::execute(uint32_t type, const uint8_t* p, uint32_t size) {
             uint32_t path, bytes;
             std::memcpy(&path, p, 4);
             std::memcpy(&bytes, p + 4, 4);
-            gs->submitGifPacket(path == 1   ? gsr::GifPath::Path1
-                                : path == 2 ? gsr::GifPath::Path2
-                                            : gsr::GifPath::Path3,
-                                p + 8, bytes);
-            pullSigFromGsr();
+            applySig(gs->submitGifPacket(path == 1   ? gsr::GifPath::Path1
+                                         : path == 2 ? gsr::GifPath::Path2
+                                                     : gsr::GifPath::Path3,
+                                         p + 8, bytes));
             break;
         }
         case RecReg: {
@@ -1075,14 +1074,13 @@ void GsrBridge::submitGif(uint8_t path, const uint8_t* data, uint32_t sizeBytes)
     const uint32_t payload = 8u + sizeBytes;
     const uint32_t padded = (payload + 7u) & ~7u;
     const auto record = [&](std::vector<uint8_t>& out) {
-        const size_t at = out.size();
-        out.resize(at + 8u + padded);
-        uint8_t* p = out.data() + at;
+        // Appended piece by piece: a resize would zero every packet before it is overwritten.
         const uint32_t head[4] = {static_cast<uint32_t>(Impl::RecGif), payload, static_cast<uint32_t>(path), sizeBytes};
-        std::memcpy(p, head, sizeof head);
-        std::memcpy(p + 16, data, sizeBytes);
-        if (padded != payload)
-            std::memset(p + 16 + sizeBytes, 0, padded - payload);
+        const auto* headBytes = reinterpret_cast<const uint8_t*>(head);
+        out.insert(out.end(), headBytes, headBytes + sizeof head);
+        out.insert(out.end(), data, data + sizeBytes);
+        static constexpr uint8_t kPadding[8]{};
+        out.insert(out.end(), kPadding, kPadding + (padded - payload));
     };
     GifStage& stage = t_stage;
     if (stage.depth != 0u && (stage.owner == &s || stage.records.empty())) {

@@ -409,6 +409,7 @@ public:
     void processPendingTransfers();
     void serveLocalToHost(uint8_t* dst, uint32_t bytes); // one GS local-to-host read (runtime/ps2_readback.h)
     std::vector<uint32_t> consumeCompletedDmacCauses();
+    bool hasCompletedDmacCauses() const { return m_completedDmacCount.load(std::memory_order_acquire) != 0; }
 
     int pollDmaRegisters();
 
