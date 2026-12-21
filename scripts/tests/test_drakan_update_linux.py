@@ -34,7 +34,7 @@ class BuilderReleaseTests(unittest.TestCase):
                 patch.object(sys, "platform", "linux"),
                 patch.object(sys.stdin, "isatty", return_value=False),
                 patch.object(bootstrap_linux.platform, "machine", return_value="x86_64"),
-                patch.dict(os.environ, {"DRAKAN_CHECK_FOR_UPDATES": ""}),
+                patch.object(os, "environ", {**os.environ, "DRAKAN_CHECK_FOR_UPDATES": ""}),
                 patch.object(bootstrap_linux, "dependencies"),
                 patch.object(bootstrap_linux, "tools", return_value=("pwsh", "python", "node")),
                 patch.object(bootstrap_linux, "disc_region", return_value="pal"),

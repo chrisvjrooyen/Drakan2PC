@@ -88,7 +88,7 @@ class LinuxBuilderSetupTests(unittest.TestCase):
         motion.parent.mkdir(parents=True)
         motion.touch()
         with (
-            patch.dict(builder.os.environ, {"XDG_DATA_HOME": str(self.root)}),
+            patch.object(builder.os, "environ", {**builder.os.environ, "XDG_DATA_HOME": str(self.root)}),
             patch.object(builder, "download", side_effect=lambda url, path, digest: path.touch()),
             patch.object(builder, "package_appimage") as package,
         ):
@@ -146,7 +146,7 @@ class LinuxBuilderSetupTests(unittest.TestCase):
         cache.mkdir()
         state = self.root / "drakanpc/appimage-usa"
         with (
-            patch.dict(builder.os.environ, {"XDG_DATA_HOME": str(self.root)}),
+            patch.object(builder.os, "environ", {**builder.os.environ, "XDG_DATA_HOME": str(self.root)}),
             patch.object(builder, "download", side_effect=lambda url, path, digest: path.touch()),
             patch.object(builder, "package_appimage") as package,
         ):

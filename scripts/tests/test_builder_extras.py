@@ -553,7 +553,7 @@ class NodeModuleTests(unittest.TestCase):
             encoding="utf-8",
         )
         inherited = '--max-old-space-size=4096 "--no-experimental-strip-types"'
-        with mock.patch.dict(os.environ, NODE_OPTIONS=inherited):
+        with mock.patch.object(os, "environ", {**os.environ, "NODE_OPTIONS": inherited}):
             env = extras.node_environment()
             self.assertEqual(env["NODE_OPTIONS"], "--max-old-space-size=4096")
             self.assertEqual(os.environ["NODE_OPTIONS"], inherited)

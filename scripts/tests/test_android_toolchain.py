@@ -80,7 +80,8 @@ class AndroidToolchainTests(unittest.TestCase):
             self.fake_packages(sdk)
             work = root / "build"
             with (
-                patch.dict(os.environ, {"JAVA_HOME": temp, "ANDROID_SDK_ROOT": str(sdk)}, clear=True),
+                # Clearing and restoring the process environment loses empty variables on Windows.
+                patch.object(os, "environ", {"JAVA_HOME": temp, "ANDROID_SDK_ROOT": str(sdk)}),
                 patch.object(tools, "jdk_ready", return_value=True),
                 patch.object(tools, "download_tree") as download,
             ):
@@ -101,7 +102,7 @@ class AndroidToolchainTests(unittest.TestCase):
                 self.fake_packages(sdk)
 
             with (
-                patch.dict(os.environ, {"JAVA_HOME": temp}, clear=True),
+                patch.object(os, "environ", {"JAVA_HOME": temp}),
                 patch.object(tools.platform, "system", return_value="Windows" if os.name == "nt" else "Linux"),
                 patch.object(tools.platform, "machine", return_value="AMD64"),
                 patch.object(tools, "cache_directory", return_value=sdk.parent),
@@ -117,7 +118,7 @@ class AndroidToolchainTests(unittest.TestCase):
             root = Path(temp).resolve()
             cache = root / "build-toolchain"
             with (
-                patch.dict(os.environ, {"JAVA_HOME": temp}, clear=True),
+                patch.object(os, "environ", {"JAVA_HOME": temp}),
                 patch.object(tools.platform, "system", return_value="Windows" if os.name == "nt" else "Linux"),
                 patch.object(tools.platform, "machine", return_value="AMD64"),
                 patch.object(tools, "cache_directory", return_value=cache),
@@ -182,7 +183,7 @@ class AndroidToolchainTests(unittest.TestCase):
             archive = root / "download"
             cert_error = urllib.error.URLError(ssl.SSLCertVerificationError("test"))
             with (
-                patch.dict(os.environ, {"SystemRoot": temp}),
+                patch.object(os, "environ", {**os.environ, "SystemRoot": temp}),
                 patch.object(tools.platform, "system", return_value="Windows"),
                 patch.object(tools.urllib.request, "urlopen", side_effect=cert_error),
                 patch.object(tools.subprocess, "run") as run,
@@ -201,11 +202,11 @@ class AndroidToolchainTests(unittest.TestCase):
         root = Path(Path.cwd().anchor) / "drakan-test"
         short = root / "build"
         deep = root / ("nested" * 20) / "build"
-        with patch.dict(os.environ, {"LOCALAPPDATA": str(root)}):
+        with patch.object(os, "environ", {**os.environ, "LOCALAPPDATA": str(root)}):
             self.assertEqual(tools.cache_directory(short, "windows"), Path(str(short) + "-toolchain"))
             self.assertEqual(tools.cache_directory(deep, "windows"), root / "DrakanPC/android-toolchain")
             self.assertEqual(tools.cache_directory(deep, "linux"), Path(str(deep) + "-toolchain"))
-        with patch.dict(os.environ, {"LOCALAPPDATA": "relative-only"}):
+        with patch.object(os, "environ", {**os.environ, "LOCALAPPDATA": "relative-only"}):
             with self.assertRaisesRegex(RuntimeError, "shorter Drakan Builder installation folder"):
                 tools.cache_directory(deep, "windows")
 

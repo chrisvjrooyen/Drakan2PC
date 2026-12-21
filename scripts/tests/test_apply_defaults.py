@@ -93,7 +93,7 @@ class ApplyTests(unittest.TestCase):
     def test_update_checks_require_opt_in_and_saved_choice_survives_rebuild(self):
         ini = self.play / "drakan.ini"
         ini.write_text(f"{MAIN_INI}[video]\ncheck_for_updates = 1\n", encoding="utf-8")
-        with patch.dict(os.environ, {"DRAKAN_CHECK_FOR_UPDATES": ""}):
+        with patch.object(os, "environ", {**os.environ, "DRAKAN_CHECK_FOR_UPDATES": ""}):
             self.assertFalse(defaults.update_checks_enabled(self.play))
             self.assertEqual(defaults.main(["--play", str(self.play), "--check-for-updates", "on"]), 0)
             self.assertTrue(defaults.update_checks_enabled(self.play))

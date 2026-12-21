@@ -152,7 +152,7 @@ class SourceGuardTests(unittest.TestCase):
             def push(env=None):
                 with (
                     patch.object(guard, "ROOT", root),
-                    patch.dict("os.environ", env or {}),
+                    patch.object(guard.os, "environ", {**guard.os.environ, **(env or {})}),
                     patch("sys.stdin", io.StringIO(updates)),
                     contextlib.redirect_stdout(io.StringIO()),
                     contextlib.redirect_stderr(io.StringIO()) as errors,
