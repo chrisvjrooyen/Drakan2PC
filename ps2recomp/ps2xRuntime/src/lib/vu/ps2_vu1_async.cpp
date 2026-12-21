@@ -66,6 +66,7 @@ struct Worker {
 
     void start() {
         started = true;
+        stop = false; // left set by an earlier shutdown(): the new thread would end as soon as its queue is empty
         th = std::thread([this]() { run(); });
     }
 
