@@ -49,7 +49,7 @@ struct PlayerRow {
     int32_t score = 0;
     uint16_t kills = 0, deaths = 0;
     uint16_t pingMs = net::kPingUnknown;
-    bool host = false;       // connected the longest (host-kick, results buttons)
+    bool host = false;       // has the delegated kick and results controls
     bool worldOwner = false; // co-op: owns the creatures of the level
 };
 
@@ -67,6 +67,7 @@ struct HostSnapshot {
     std::string countdown; // "match starts in 3 s", "" = none
     size_t playerCount = 0;
     unsigned maxPlayers = 0;
+    unsigned teamCount = 0;
     bool changesWaiting = false; // settings that apply when the lobby returns
     bool restartNeeded = false;  // settings that apply when the server starts again
     bool unsaved = false;        // settings differ from the settings file

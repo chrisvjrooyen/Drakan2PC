@@ -994,7 +994,7 @@ std::string ServerHost::playerTable() const {
     o << "  id  name                      team  ready  score  k/d      ping\n";
     if (!server_)
         return o.str();
-    const PlayerId host = server_->hostPlayer();
+    const PlayerId host = server_->options().hostKick ? server_->hostPlayer() : kNoPlayer;
     const PlayerId owner = server_->config().mode == MatchMode::Coop ? server_->coopAuthority() : kNoPlayer;
     for (const auto& kv : server_->players()) {
         const ServerPlayer& p = kv.second;
@@ -1143,12 +1143,13 @@ void ServerHost::updateSnapshot() {
         s.campaign = c.campaign;
         s.playerCount = server_->players().size();
         s.maxPlayers = c.maxPlayers;
+        s.teamCount = server_->teamCount();
         uint32_t ms = 0;
         const CountdownKind kind = server_->countdown(ms);
         if (kind != CountdownKind::None)
             s.countdown = std::string(kind == CountdownKind::MatchStart ? "match starts in " : "next match in ") +
                           std::to_string((ms + 999) / 1000) + " s";
-        const PlayerId host = server_->hostPlayer();
+        const PlayerId host = server_->options().hostKick ? server_->hostPlayer() : kNoPlayer;
         const PlayerId owner = c.mode == MatchMode::Coop ? server_->coopAuthority() : kNoPlayer;
         const ModeDef* mode = server_->activeMode();
         const bool teams = server_->teamCount() > 0;

@@ -301,6 +301,7 @@ void dedicatedResults() {
     MatchClient& a = rig.add("Alpha");
     rig.run(1100);
     CHECK(a.connected() && a.hostPlayer() == kNoPlayer);
+    CHECK(!rig.host.snapshot().players.front().host);
     rig.host.post("start");
     rig.run(100);
     a.sendLoadDone();
@@ -313,6 +314,7 @@ void dedicatedResults() {
     rig.host.post("set host-kick yes");
     rig.run(1100);
     CHECK(a.hostPlayer() == a.playerId());
+    CHECK(rig.host.snapshot().players.front().host);
     rig.host.post("mode coop 1A");
     a.sendResultsAction(ResultsChoice::Rematch);
     rig.run(100);
@@ -338,7 +340,8 @@ void lobbyTeams() {
     for (int teams : {2, 3, 4, 2}) {
         rig.host.post("set teams " + std::to_string(teams));
         rig.run(100);
-        CHECK(rig.host.matchServer()->teamCount() == teams);
+        CHECK(rig.host.matchServer()->teamCount() == teams &&
+              rig.host.snapshot().teamCount == static_cast<unsigned>(teams));
         for (const auto& client : rig.clients) {
             CHECK(client->teamCount() == teams);
             std::set<int> assigned;
@@ -379,7 +382,7 @@ void liveCommands() {
     rig.host.post("players");
     rig.run(20);
     std::string out = rig.log();
-    CHECK(out.find("Alpha") != std::string::npos && out.find("(host)") != std::string::npos);
+    CHECK(out.find("Alpha") != std::string::npos && out.find("(host)") == std::string::npos);
     rig.host.post("status");
     rig.run(20);
     out = rig.log();

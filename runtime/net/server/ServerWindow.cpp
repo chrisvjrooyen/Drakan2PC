@@ -893,7 +893,11 @@ std::string resolveLevel(const HostSnapshot& s, const std::string& mode, const s
 
 // The width of the cards beside the text of the Match tab.
 float cardWidth(Window& w) {
-    return std::floor(std::min(ImGui::GetContentRegionAvail().x * 0.55f, 400 * w.scale));
+    // Leave room for the three selectors and the Apply row at the initial window size.
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const float controls = ImGui::GetFrameHeightWithSpacing() * 3 + 65 * w.scale;
+    const float byHeight = std::max(200 * w.scale, (avail.y - controls) * 16 / 9);
+    return std::floor(std::min({avail.x * 0.55f, 400 * w.scale, byHeight}));
 }
 
 void cardFor(Window& w, const std::string& mode, const std::string& level, const std::string& kicker, float width,
@@ -1137,7 +1141,11 @@ void drawMatch(Window& w) {
         if (!type.empty())
             type[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(type[0])));
         ImGui::TextColored(kMuted, "Game type");
-        ImGui::Text("%s%s", type.c_str(), s.modeId.empty() ? "" : (" (" + s.modeId + ")").c_str());
+        if (!s.modeId.empty())
+            type += " (" + s.modeId + ")";
+        if (s.teamCount > 0)
+            type += ", " + std::to_string(s.teamCount) + " teams";
+        ImGui::TextWrapped("%s", type.c_str());
         ImGui::TextColored(kMuted, "Players");
         ImGui::Text("%zu of %u%s", s.playerCount, s.maxPlayers, s.playerCount == 0 && playing ? "  (runs empty)" : "");
         ImGui::EndGroup();
@@ -1193,10 +1201,13 @@ void drawMatch(Window& w) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextColored(kMuted, "%s",
                            !on     ? "Used when the server starts."
-                           : lobby ? "The lobby is showing: a change applies at once."
-                                   : "A change applies when the current match is over.");
+                           : lobby ? "Changes apply to the lobby immediately."
+                                   : "Changes apply at the next match.");
         if (c && !w.snap.launchSave.empty() && w.nextMode == w.nextModeBase)
             ImGui::TextColored(kGold, "Starts from the save \"%s\" (Co-op tab).", w.snap.launchSave.c_str());
+        else
+            ImGui::TextColored(kMuted, c ? "Choose a save in Co-op. Set player slots in Settings."
+                                         : "Set teams and limits in Settings. Choose the rotation in Maps.");
         ImGui::PopTextWrapPos();
         ImGui::EndGroup();
         ImGui::Dummy(ImVec2(0, 2 * w.scale));
@@ -1285,12 +1296,6 @@ void drawMatch(Window& w) {
     ImGui::SameLine();
     if (button("Undo", changed, nullptr, ImVec2(120 * w.scale, 32 * w.scale)))
         w.nextInit = false;
-    ImGui::Dummy(ImVec2(0, 8 * w.scale));
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(kMuted, "Kills to win, match length, slots, the password and the other rules are under "
-                               "Settings; those marked \"now\" change this match at once. The Maps tab sets the "
-                               "rotation. Save there to keep the changes in server.ini.");
-    ImGui::PopTextWrapPos();
     ImGui::EndChild();
 }
 
@@ -2414,7 +2419,7 @@ void drawFrame(Window& w) {
     }
     drawHeader(w);
     ImGui::Dummy(ImVec2(0, 2 * w.scale));
-    const float consoleH = std::max(180 * w.scale, ImGui::GetContentRegionAvail().y * 0.36f);
+    const float consoleH = std::max(155 * w.scale, ImGui::GetContentRegionAvail().y * 0.28f);
     ImGui::BeginChild("body", ImVec2(0, -consoleH - ImGui::GetStyle().ItemSpacing.y), ImGuiChildFlags_None);
     if (ImGui::BeginTabBar("tabs")) {
         char playersTab[48];
