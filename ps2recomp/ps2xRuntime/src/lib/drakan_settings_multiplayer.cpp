@@ -121,6 +121,8 @@ std::vector<gameui::mp::LevelEntry> mpArenas() {
             e.modes = (a.deathmatch ? 1u << static_cast<unsigned>(GameMode::Deathmatch) : 0u) |
                       (a.teamDeathmatch ? 1u << static_cast<unsigned>(GameMode::TeamDeathmatch) : 0u);
             if (const drakan::net::ArenaDef* def = drakan_arena::findMap(a.id)) {
+                if (!def->supportsOotfRules(def->ootfRules))
+                    continue;
                 e.ootfGroup = groupForArena(*def);
                 for (const drakan::net::ModeDef& m : drakan_modes::customModes().modes())
                     if (drakan::net::modeFitsArena(m, *def))
@@ -265,13 +267,14 @@ gameui::mp::MpState mpState(bool wantLan) {
         e.title = e.name;
         s.levels.push_back(std::move(e));
     }
-    // Order of the Flame packs also carry the Multiplayer/* levels as arena base levels: they are not campaign levels.
+    // Imported arena levels belong in the versus list. Only the selected campaign's levels belong in its co-op list.
     std::vector<std::string> arenaLevels;
-    if (ootf)
-        for (const auto& m : drakan_arena::maps())
+    for (const auto& m : drakan_arena::maps())
+        if (m.ootfRules != drakan::net::OotfArenaRules::None)
             arenaLevels.push_back(m.level);
-    // A custom campaign lists its own levels in play order; otherwise every level the packs registered.
-    for (const std::string& n : custom ? drakan_game::campaignLevels() : drakan_netplay::extraLevels()) {
+    for (const std::string& n : (ootf || custom) ? drakan_game::campaignLevels() : drakan_netplay::extraLevels()) {
+        if (!ootf && !custom && drakan_game::isCampaignPackLevel(n))
+            continue;
         if ((ootf || custom) && n == drakan_game::firstLevel())
             continue;
         if (std::find(arenaLevels.begin(), arenaLevels.end(), n) != arenaLevels.end())
@@ -316,6 +319,14 @@ void mpApply(const gameui::mp::MpAction& a, gameui::mp::MultiplayerScreen& scree
             hc.mode = a.host.mode == gameui::mp::GameMode::Coop             ? 2
                       : a.host.mode == gameui::mp::GameMode::TeamDeathmatch ? 1
                                                                             : 0;
+            if (hc.mode == 2 && drakan_game::current() != drakan_game::Game::Drakan) {
+                const auto games = drakan_game::games();
+                const auto index = static_cast<size_t>(drakan_game::currentIndex());
+                if (index < games.size()) {
+                    hc.campaign = games[index].id;
+                    hc.campaignPack = drakan_game::currentModId();
+                }
+            }
             hc.maxPlayers = a.host.maxPlayers;
             hc.fragLimit = a.host.fragLimit;
             hc.timeLimitSec = a.host.timeLimitMin * 60;

@@ -14,6 +14,7 @@
 #include "drakan_pvp.h"
 #include "drakan_region.h"
 #include "drakan_world.h"
+#include "net/CampaignLevels.h"
 #include "net/MatchClient.h"
 #include "net/MatchServer.h"
 #include "net/ServerBrowser.h"
@@ -290,26 +291,9 @@ void setRedirect(const std::string& level, bool direct = false) {
     }
 }
 
-// The server entered Loading (or the match was already running when we joined): ask the title to start a New Game with
-// the match level standing in for the first level.
-constexpr const char* kDiscLevels[] = {"Level 1A - Surdana",
-                                       "Level 1B - Kragmor",
-                                       "Level 1C - Catacombs",
-                                       "Level 1D - City of the Damned",
-                                       "Level 1E - Inquisitor's Lair",
-                                       "Level 2 - Shadowmire",
-                                       "Level 3A - Andrellian Isles",
-                                       "Level 3B - Crystal Mine",
-                                       "Level 4A - Ravenshold",
-                                       "Level 4B - Northern Tundra",
-                                       "Level 5 - Shiverbane",
-                                       "Level 6 - Valley of the Fallen",
-                                       "Level 6 - Transition to Desert",
-                                       "Level 8 - Stratos"};
-
 // The name of the level whose FNV-1a hash this is (disc levels and the mod layer's levels), "" when unknown.
 std::string levelNameForHash(uint32_t hash) {
-    for (const char* n : kDiscLevels)
+    for (const auto& n : drakan::net::campaignLevels())
         if (fnv32(n) == hash)
             return n;
     for (const std::string& n : g_extraLevels)
@@ -320,7 +304,7 @@ std::string levelNameForHash(uint32_t hash) {
 
 // Every level title this game knows: the disc's and the mod layer's (a co-op save may name only these).
 std::vector<std::string> knownLevels() {
-    std::vector<std::string> out(std::begin(kDiscLevels), std::end(kDiscLevels));
+    auto out = drakan::net::campaignLevels();
     out.insert(out.end(), g_extraLevels.begin(), g_extraLevels.end());
     return out;
 }
@@ -329,7 +313,7 @@ bool levelInstalled(const std::string& levelOrMap) {
     std::string level = levelOrMap;
     if (const drakan::net::ArenaDef* arena = drakan_arena::findMap(levelOrMap))
         level = arena->level; // a multiplayer map: its base level has to be here
-    for (const char* n : kDiscLevels)
+    for (const auto& n : drakan::net::campaignLevels())
         if (level == n)
             return true;
     for (const std::string& n : g_extraLevels)
@@ -349,6 +333,7 @@ int campaignGameIndex(const std::string& campaign) {
     return -1;
 }
 
+// Start a New Game at the match level when the server enters Loading or we join a match in progress.
 void requestLaunch(const std::string& levelOrMap, bool direct, const std::string& campaign = {}) {
     std::lock_guard<std::mutex> l(g_launchM);
     if (g_launchDone)
@@ -471,6 +456,11 @@ drakan::net::ServerOptions buildServerOptions(const Cmd& c) {
     so.config.mode = c.host.mode == 2   ? MatchMode::Coop
                      : c.host.mode == 1 ? MatchMode::TeamDeathmatch
                                         : MatchMode::Deathmatch;
+    if (so.config.mode == MatchMode::Coop) {
+        so.config.campaign = c.host.campaign;
+        if (!c.host.campaignPack.empty())
+            so.requiredMods.push_back(c.host.campaignPack);
+    }
     so.config.teams = static_cast<uint8_t>(std::clamp(c.host.teams, 2, static_cast<int>(kMaxTeams)));
     so.config.friendlyFire = so.config.mode == MatchMode::TeamDeathmatch && c.host.friendlyFire;
     if (const char* ml = std::getenv("DRAKAN_MP_MAP"); ml && *ml) // test aid: pick the map without the menu
@@ -484,8 +474,8 @@ drakan::net::ServerOptions buildServerOptions(const Cmd& c) {
     if (customMode)
         so.config.mode = customMode->teamBase ? MatchMode::TeamDeathmatch : MatchMode::Deathmatch;
     if (const drakan::net::ArenaDef* arena = drakan_arena::findMap(level);
-        arena && so.config.mode != MatchMode::Coop && arena->supportsOotfRules(c.host.ootfRules) &&
-        drakan::net::matchFitsArena(so.config, customMode, *arena)) {
+        arena && so.config.mode != MatchMode::Coop && arena->supportsOotfRules(arena->ootfRules) &&
+        arena->supportsOotfRules(c.host.ootfRules) && drakan::net::matchFitsArena(so.config, customMode, *arena)) {
         // A multiplayer map: the server also owns its spawn choice and its pickups (MatchServer arena options).
         so.hasArena = true;
         so.arena = *arena;
@@ -501,13 +491,25 @@ drakan::net::ServerOptions buildServerOptions(const Cmd& c) {
     so.modes = drakan_modes::customModes().modes();
     if (customMode)
         drakan::net::applyModeToConfig(*customMode, so.config); // its limits, respawn delay, start health
-    // "Next map" on the results screen walks the multiplayer maps (the server skips the ones the mode does not
-    // fit).
-    for (const drakan_arena::MapEntry& me : drakan_arena::maps())
-        if (me.installed)
-            if (const drakan::net::ArenaDef* a = drakan_arena::findMap(me.id);
-                a && a->supportsOotfRules(c.host.ootfRules))
+    // A map vote must not switch players onto a pack they were never required to have when they joined.
+    if (so.config.mode != MatchMode::Coop) {
+        const auto available = [&](const std::string& pack) {
+            return pack.empty() ||
+                   std::find(so.requiredMods.begin(), so.requiredMods.end(), pack) != so.requiredMods.end();
+        };
+        if (const auto pack = policy::definitionPack(so.arena.source); !available(pack))
+            so.requiredMods.push_back(pack);
+        if (customMode)
+            if (const auto pack = policy::definitionPack(customMode->source); !available(pack))
+                so.requiredMods.push_back(pack);
+        for (const auto& me : drakan_arena::maps()) {
+            if (!me.installed || !available(policy::definitionPack(me.source)))
+                continue;
+            if (const auto* a = drakan_arena::findMap(me.id);
+                a && a->supportsOotfRules(a->ootfRules) && a->supportsOotfRules(c.host.ootfRules))
                 so.rotation.push_back(*a);
+        }
+    }
     if (so.arena.ootfRules != drakan::net::OotfArenaRules::None)
         std::stable_sort(so.rotation.begin(), so.rotation.end(),
                          [](const auto& a, const auto& b) { return a.ootfOrder < b.ootfOrder; });

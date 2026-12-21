@@ -23,7 +23,7 @@ using namespace drakan::net;
 namespace {
 
 void campaignNames() {
-    CHECK(campaignLevels().size() == 14);
+    CHECK(campaignLevels().size() == 13);
     CHECK(defaultCoopLevel() == "Level 1A - Surdana");
     CHECK(resolveCampaignLevel("Level 4A - Ravenshold") == "Level 4A - Ravenshold");
     CHECK(resolveCampaignLevel("  level 4a - ravenshold ") == "Level 4A - Ravenshold");
@@ -32,8 +32,8 @@ void campaignNames() {
     CHECK(resolveCampaignLevel("8") == "Level 8 - Stratos");
     CHECK(resolveCampaignLevel("northern tundra") == "Level 4B - Northern Tundra");
     CHECK(resolveCampaignLevel("Inquisitor's Lair") == "Level 1E - Inquisitor's Lair");
-    CHECK(resolveCampaignLevel("6").empty()); // two levels are "6"
-    CHECK(resolveCampaignLevel("Level 6 - Transition to Desert") == "Level 6 - Transition to Desert");
+    CHECK(resolveCampaignLevel("6") == "Level 6 - Valley of the Fallen");
+    CHECK(resolveCampaignLevel("Level 6 - Transition to Desert").empty());
     CHECK(resolveCampaignLevel("Surdana Meadow").empty());
     CHECK(resolveCampaignLevel("").empty());
 }
@@ -117,6 +117,8 @@ void finalizeCoop() {
     CHECK(applyServerSetting(cfg, "mode", "coop", e) && applyServerSetting(cfg, "level", "ravenshold", e));
     CHECK(finalizeServerConfig(cfg, {}, notes, error));
     CHECK(cfg.options.config.level == "Level 4A - Ravenshold");
+    CHECK(applyServerSetting(cfg, "level", "Level 6 - Transition to Desert", e));
+    CHECK(!finalizeServerConfig(cfg, {}, notes, error) && error.find("no disc level") != std::string::npos);
 
     // A multiplayer arena is no co-op level.
     cfg = defaultDedicatedServerConfig();

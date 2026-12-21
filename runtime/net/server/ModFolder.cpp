@@ -131,9 +131,17 @@ std::vector<net::ServerModPack> scanModFolder(const std::string& folder) {
             pack.campaignStart = shown(m.campaignStart, net::kMaxLevelLength);
             pack.campaignDescription = shown(m.campaignDescription, 400);
         }
-        for (const std::string& l : m.levels)
+        for (const std::string& l : m.levels) {
+            // The converted campaign manifest also registers the versus levels. Recognize their title suffixes
+            // without opening any map files during a mods-folder scan.
+            if (lower(m.campaign) == "ootf") {
+                const auto name = lower(l);
+                if (name.ends_with(" (air)") || name.ends_with(" (ground)") || name.ends_with(" (mod)"))
+                    continue;
+            }
             if (pack.levels.size() < 256)
                 pack.levels.push_back(shown(l, net::kMaxLevelLength));
+        }
         if (pack.id.empty())
             pack.error = "the manifest has no id";
         out.push_back(std::move(pack));

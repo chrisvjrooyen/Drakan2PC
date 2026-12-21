@@ -1,6 +1,14 @@
 #pragma once
 
+#include <string>
+
 namespace drakan_netplay::policy {
+
+// ModManager labels map and mode definitions "mod <id>: maps/<file>.ini". Built-ins and local ini files have no id.
+inline std::string definitionPack(const std::string& source) {
+    const auto end = source.find(": ");
+    return source.rfind("mod ", 0) == 0 && end != std::string::npos && end > 4 ? source.substr(4, end - 4) : "";
+}
 
 // Returning from a lost session must run the lobby's error/Leave transition as well as displaying the title.
 constexpr bool resumeLobby(bool inSession, bool rejected, bool connected, bool matchOver) {

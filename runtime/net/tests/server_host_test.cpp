@@ -4,6 +4,7 @@
 // buttons, server stop / start). The window posts these same command lines, so this covers it too.
 #include "TestUtil.h"
 
+#include "ModFolder.h"
 #include "SaveStore.h"
 #include "ServerHost.h"
 #include "ServerSettings.h"
@@ -528,6 +529,13 @@ void matchControl() {
     fs::create_directories(dir / "mods" / "broken");
     std::ofstream(dir / "mods" / "broken" / "mod.toml") << "this is = = not toml [\n";
     const std::string mods = (dir / "mods").string(), saves = (dir / "saves").string();
+    fs::create_directories(dir / "converted" / "campaign");
+    std::ofstream(dir / "converted" / "campaign" / "mod.toml")
+        << "format = 1\nid = \"converted\"\ncampaign = \"ootf\"\n"
+           "levels = [\"Village\", \"Hill (ground)\", \"Duel (air)\", \"Crown (mod)\", \"End\"]\n";
+    const auto converted = scanModFolder((dir / "converted").string());
+    CHECK(converted.size() == 1 && converted[0].levels.size() == 2);
+    CHECK(converted[0].levels.front() == "Village" && converted[0].levels.back() == "End");
 
     // A pack in mods-folder contributes a campaign only. An explicit maps setting opts into its arenas.
     {

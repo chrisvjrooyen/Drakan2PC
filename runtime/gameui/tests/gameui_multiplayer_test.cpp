@@ -259,6 +259,7 @@ int main() {
             r.press(UiKey::Right);
         CHECK(r.s.host().timeLimitMin == 60);
         // Level: the disc's levels, walking wraps.
+        CHECK(vanillaLevels().size() == 13 && vanillaLevels()[11].name == "Level 6 - Valley of the Fallen");
         r.focusRow(RowId::HostLevel);
         r.press(UiKey::Left);
         CHECK(r.s.host().level == static_cast<int>(vanillaLevels().size()) - 1);

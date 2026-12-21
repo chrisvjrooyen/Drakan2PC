@@ -119,6 +119,7 @@
 
 #include "drakan_coop_character.h"
 #if defined(PS2X_HAVE_DRAKAN_SETTINGS)
+#include "net/CampaignLevels.h"
 #include "drakan_arena.h"
 #include "drakan_playtest.h"
 #include "drakan_pvp.h"
@@ -3096,20 +3097,7 @@ void configureMultiplayerContent() {
     drakan_netplay::setLoadedModIds(ids);
     // Multiplayer maps: the pack's `maps/*.ini` join the built-in list (drakan_arena), a map is installed when its
     // base level is a disc level or a level of a loaded pack.
-    std::vector<std::string> installed = {"Level 1A - Surdana",
-                                          "Level 1B - Kragmor",
-                                          "Level 1C - Catacombs",
-                                          "Level 1D - City of the Damned",
-                                          "Level 1E - Inquisitor's Lair",
-                                          "Level 2 - Shadowmire",
-                                          "Level 3A - Andrellian Isles",
-                                          "Level 3B - Crystal Mine",
-                                          "Level 4A - Ravenshold",
-                                          "Level 4B - Northern Tundra",
-                                          "Level 5 - Shiverbane",
-                                          "Level 6 - Valley of the Fallen",
-                                          "Level 6 - Transition to Desert",
-                                          "Level 8 - Stratos"};
+    auto installed = drakan::net::campaignLevels();
     installed.insert(installed.end(), extra.begin(), extra.end());
     drakan_arena::setInstalledLevels(std::move(installed));
     drakan_modes::addModes(drakan::net::builtinArenaText(), "built-in");

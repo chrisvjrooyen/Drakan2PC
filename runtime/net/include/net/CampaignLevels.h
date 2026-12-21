@@ -13,8 +13,7 @@ const std::vector<std::string>& campaignLevels();
 const std::string& defaultCoopLevel();
 
 // The campaign level `text` names: the full name, its code ("1A", "level 4b"), or the place ("Surdana",
-// "northern tundra"), case and surrounding spaces ignored. Empty when nothing or more than one level matches ("6" is
-// both Valley of the Fallen and Transition to Desert).
+// "northern tundra"), case and surrounding spaces ignored. Empty when nothing or more than one level matches.
 std::string resolveCampaignLevel(const std::string& text);
 
 } // namespace drakan::net

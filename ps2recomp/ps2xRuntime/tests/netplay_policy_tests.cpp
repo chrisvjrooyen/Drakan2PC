@@ -7,6 +7,10 @@
 
 int main() {
     using namespace drakan_netplay::policy;
+    assert(definitionPack("mod sky-pack: maps/duel.ini") == "sky-pack");
+    assert(definitionPack("mod missing-separator").empty());
+    assert(definitionPack("built-in").empty());
+    assert(definitionPack("C:/Test/mp_maps.ini").empty());
     assert(leaveAfterTitle(1, 8, false));                // confirmed manual quit
     assert(!leaveAfterTitle(1, 2, false));               // No returns to pause
     assert(!leaveAfterTitle(-1, 2, false));              // opening pause

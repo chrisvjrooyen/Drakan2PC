@@ -1,5 +1,7 @@
 #include "net/CampaignLevels.h"
 
+#include "common/DiscLevels.h"
+
 #include <algorithm>
 #include <cctype>
 
@@ -22,22 +24,7 @@ std::string lowerTrimmed(const std::string& s) {
 } // namespace
 
 const std::vector<std::string>& campaignLevels() {
-    // Must match the game's level list (drakan_netplay.cpp kDiscLevels): a client refuses a level it does not have.
-    static const std::vector<std::string> kLevels = {"Level 1A - Surdana",
-                                                     "Level 1B - Kragmor",
-                                                     "Level 1C - Catacombs",
-                                                     "Level 1D - City of the Damned",
-                                                     "Level 1E - Inquisitor's Lair",
-                                                     "Level 2 - Shadowmire",
-                                                     "Level 3A - Andrellian Isles",
-                                                     "Level 3B - Crystal Mine",
-                                                     "Level 4A - Ravenshold",
-                                                     "Level 4B - Northern Tundra",
-                                                     "Level 5 - Shiverbane",
-                                                     "Level 6 - Valley of the Fallen",
-                                                     "Level 6 - Transition to Desert",
-                                                     "Level 8 - Stratos"};
-    return kLevels;
+    return common::discCampaignLevels();
 }
 
 const std::string& defaultCoopLevel() {

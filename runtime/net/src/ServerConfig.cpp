@@ -502,6 +502,11 @@ bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefin
         return true;
     }
 
+    const auto levelText = lower(trim(opt.config.level));
+    if (levelText == "level 6 - transition to desert" || levelText == "transition to desert") {
+        error = "Transition to Desert has no disc level file. Use 6 for Valley of the Fallen.";
+        return false;
+    }
     if (coop) {
         // The campaign together: no arena, no rotation ("Next map" replays the level), a level every client has.
         opt.rotation.clear();

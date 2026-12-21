@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "Paint.h"
+#include "common/DiscLevels.h"
 #include "gameui/MenuText.h"
 #include "gameui/PauseScreen.h"
 
@@ -125,25 +126,10 @@ const char* mpActionName(MpActionKind k) {
 }
 
 std::vector<LevelEntry> vanillaLevels() {
-    static const char* const kNames[] = {"Level 1A - Surdana",
-                                         "Level 1B - Kragmor",
-                                         "Level 1C - Catacombs",
-                                         "Level 1D - City of the Damned",
-                                         "Level 1E - Inquisitor's Lair",
-                                         "Level 2 - Shadowmire",
-                                         "Level 3A - Andrellian Isles",
-                                         "Level 3B - Crystal Mine",
-                                         "Level 4A - Ravenshold",
-                                         "Level 4B - Northern Tundra",
-                                         "Level 5 - Shiverbane",
-                                         "Level 6 - Valley of the Fallen",
-                                         "Level 6 - Transition to Desert",
-                                         "Level 8 - Stratos"};
     std::vector<LevelEntry> v;
-    for (const char* n : kNames) {
+    for (const auto& s : drakan::common::discCampaignLevels()) {
         LevelEntry e;
-        e.name = n;
-        const std::string s = n;
+        e.name = s;
         const size_t dash = s.find(" - ");
         e.title = dash == std::string::npos ? s : s.substr(6, dash - 6) + "  " + tr(s.substr(dash + 3));
         v.push_back(std::move(e));
