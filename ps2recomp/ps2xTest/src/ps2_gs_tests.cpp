@@ -15,7 +15,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -139,6 +141,44 @@ void testGsCallbackResume(uint8_t*, R5900Context* ctx, PS2Runtime* runtime) {
     ctx->pc = 0u;
     runtime->requestStop();
 }
+
+// Second vertex of a sprite from (0, 0) that covers one pixel. A sprite's right and bottom edges are exclusive, so one
+// with both vertices at (0, 0) draws nothing.
+constexpr uint64_t kOnePixelXyz = (16ull << 0) | (16ull << 16);
+
+// Sprites and triangles are queued until something needs their pixels; a read through the GS draws them all. Needed
+// before a test looks at, or changes, the VRAM array behind the GS's back.
+void finishGsWork(GS& gs) {
+    (void)gs.ReadVram(GS_PSM_CT32, 0u, 1u, 0u, 0u);
+}
+
+// The original pacing: VBlanks come at fixed cycle counts. The default ("uncapped") delivers them by the host clock, so
+// a late host thread gets several at once and nothing about their count or parity is fixed.
+class CycleVblankScope {
+public:
+    CycleVblankScope() {
+        if (const char* old = std::getenv(kName))
+            m_old = old;
+        set("30");
+    }
+    ~CycleVblankScope() { set(m_old.c_str()); }
+    CycleVblankScope(const CycleVblankScope&) = delete;
+    CycleVblankScope& operator=(const CycleVblankScope&) = delete;
+
+private:
+    static constexpr const char* kName = "DRAKAN_WORLD_RATE";
+    static void set(const char* value) {
+#if defined(_WIN32)
+        _putenv_s(kName, value); // an empty value removes it
+#else
+        if (*value)
+            setenv(kName, value, 1);
+        else
+            unsetenv(kName);
+#endif
+    }
+    std::string m_old;
+};
 
 void writeGsImageTest(uint8_t* rdram, uint32_t addr, const GsImageMem& image) {
     std::memcpy(rdram + addr, &image, sizeof(image));
@@ -652,11 +692,13 @@ void register_ps2_gs_tests() {
                 gs.writeRegister(GS_REG_SCISSOR_2, (0ull << 0) | (0ull << 16) | (1ull << 32) | (1ull << 48));
                 gs.writeRegister(GS_REG_PRIM, static_cast<uint64_t>(GS_PRIM_POINT) | (1ull << 9));
 
+                finishGsWork(gs);
                 writeReferenceFramePSMCT32Pixel(vram, 150u, 1u, 0u, 1u, kCtx1Sentinel);
 
                 t.IsTrue(gs.clearFramebufferContext(0u, kCtx0Color),
                          "context-targeted clear should succeed for a configured CT32 framebuffer");
 
+                finishGsWork(gs);
                 const uint32_t ctx0Pixel = readReferenceFramePSMCT32Pixel(vram, 0u, 1u, 0u, 1u);
                 t.Equals(
                     ctx0Pixel, kCtx0Color,
@@ -695,6 +737,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_XYZ3, xyz(0u, 6u));
             gs.writeRegister(GS_REG_XYZ2, xyz(6u, 6u));
 
+            finishGsWork(gs);
             t.Equals(readReferencePSMCT32Pixel(vram, 0u, 1u, 1u, 1u), 0u,
                      "XYZ3 should suppress the completed ABC triangle");
             t.Equals(readReferencePSMCT32Pixel(vram, 0u, 1u, 4u, 4u), kColor,
@@ -723,6 +766,7 @@ void register_ps2_gs_tests() {
                 gs.writeRegister(GS_REG_FOG, static_cast<uint64_t>(fog) << 56);
                 gs.writeRegister(GS_REG_XYZ2, 0ull);
 
+                finishGsWork(gs);
                 return readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
             };
 
@@ -760,6 +804,7 @@ void register_ps2_gs_tests() {
                 gs.writeRegister(GS_REG_PRIM, static_cast<uint64_t>(GS_PRIM_POINT));
                 gs.writeRegister(GS_REG_XYZ2, 0ull);
 
+                finishGsWork(gs);
                 return readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
             };
 
@@ -780,12 +825,14 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_PRIM, static_cast<uint64_t>(GS_PRIM_POINT) | (1ull << 6));
 
             const uint32_t dstWhite = 0xFFFFFFFFu;
+            finishGsWork(gs);
             std::memcpy(vram.data(), &dstWhite, sizeof(dstWhite));
 
             gs.writeRegister(GS_REG_PABE, 0ull);
             gs.writeRegister(GS_REG_RGBAQ, 0x01000000ull);
             gs.writeRegister(GS_REG_XYZ2, 0ull);
 
+            finishGsWork(gs);
             uint32_t blendedPixel = 0u;
             std::memcpy(&blendedPixel, vram.data(), sizeof(blendedPixel));
             t.Equals(blendedPixel, 0x013F3F3Fu,
@@ -798,6 +845,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_RGBAQ, 0x01000000ull);
             gs.writeRegister(GS_REG_XYZ2, 0ull);
 
+            finishGsWork(gs);
             uint32_t pabeBypassedPixel = 0u;
             std::memcpy(&pabeBypassedPixel, vram.data(), sizeof(pabeBypassedPixel));
             t.Equals(pabeBypassedPixel, 0x01000000u,
@@ -811,6 +859,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_RGBAQ, 0x80000000ull);
             gs.writeRegister(GS_REG_XYZ2, 0ull);
 
+            finishGsWork(gs);
             uint32_t highAlphaPixel = 0u;
             std::memcpy(&highAlphaPixel, vram.data(), sizeof(highAlphaPixel));
             t.Equals(highAlphaPixel, 0x803F3F3Fu,
@@ -832,6 +881,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_RGBAQ, 0x01112233ull);
             gs.writeRegister(GS_REG_XYZ2, 0ull);
 
+            finishGsWork(gs);
             uint32_t pixelWithoutFba = 0u;
             std::memcpy(&pixelWithoutFba, vram.data(), sizeof(pixelWithoutFba));
             t.Equals(pixelWithoutFba, 0x01112233u, "without FBA, CT32 writes should preserve the source alpha byte");
@@ -843,6 +893,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_RGBAQ, 0x01112233ull);
             gs.writeRegister(GS_REG_XYZ2, 0ull);
 
+            finishGsWork(gs);
             uint32_t pixelWithFba = 0u;
             std::memcpy(&pixelWithFba, vram.data(), sizeof(pixelWithFba));
             t.Equals(pixelWithFba, 0x81112233u,
@@ -889,12 +940,38 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, kUvRow1);
             gs.writeRegister(GS_REG_XYZ2, 0ull);
             gs.writeRegister(GS_REG_UV, kUvRow1);
-            gs.writeRegister(GS_REG_XYZ2, 0ull);
+            gs.writeRegister(GS_REG_XYZ2, kOnePixelXyz);
 
+            finishGsWork(gs);
             const uint32_t dstPixel = readReferenceFramePSMCT32Pixel(vram, 150u, 1u, 0u, 0u);
             t.Equals(
                 dstPixel, static_cast<uint32_t>(kSourceColor),
                 "CT32 primitives should land in the same local-memory layout that later CT32 texture sampling expects");
+        });
+
+        tc.Run("a sprite without area draws nothing", [](TestCase& t) {
+            std::vector<uint8_t> vram(PS2_GS_VRAM_SIZE, 0u);
+            GS gs;
+            gs.init(vram.data(), static_cast<uint32_t>(vram.size()), nullptr);
+
+            constexpr uint32_t kColor = 0x80665544u;
+            gs.writeRegister(GS_REG_FRAME_1, (1ull << 16) | (static_cast<uint64_t>(GS_PSM_CT32) << 24));
+            gs.writeRegister(GS_REG_ZBUF_1, 1ull << 32);
+            gs.writeRegister(GS_REG_SCISSOR_1, 0ull);
+            gs.writeRegister(GS_REG_XYOFFSET_1, 0ull);
+            gs.writeRegister(GS_REG_TEST_1, 0x30000ull);
+            gs.writeRegister(GS_REG_PRIM, static_cast<uint64_t>(GS_PRIM_SPRITE));
+            gs.writeRegister(GS_REG_RGBAQ, kColor);
+            gs.writeRegister(GS_REG_XYZ2, 0ull);
+            gs.writeRegister(GS_REG_XYZ2, 0ull);
+            finishGsWork(gs);
+            t.Equals(readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u), 0u,
+                     "an empty sprite should leave the pixel alone");
+
+            gs.writeRegister(GS_REG_XYZ2, 0ull);
+            gs.writeRegister(GS_REG_XYZ2, kOnePixelXyz);
+            finishGsWork(gs);
+            t.Equals(readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u), kColor, "a one-pixel sprite should fill it");
         });
 
         tc.Run("FST sprite 1:1 CT32 copies preserve source texels at the right and bottom edges", [](TestCase& t) {
@@ -942,6 +1019,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, kUv1);
             gs.writeRegister(GS_REG_XYZ2, kXyz1);
 
+            finishGsWork(gs);
             for (uint32_t y = 0u; y < 4u; ++y) {
                 for (uint32_t x = 0u; x < 4u; ++x) {
                     const uint32_t pixel = readReferenceFramePSMCT32Pixel(vram, 150u, 1u, x, y);
@@ -1079,6 +1157,7 @@ void register_ps2_gs_tests() {
             t.Equals(static_cast<uint32_t>(latchedFrame[3]), 0xFFu,
                      "latched host presentation should normalize framebuffer alpha for host upload");
 
+            finishGsWork(gs);
             std::memcpy(vram.data() + 0u, &kUpdatedSourcePixel, sizeof(kUpdatedSourcePixel));
 
             std::vector<uint8_t> staleFrame;
@@ -1471,6 +1550,7 @@ void register_ps2_gs_tests() {
             t.Equals(gs.ReadVram(0x3Fu, 0u, 1u, 0u, 0u), 0u, "reserved PSM reads should use the null handler");
 
             gs.WriteVram(0x3Fu, 0u, 1u, 0u, 0u, 0x0005180Bu);
+            finishGsWork(gs);
             t.Equals(static_cast<uint32_t>(vram[0]), 0xA5u, "reserved PSM writes should leave VRAM unchanged");
         });
 
@@ -1583,6 +1663,7 @@ void register_ps2_gs_tests() {
                 gs.writeRegister(GS_REG_ST, packSt(s, tVal));
                 gs.writeRegister(GS_REG_XYZ2, (0ull << 0) | (64ull << 16));
 
+                finishGsWork(gs);
                 const uint32_t pixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 1u, 1u);
                 t.Equals(
                     pixel, sample.color,
@@ -1648,6 +1729,7 @@ void register_ps2_gs_tests() {
 
             gs.processGIFPacket(packet.data(), static_cast<uint32_t>(packet.size()));
 
+            finishGsWork(gs);
             bool imageOk = true;
             for (uint32_t x = 0; x < 4u && imageOk; ++x) {
                 const uint32_t off = referenceAddrPSMCT32(0u, 1u, x, 0u);
@@ -1691,6 +1773,7 @@ void register_ps2_gs_tests() {
 
             gs.processGIFPacket(packet.data(), static_cast<uint32_t>(packet.size()));
 
+            finishGsWork(gs);
             bool imageOk = true;
             for (uint32_t x = 0; x < 4u && imageOk; ++x) {
                 const uint32_t off = referenceAddrPSMCT32(0u, 1u, x, 0u);
@@ -1757,6 +1840,7 @@ void register_ps2_gs_tests() {
 
             gs.processGIFPacket(packet.data(), static_cast<uint32_t>(packet.size()));
 
+            finishGsWork(gs);
             bool same = true;
             for (uint32_t y = 0; y < 2u && same; ++y) {
                 for (uint32_t x = 0; x < 2u; ++x) {
@@ -1808,6 +1892,7 @@ void register_ps2_gs_tests() {
             t.Equals(gs.nativeImageUploadCount(), 1ull,
                      "load-image packet should use the native image upload fast path");
 
+            finishGsWork(gs);
             bool same = true;
             for (uint32_t y = 0; y < 2u && same; ++y) {
                 for (uint32_t x = 0; x < 2u; ++x) {
@@ -2045,6 +2130,7 @@ void register_ps2_gs_tests() {
             packet.insert(packet.end(), upload.begin(), upload.end());
             gs.processGIFPacket(packet.data(), static_cast<uint32_t>(packet.size()));
 
+            finishGsWork(gs);
             bool aliasOk = true;
             uint32_t badX = 0u;
             uint32_t badY = 0u;
@@ -2164,6 +2250,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_ALPHA_1, 0ull);
             gs.writeRegister(GS_REG_TEX0_1, kTex0);
 
+            finishGsWork(gs);
             // TEX0 loads the palette into the GS CLUT temporary buffer. The
             // source VRAM can subsequently be reused without changing the
             // palette seen by this draw.
@@ -2175,8 +2262,9 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, 0ull);
             gs.writeRegister(GS_REG_XYZ2, 0ull);
             gs.writeRegister(GS_REG_UV, 0ull);
-            gs.writeRegister(GS_REG_XYZ2, 0ull);
+            gs.writeRegister(GS_REG_XYZ2, kOnePixelXyz);
 
+            finishGsWork(gs);
             uint32_t pixel = 0u;
             std::memcpy(&pixel, vram.data(), sizeof(pixel));
             t.Equals(pixel, kExpectedColor,
@@ -2286,8 +2374,9 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, 0ull);
             gs.writeRegister(GS_REG_XYZ2, 0ull);
             gs.writeRegister(GS_REG_UV, 0ull);
-            gs.writeRegister(GS_REG_XYZ2, 0ull);
+            gs.writeRegister(GS_REG_XYZ2, kOnePixelXyz);
 
+            finishGsWork(gs);
             uint32_t pixel = 0u;
             std::memcpy(&pixel, vram.data(), sizeof(pixel));
             t.Equals(pixel, kExpectedColor,
@@ -2333,8 +2422,9 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, 0ull);
             gs.writeRegister(GS_REG_XYZ2, 0ull);
             gs.writeRegister(GS_REG_UV, 0ull);
-            gs.writeRegister(GS_REG_XYZ2, 0ull);
+            gs.writeRegister(GS_REG_XYZ2, kOnePixelXyz);
 
+            finishGsWork(gs);
             uint32_t pixel = 0u;
             std::memcpy(&pixel, vram.data(), sizeof(pixel));
             t.Equals(pixel, kExpectedColor, "T8 CSM1 should offset by CSA while CT32 ignores the fifth CSA bit");
@@ -2383,8 +2473,9 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, 0ull);
             gs.writeRegister(GS_REG_XYZ2, 0ull);
             gs.writeRegister(GS_REG_UV, 0ull);
-            gs.writeRegister(GS_REG_XYZ2, 0ull);
+            gs.writeRegister(GS_REG_XYZ2, kOnePixelXyz);
 
+            finishGsWork(gs);
             uint32_t pixel = 0u;
             std::memcpy(&pixel, vram.data(), sizeof(pixel));
             t.Equals(pixel, kExpectedColor,
@@ -2492,6 +2583,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, 0ull);
             gs.writeRegister(GS_REG_XYZ2, (16ull << 0) | (16ull << 16));
 
+            finishGsWork(gs);
             uint32_t pixel = 0u;
             std::memcpy(&pixel, vram.data(), sizeof(pixel));
             t.Equals(pixel, kExpectedColor,
@@ -2539,6 +2631,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, 0ull);
             gs.writeRegister(GS_REG_XYZ2, (16ull << 0) | (16ull << 16));
 
+            finishGsWork(gs);
             uint32_t pixel = 0u;
             std::memcpy(&pixel, vram.data(), sizeof(pixel));
             t.Equals(pixel, kExpectedColor,
@@ -2595,6 +2688,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, (16ull << 0));
             gs.writeRegister(GS_REG_XYZ2, (32ull << 0) | (16ull << 16));
 
+            finishGsWork(gs);
             const uint32_t redPixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
             const uint32_t blackPixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 1u, 0u);
             t.Equals(redPixel, kExpectedRed, "TEXA should supply TA0 as the alpha for non-alpha CT24 texels");
@@ -2634,6 +2728,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, 0ull);
             gs.writeRegister(GS_REG_XYZ2, (16ull << 0) | (16ull << 16));
 
+            finishGsWork(gs);
             const uint32_t pixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
             t.Equals(pixel, kExpectedPixel,
                      "TCC=0 MODULATE should still use texture RGB while sourcing alpha from the shaded vertex");
@@ -2672,6 +2767,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, 0ull);
             gs.writeRegister(GS_REG_XYZ2, (16ull << 0) | (16ull << 16));
 
+            finishGsWork(gs);
             const uint32_t pixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
             t.Equals(pixel, kExpectedPixel,
                      "HIGHLIGHT should add the shaded vertex alpha into RGB and accumulate texture plus vertex alpha");
@@ -2710,6 +2806,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, 0ull);
             gs.writeRegister(GS_REG_XYZ2, (16ull << 0) | (16ull << 16));
 
+            finishGsWork(gs);
             const uint32_t pixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
             t.Equals(pixel, kExpectedPixel,
                      "HIGHLIGHT2 should add the shaded vertex alpha into RGB while preserving the texture alpha");
@@ -2767,6 +2864,7 @@ void register_ps2_gs_tests() {
                 gs.writeRegister(GS_REG_ST, packSt(0.0f, 0.0f));
                 gs.writeRegister(GS_REG_XYZ2, (0ull << 0) | (64ull << 16));
 
+                finishGsWork(gs);
                 return readReferencePSMCT32Pixel(vram, 0u, 1u, 1u, 1u);
             };
 
@@ -2829,6 +2927,7 @@ void register_ps2_gs_tests() {
                 gs.writeRegister(GS_REG_UV, uv);
                 gs.writeRegister(GS_REG_XYZ2, (32ull << 16));
 
+                finishGsWork(gs);
                 return readReferencePSMCT32Pixel(vram, 0u, 1u, 0u, 0u);
             };
 
@@ -2897,6 +2996,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_RGBAQ, packRgbaq(1.0f));
             gs.writeRegister(GS_REG_XYZ2, (64ull << 16));
 
+            finishGsWork(gs);
             const uint32_t pixel = readReferencePSMCT32Pixel(vram, 0u, 1u, 1u, 1u);
             t.Equals(pixel, kHomogeneousTexel,
                      "the DDA should interpolate S=0.75 and Q=1.375, selecting texel 2 after S/Q");
@@ -3026,6 +3126,7 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_XYZF2, makeXyzf(102u, 420u));
 
             bool sawFilledRow = false;
+            finishGsWork(gs);
             for (uint32_t y = 6u; y <= 26u; ++y) {
                 int first = -1;
                 int last = -1;
@@ -3236,6 +3337,7 @@ void register_ps2_gs_tests() {
         });
 
         tc.Run("sceGsSyncV resumes through the scheduler with deterministic field parity", [](TestCase& t) {
+            const CycleVblankScope cycleVblanks;
             PS2Runtime runtime;
             t.IsTrue(runtime.memory().initialize(), "runtime memory initialize should succeed");
             std::vector<uint8_t> rdram(PS2_RAM_SIZE, 0u);
@@ -3265,6 +3367,7 @@ void register_ps2_gs_tests() {
         });
 
         tc.Run("sceGsSyncVCallback runs as a scheduler invocation on its callback stack", [](TestCase& t) {
+            const CycleVblankScope cycleVblanks;
             g_gsSyncCallbackHits.store(0u, std::memory_order_relaxed);
             g_gsSyncCallbackLastTick.store(0u, std::memory_order_relaxed);
             g_gsSyncCallbackSp.store(0u, std::memory_order_relaxed);
@@ -3361,6 +3464,7 @@ void register_ps2_gs_tests() {
             packetB.insert(packetB.end(), packedB.begin(), packedB.end());
             gs.processGIFPacket(packetB.data(), static_cast<uint32_t>(packetB.size()));
 
+            finishGsWork(gs);
             bool planesMatch = true;
             bool memReadersMatch = true;
             for (uint32_t y = 0; y < kRrh; ++y) {
@@ -3420,6 +3524,7 @@ void register_ps2_gs_tests() {
             packetT8H.insert(packetT8H.end(), packedT8H.begin(), packedT8H.end());
             gs.processGIFPacket(packetT8H.data(), static_cast<uint32_t>(packetT8H.size()));
 
+            finishGsWork(gs);
             bool t8hByteMatches = true;
             bool t8hMemReaderMatches = true;
             for (uint32_t y = 0; y < kRrh; ++y) {
@@ -3503,6 +3608,7 @@ void register_ps2_gs_tests() {
             packetMixNibble.insert(packetMixNibble.end(), packedMixNibble.begin(), packedMixNibble.end());
             gs.processGIFPacket(packetMixNibble.data(), static_cast<uint32_t>(packetMixNibble.size()));
 
+            finishGsWork(gs);
             bool mixClobberMatches = true;
             for (uint32_t y = 0; y < kRrh; ++y) {
                 for (uint32_t x = 0; x < kRrw; ++x) {
@@ -3579,8 +3685,9 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, 0ull);
             gs.writeRegister(GS_REG_XYZ2, 0ull);
             gs.writeRegister(GS_REG_UV, 0ull);
-            gs.writeRegister(GS_REG_XYZ2, 0ull);
+            gs.writeRegister(GS_REG_XYZ2, kOnePixelXyz);
 
+            finishGsWork(gs);
             uint32_t pixelHL = 0u;
             std::memcpy(&pixelHL, vram.data(), sizeof(pixelHL));
             t.Equals(
@@ -3596,8 +3703,9 @@ void register_ps2_gs_tests() {
             gs.writeRegister(GS_REG_UV, 0ull);
             gs.writeRegister(GS_REG_XYZ2, 0ull);
             gs.writeRegister(GS_REG_UV, 0ull);
-            gs.writeRegister(GS_REG_XYZ2, 0ull);
+            gs.writeRegister(GS_REG_XYZ2, kOnePixelXyz);
 
+            finishGsWork(gs);
             uint32_t pixelHH = 0u;
             std::memcpy(&pixelHH, vram.data(), sizeof(pixelHH));
             t.Equals(
@@ -3659,6 +3767,7 @@ void register_ps2_gs_tests() {
             t.Equals(snap1.transferCopiedPixels, 64u, "T4HL transfer should stop after copying exactly rrw*rrh texels");
             t.Equals(snap1.trxdir, 3u, "T4HL transfer should deactivate (trxdir=3) once total_pixels is reached");
 
+            finishGsWork(gs);
             bool pattern1Ok = true;
             for (uint32_t y = 0; y < kRrh; ++y) {
                 for (uint32_t x = 0; x < kRrw; ++x) {
@@ -3700,6 +3809,7 @@ void register_ps2_gs_tests() {
                      "second, correctly-sized T4HL transfer should copy exactly rrw*rrh texels");
             t.Equals(snap2.trxdir, 3u, "second T4HL transfer should also deactivate cleanly");
 
+            finishGsWork(gs);
             bool pattern2Ok = true;
             for (uint32_t y = 0; y < kRrh; ++y) {
                 for (uint32_t x = 0; x < kRrw; ++x) {

@@ -13,6 +13,11 @@
 
 namespace {
 constexpr uint32_t kVuUpperNop = 0x000002FFu;
+constexpr uint32_t kVuEndBit = 0x40000000u; // E bit of the upper word: the program ends after the next pair
+
+// The interpreter applies register results when an instruction issues and models their latency only as the stall of an
+// instruction that reads them (ps2_vu1_fast.h). The latency checks therefore add such a reader and look at when it ran.
+constexpr float kNotIssued = -99.0f;
 
 struct Vu1Fixture {
     PS2Memory mem;
@@ -162,6 +167,7 @@ void register_ps2_vu1_tests() {
             t.IsTrue(fx.initialize(), "VU1 fixture should initialize");
 
             writeVuInstructionPair(fx.code, 0u, 0u, makeVuUpper(0x28u, 0xAu, 2u, 1u, 3u)); // ADD.xz vf3, vf1, vf2
+            writeVuInstructionPair(fx.code, 8u, 0u, makeVuUpper(0x28u, 0x8u, 0u, 3u, 5u)); // ADD.x vf5, vf3, vf0
 
             VU1Interpreter vu1;
             vu1.state().vf[1][0] = 1.0f;
@@ -176,16 +182,19 @@ void register_ps2_vu1_tests() {
             vu1.state().vf[3][1] = -2.0f;
             vu1.state().vf[3][2] = -3.0f;
             vu1.state().vf[3][3] = -4.0f;
+            vu1.state().vf[5][0] = kNotIssued;
 
             vu1.execute(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 0u, 1u);
 
-            t.Equals(vu1.state().vf[3][0], -1.0f,
-                     "FMAC destination must remain hidden before its four-cycle writeback");
-            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 3u);
             t.Equals(vu1.state().vf[3][0], 11.0f, "ADD.x should write x");
             t.Equals(vu1.state().vf[3][1], -2.0f, "ADD.xz should preserve y");
             t.Equals(vu1.state().vf[3][2], 33.0f, "ADD.xz should write z");
             t.Equals(vu1.state().vf[3][3], -4.0f, "ADD.xz should preserve w");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 3u);
+            t.Equals(vu1.state().vf[5][0], kNotIssued,
+                     "a reader of the FMAC destination must wait for its four-cycle writeback");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
+            t.Equals(vu1.state().vf[5][0], 11.0f, "the reader should issue in the fifth cycle");
         });
 
         tc.Run("LOI commits the lower immediate after the upper instruction", [](TestCase& t) {
@@ -197,8 +206,10 @@ void register_ps2_vu1_tests() {
             std::memcpy(&lowerImmediate, &newI, sizeof(newI));
             const uint32_t upperAddiWithIBit = makeVuUpper(0x22u, 0xFu, 0u, 1u, 2u) | 0x80000000u; // ADDi.xyzw vf2, vf1
             writeVuInstructionPair(fx.code, 0u, lowerImmediate, upperAddiWithIBit);
+            writeVuInstructionPair(fx.code, 8u, 0u, makeVuUpper(0x28u, 0x8u, 0u, 2u, 5u)); // ADD.x vf5, vf2, vf0
 
             VU1Interpreter vu1;
+            vu1.state().vf[5][0] = kNotIssued;
             vu1.state().i = 2.0f;
             vu1.state().vf[1][0] = 1.0f;
             vu1.state().vf[1][1] = 2.0f;
@@ -207,13 +218,15 @@ void register_ps2_vu1_tests() {
 
             vu1.execute(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 0u, 1u);
 
-            t.Equals(vu1.state().vf[2][0], 0.0f, "ADDi result should remain in the FMAC pipeline");
             t.Equals(vu1.state().i, 7.0f, "LOI should become visible after the upper from the same pair");
-            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 3u);
             t.Equals(vu1.state().vf[2][0], 3.0f, "ADDi should use old I for x");
             t.Equals(vu1.state().vf[2][1], 4.0f, "ADDi should use old I for y");
             t.Equals(vu1.state().vf[2][2], 5.0f, "ADDi should use old I for z");
             t.Equals(vu1.state().vf[2][3], 6.0f, "ADDi should use old I for w");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 3u);
+            t.Equals(vu1.state().vf[5][0], kNotIssued, "a reader of the ADDi result should wait in the FMAC pipeline");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
+            t.Equals(vu1.state().vf[5][0], 3.0f, "the reader should issue in the fifth cycle");
             t.Equals(vu1.state().i, 7.0f, "LOI should commit lower immediate into I after upper execution");
         });
 
@@ -265,8 +278,9 @@ void register_ps2_vu1_tests() {
             const float destQw[4] = {-1.0f, -2.0f, -3.0f, -4.0f};
             writeVuQword(fx.data, 3u, sourceQw);
             writeVuQword(fx.data, 5u, destQw);
-            writeVuInstructionPair(fx.code, 0u, makeVuLq(0x5u, 4u, 1u, 1), kVuUpperNop); // LQ.yw vf4, 1(vi1)
-            writeVuInstructionPair(fx.code, 8u, makeVuSq(0xAu, 4u, 2u, 1), kVuUpperNop); // SQ.xz vf4, 1(vi2)
+            writeVuInstructionPair(fx.code, 0u, makeVuLq(0x5u, 4u, 1u, 1), kVuUpperNop);    // LQ.yw vf4, 1(vi1)
+            writeVuInstructionPair(fx.code, 8u, makeVuSq(0xAu, 4u, 2u, 1), kVuUpperNop);    // SQ.xz vf4, 1(vi2)
+            writeVuInstructionPair(fx.code, 16u, 0u, makeVuUpper(0x28u, 0x4u, 0u, 4u, 5u)); // ADD.y vf5, vf4, vf0
 
             VU1Interpreter vu1;
             vu1.state().vi[1] = 2;
@@ -275,11 +289,10 @@ void register_ps2_vu1_tests() {
             vu1.state().vf[4][1] = 200.0f;
             vu1.state().vf[4][2] = 300.0f;
             vu1.state().vf[4][3] = 400.0f;
+            vu1.state().vf[5][1] = kNotIssued;
 
-            vu1.execute(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 0u, 3u);
+            vu1.execute(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 0u, 2u);
 
-            t.Equals(vu1.state().vf[4][1], 200.0f, "LQ result should remain hidden before its fourth cycle");
-            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
             t.Equals(vu1.state().vf[4][0], 100.0f, "LQ.yw should preserve x");
             t.Equals(vu1.state().vf[4][1], 20.0f, "LQ.yw should load y");
             t.Equals(vu1.state().vf[4][2], 300.0f, "LQ.yw should preserve z");
@@ -291,8 +304,12 @@ void register_ps2_vu1_tests() {
             t.Equals(stored[1], -2.0f, "SQ.xz should preserve y");
             t.Equals(stored[2], 300.0f, "SQ.xz should store z");
             t.Equals(stored[3], -4.0f, "SQ.xz should preserve w");
-            t.Equals(vu1.state().cycles, static_cast<uint64_t>(4u),
-                     "disjoint LQ/SQ lanes should issue without delaying LQ writeback");
+            t.Equals(vu1.state().cycles, static_cast<uint64_t>(2u), "disjoint LQ/SQ lanes should issue back to back");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 2u);
+            t.Equals(vu1.state().vf[5][1], kNotIssued, "a reader of the LQ result should wait for its writeback");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
+            t.Equals(vu1.state().vf[5][1], 20.0f, "the reader should issue in the fifth cycle, undelayed by the SQ");
+            t.Equals(vu1.state().cycles, static_cast<uint64_t>(5u), "the LQ stall should consume VU cycles");
         });
 
         tc.Run("integer lower ops keep VI0 hardwired to zero", [](TestCase& t) {
@@ -391,9 +408,11 @@ void register_ps2_vu1_tests() {
             writeVuQword(fx.data, 5u, loaded);
             writeVuInstructionPair(fx.code, 0u, makeVuLowerSpecial(0x34u, 1u, 1u, 0u, 0xFu),
                                    makeVuUpper(0x28u, 0x8u, 3u, 2u, 1u));
+            writeVuInstructionPair(fx.code, 8u, 0u, makeVuUpper(0x28u, 0x8u, 0u, 1u, 5u)); // ADD.x vf5, vf1, vf0
 
             VU1Interpreter vu1;
             vu1.state().vi[1] = 5;
+            vu1.state().vf[5][0] = kNotIssued;
             vu1.state().vf[1][0] = 1.0f;
             vu1.state().vf[1][1] = 2.0f;
             vu1.state().vf[1][2] = 3.0f;
@@ -403,14 +422,16 @@ void register_ps2_vu1_tests() {
 
             vu1.execute(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 0u, 1u);
 
-            t.Equals(vu1.state().vf[1][0], 1.0f, "upper write should remain pending until the FMAC writeback cycle");
             t.Equals(vu1.state().vi[1], 6, "LQI post-increment should commit after one cycle");
-            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 3u);
             t.Equals(vu1.state().vf[1][0], 110.0f, "upper x should be written");
             t.Equals(vu1.state().vf[1][1], 2.0f, "discarded lower must not leak y into the upper result");
             t.Equals(vu1.state().vf[1][2], 3.0f, "discarded lower must not leak z into the upper result");
             t.Equals(vu1.state().vf[1][3], 4.0f, "discarded lower must not leak w into the upper result");
             t.Equals(vu1.state().vi[1], 6, "LQI post-increment must survive suppression of its colliding VF write");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 3u);
+            t.Equals(vu1.state().vf[5][0], kNotIssued, "a reader of the upper result should wait for its writeback");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
+            t.Equals(vu1.state().vf[5][0], 110.0f, "the reader should issue in the fifth cycle");
         });
 
         tc.Run("upper and lower both read the pre-pair VF state", [](TestCase& t) {
@@ -437,17 +458,27 @@ void register_ps2_vu1_tests() {
 
             writeVuInstructionPair(fx.code, 0u, 0u, makeVuUpper(0x28u, 0x8u, 2u, 1u, 3u));
             writeVuInstructionPair(fx.code, 8u, 0u, makeVuUpper(0x28u, 0x8u, 2u, 3u, 4u));
+            writeVuInstructionPair(fx.code, 16u, 0u, makeVuUpper(0x28u, 0x8u, 0u, 4u, 5u)); // ADD.x vf5, vf4, vf0
 
             VU1Interpreter vu1;
             vu1.state().vf[1][0] = 1.0f;
             vu1.state().vf[2][0] = 2.0f;
-            vu1.execute(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 0u, 5u);
+            vu1.state().vf[4][0] = kNotIssued;
+            vu1.state().vf[5][0] = kNotIssued;
+            vu1.execute(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 0u, 4u);
 
-            t.Equals(vu1.state().vf[4][0], 0.0f, "the dependent result should remain pending until its own writeback");
+            t.Equals(vu1.state().vf[4][0], kNotIssued,
+                     "the dependent ADD should stall until the x lane is written back");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
+            t.Equals(vu1.state().vf[4][0], 5.0f, "the dependent ADD should issue in the fifth cycle");
             vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 3u);
             t.Equals(vu1.state().vf[4][0], 5.0f, "dependent ADD should consume the completed x lane");
             t.Equals(vu1.state().cycles, static_cast<uint64_t>(8u),
                      "dependency stall and the dependent FMAC writeback must both consume cycles");
+            t.Equals(vu1.state().vf[5][0], kNotIssued,
+                     "the dependent result should be pending until its own writeback");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
+            t.Equals(vu1.state().vf[5][0], 5.0f, "its reader should issue in the ninth cycle");
         });
 
         tc.Run("ACC forwarding feeds the next upper instruction without a dependency stall", [](TestCase& t) {
@@ -565,20 +596,27 @@ void register_ps2_vu1_tests() {
             writeVuInstructionPair(fx.code, 16u, makeVuLowerSpecial(0x42u, 2u, 0u, 0u, 0x8u),
                                    kVuUpperNop); // RINIT R, vf2.x
             writeVuInstructionPair(fx.code, 24u, makeVuLowerSpecial(0x40u, 0u, 3u, 0u, 0x8u),
-                                   kVuUpperNop); // RNEXT.x vf3
+                                   kVuUpperNop);                                            // RNEXT.x vf3
+            writeVuInstructionPair(fx.code, 32u, 0u, makeVuUpper(0x28u, 0x8u, 0u, 3u, 5u)); // ADD.x vf5, vf3, vf0
 
             VU1Interpreter vu1;
             vu1.state().vf[1][0] = 1.0f;
             vu1.state().vf[1][1] = 2.0f;
             vu1.state().vf[1][2] = 3.0f;
             vu1.state().vf[2][0] = 1.5f;
-            vu1.execute(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 0u, 14u);
+            vu1.state().vf[3][0] = kNotIssued;
+            vu1.state().vf[5][0] = kNotIssued;
+            vu1.execute(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 0u, 13u);
+            t.Equals(vu1.state().vf[3][0], kNotIssued, "RNEXT should not issue before WAITP and RINIT are done");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
 
             t.Equals(vu1.state().p, 14.0f, "WAITP should expose ESADD after eleven cycles");
-            t.Equals(vu1.state().vf[3][0], 0.0f, "RNEXT vector result should respect FMAC writeback latency");
-            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 3u);
             t.IsTrue(vu1.state().vf[3][0] >= 1.0f && vu1.state().vf[3][0] < 2.0f && vu1.state().vf[3][0] != 1.5f,
                      "RNEXT should advance the 23-bit R LFSR and write a 1.x value");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 3u);
+            t.Equals(vu1.state().vf[5][0], kNotIssued, "a reader of the RNEXT result should wait for its writeback");
+            vu1.resume(fx.code, PS2_VU1_CODE_SIZE, fx.data, PS2_VU1_DATA_SIZE, fx.gs, &fx.mem, 0u, 0u, 1u);
+            t.Equals(vu1.state().vf[5][0], vu1.state().vf[3][0], "the reader should issue four cycles after RNEXT");
         });
 
         tc.Run("EFU resource observes throughput separately from P visibility", [](TestCase& t) {
@@ -827,13 +865,15 @@ void register_ps2_vu1_tests() {
 
             const uint32_t lower = makeVuLowerSpecial(0x6Cu, 1u);
             std::memcpy(vuCode + 0u, &lower, sizeof(lower));
-            const uint32_t upper = 0u;
+            const uint32_t upper = kVuEndBit;
             std::memcpy(vuCode + 4u, &upper, sizeof(upper));
 
             VU1Interpreter vu1;
             vu1.state().vi[1] = static_cast<int32_t>(kLastQw);
-            vu1.execute(vuCode, PS2_VU1_CODE_SIZE, vuData, PS2_VU1_DATA_SIZE, gs, &mem, 0u, 0u, 0u, 3u);
+            vu1.execute(vuCode, PS2_VU1_CODE_SIZE, vuData, PS2_VU1_DATA_SIZE, gs, &mem, 0u, 0u, 0u, 64u);
 
+            t.Equals(vu1.state().cycles, static_cast<uint64_t>(3u),
+                     "the program should end when its two-qword transfer has completed");
             t.Equals(captured.size(), static_cast<size_t>(1u), "XGKICK should emit one wrapped GIF packet");
             if (!captured.empty()) {
                 t.Equals(captured[0].size(), static_cast<size_t>(32u),
@@ -870,7 +910,7 @@ void register_ps2_vu1_tests() {
             std::memset(data, 0, 16u);
             std::memcpy(data, &imageTag, sizeof(imageTag));
             writeVuInstructionPair(code, 0u, makeVuLowerSpecial(0x6Cu, 1u), kVuUpperNop);
-            writeVuInstructionPair(code, 8u, makeVuSq(0xFu, 4u, 2u, 0), kVuUpperNop);
+            writeVuInstructionPair(code, 8u, makeVuSq(0xFu, 4u, 2u, 0), kVuUpperNop | kVuEndBit);
             writeVuInstructionPair(code, 16u, 0u, kVuUpperNop);
 
             VU1Interpreter vu1;
@@ -878,8 +918,10 @@ void register_ps2_vu1_tests() {
             vu1.state().vi[2] = 1;
             const float replacement[4] = {0.0f, 0.0f, 0.0f, 1.0f};
             std::memcpy(vu1.state().vf[4], replacement, sizeof(replacement));
-            vu1.execute(code, PS2_VU1_CODE_SIZE, data, PS2_VU1_DATA_SIZE, gs, &mem, 0u, 0u, 0u, 3u);
+            vu1.execute(code, PS2_VU1_CODE_SIZE, data, PS2_VU1_DATA_SIZE, gs, &mem, 0u, 0u, 0u, 64u);
 
+            t.Equals(vu1.state().cycles, static_cast<uint64_t>(3u),
+                     "the transfer should run beside the store and its delay slot");
             t.Equals(captured.size(), static_cast<size_t>(1u),
                      "PATH1 should finish after consuming the updated payload");
             if (!captured.empty()) {
@@ -912,13 +954,13 @@ void register_ps2_vu1_tests() {
             std::memset(data + 48u, 0x22, 16u);
             writeVuInstructionPair(code, 0u, makeVuLowerSpecial(0x6Cu, 1u), kVuUpperNop);
             writeVuInstructionPair(code, 8u, makeVuLowerSpecial(0x6Cu, 2u), kVuUpperNop);
-            writeVuInstructionPair(code, 16u, 0u, kVuUpperNop);
+            writeVuInstructionPair(code, 16u, 0u, kVuUpperNop | kVuEndBit);
             writeVuInstructionPair(code, 24u, 0u, kVuUpperNop);
 
             VU1Interpreter vu1;
             vu1.state().vi[1] = 0;
             vu1.state().vi[2] = 2;
-            vu1.execute(code, PS2_VU1_CODE_SIZE, data, PS2_VU1_DATA_SIZE, gs, &mem, 0u, 0u, 0u, 6u);
+            vu1.execute(code, PS2_VU1_CODE_SIZE, data, PS2_VU1_DATA_SIZE, gs, &mem, 0u, 0u, 0u, 64u);
 
             t.Equals(captured.size(), static_cast<size_t>(2u), "both PATH1 transfers should complete in issue order");
             if (captured.size() == 2u) {
@@ -951,7 +993,7 @@ void register_ps2_vu1_tests() {
             std::memcpy(data, &imageTag, sizeof(imageTag));
             writeVuInstructionPair(code, 0u, 0u, makeVuUpper(0x28u, 0xFu, 3u, 2u, 4u));
             writeVuInstructionPair(code, 8u, makeVuSq(0xFu, 4u, 2u, 0), kVuUpperNop);
-            writeVuInstructionPair(code, 16u, makeVuLowerSpecial(0x6Cu, 1u), kVuUpperNop);
+            writeVuInstructionPair(code, 16u, makeVuLowerSpecial(0x6Cu, 1u), kVuUpperNop | kVuEndBit);
 
             VU1Interpreter vu1;
             vu1.state().vi[1] = 0;
@@ -961,8 +1003,10 @@ void register_ps2_vu1_tests() {
             std::memcpy(vu1.state().vf[2], a, sizeof(a));
             std::memcpy(vu1.state().vf[3], b, sizeof(b));
 
-            vu1.execute(code, PS2_VU1_CODE_SIZE, data, PS2_VU1_DATA_SIZE, gs, &mem, 0u, 0u, 0u, 10u);
+            vu1.execute(code, PS2_VU1_CODE_SIZE, data, PS2_VU1_DATA_SIZE, gs, &mem, 0u, 0u, 0u, 64u);
 
+            t.Equals(vu1.state().cycles, static_cast<uint64_t>(8u),
+                     "the store should wait for the ADD and the program for its transfer");
             t.Equals(captured.size(), static_cast<size_t>(1u),
                      "the synthetic scene should emit exactly one PATH1 packet");
             if (!captured.empty()) {
@@ -999,7 +1043,7 @@ void register_ps2_vu1_tests() {
 
             const uint32_t lower = makeVuLowerSpecial(0x6Cu, 0u);
             std::memcpy(vuCode + 0u, &lower, sizeof(lower));
-            const uint32_t upper = 0u;
+            const uint32_t upper = kVuEndBit;
             std::memcpy(vuCode + 4u, &upper, sizeof(upper));
 
             const uint64_t gifTag = makeGifTag(1u, GIF_FMT_IMAGE, 0u, true);
@@ -1012,12 +1056,15 @@ void register_ps2_vu1_tests() {
 
             VU1Interpreter vu1;
             mem.setVu1MscalCallback([&](uint32_t startPC, uint32_t top, uint32_t itop) {
-                vu1.execute(vuCode, PS2_VU1_CODE_SIZE, vuData, PS2_VU1_DATA_SIZE, gs, &mem, startPC, top, itop, 3u);
+                vu1.execute(vuCode, PS2_VU1_CODE_SIZE, vuData, PS2_VU1_DATA_SIZE, gs, &mem, startPC, top, itop, 64u);
             });
 
             const uint32_t mscalCmd = makeVifCmd(0x14u, 0u, 0u);
             mem.processVIF1Data(reinterpret_cast<const uint8_t*>(&mscalCmd), sizeof(mscalCmd));
 
+            t.Equals(vu1.state().cycles, static_cast<uint64_t>(3u),
+                     "the program should end when its two-qword transfer has completed");
+            (void)gs.ReadVram(GS_PSM_CT32, 0u, 1u, 0u, 0u); // finishes queued GS work before the raw VRAM read
             const uint8_t* vramOut = mem.getGSVRAM();
             bool imageOk = true;
             for (uint32_t x = 0; x < 4u && imageOk; ++x) {

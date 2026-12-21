@@ -1,6 +1,7 @@
 #include "MiniTest.h"
 #include "runtime/ps2_memory.h"
 #include "runtime/gs/gs_frontend.h"
+#include "runtime/ps2_vu1_async.h"
 #include "runtime/gs/ps2_gs_psmct32.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
@@ -8,8 +9,10 @@
 #include "Stubs/GS.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -123,6 +126,18 @@ void appendPackedXyzf2(std::vector<uint8_t>& packet, uint32_t x, uint32_t y, uin
 void appendPackedUv(std::vector<uint8_t>& packet, uint32_t u, uint32_t v) {
     appendU64(packet, static_cast<uint64_t>(u & 0x3FFFu) | (static_cast<uint64_t>(v & 0x3FFFu) << 32u));
     appendU64(packet, 0u);
+}
+
+// Hands the queued DMA transfers on and waits for them. VIF1 and GIF packets are copied into jobs for the VU1 worker
+// thread, so what they did can only be looked at, and what their callbacks refer to can only go away, after this.
+void runPendingTransfers(PS2Memory& mem) {
+    mem.processPendingTransfers();
+    vu1async::sync();
+}
+
+// Sprites and triangles are queued until something needs their pixels; a read through the GS draws them all.
+void finishGsWork(GS& gs) {
+    (void)gs.ReadVram(GS_PSM_CT32, 0u, 1u, 0u, 0u);
 }
 
 } // namespace
@@ -869,6 +884,8 @@ void register_ps2_memory_tests() {
             mem.processVIF1Data(reinterpret_cast<const uint8_t*>(&clearMask), sizeof(clearMask));
 
             t.Equals(captured.size(), static_cast<size_t>(2u), "unmask should flush queued PATH3 packets");
+            if (captured.size() != 2u)
+                return;
             bool firstOk = true;
             bool secondOk = true;
             for (uint32_t i = 0; i < 16u; ++i) {
@@ -898,6 +915,8 @@ void register_ps2_memory_tests() {
             arbiter.drain();
 
             t.Equals(order.size(), static_cast<size_t>(3u), "all queued packets should be drained");
+            if (order.size() != 3u)
+                return;
             t.Equals(order[0], static_cast<uint8_t>(0x11u), "PATH1 should be drained first");
             t.Equals(order[1], static_cast<uint8_t>(0x22u), "PATH2 should be drained second");
             t.Equals(order[2], static_cast<uint8_t>(0x33u), "PATH3 should be drained third");
@@ -927,6 +946,8 @@ void register_ps2_memory_tests() {
             mem.processVIF1Data(vifPacket.data(), static_cast<uint32_t>(vifPacket.size()));
 
             t.Equals(firstBytes.size(), static_cast<size_t>(2u), "PATH3 and DIRECTHL packets should both drain");
+            if (firstBytes.size() != 2u)
+                return;
             t.Equals(firstBytes[0], static_cast<uint8_t>(0xAAu),
                      "DIRECTHL should not preempt queued PATH3 IMAGE packet");
             t.Equals(firstBytes[1], static_cast<uint8_t>(0xD2u),
@@ -956,9 +977,11 @@ void register_ps2_memory_tests() {
 
             t.Equals(mem.dmaStartCount(), 1ull, "starting GIF DMA should increment dmaStartCount");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(captured.size(), static_cast<size_t>(1u), "GIF DMA should emit one packet");
+            if (captured.empty())
+                return;
             t.Equals(captured[0].size(), static_cast<size_t>(kQwc * 16u), "GIF packet size should match QWC");
 
             bool contentOk = true;
@@ -997,9 +1020,11 @@ void register_ps2_memory_tests() {
             t.IsTrue(mem.writeIORegister(kGifCh + 0x20u, kQwc), "write QWC should succeed");
             t.IsTrue(mem.writeIORegister(kGifCh + 0x00u, 0x100u), "write CHCR STR should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(captured.size(), static_cast<size_t>(1u), "scratchpad GIF DMA should emit one packet");
+            if (captured.empty())
+                return;
             t.Equals(captured[0].size(), static_cast<size_t>(16u), "scratchpad GIF DMA packet should be 16 bytes");
             bool contentOk = true;
             for (uint32_t i = 0; i < 16u; ++i) {
@@ -1034,9 +1059,11 @@ void register_ps2_memory_tests() {
             t.IsTrue(mem.writeIORegister(kGifCh + 0x30u, kTagAlias), "write TADR scratchpad alias should succeed");
             t.IsTrue(mem.writeIORegister(kGifCh + 0x00u, 0x104u), "write CHCR STR|CHAIN should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(captured.size(), static_cast<size_t>(1u), "scratchpad alias chain should emit one packet");
+            if (captured.empty())
+                return;
             t.Equals(captured[0].size(), static_cast<size_t>(16u), "scratchpad alias chain should emit one qword");
 
             bool contentOk = true;
@@ -1218,7 +1245,7 @@ void register_ps2_memory_tests() {
             t.IsTrue(mem.writeIORegister(kGifCh + 0x30u, kChain), "write GIF TADR should succeed");
             t.IsTrue(mem.writeIORegister(kGifCh + 0x00u, 0x104u), "write GIF CHCR STR|CHAIN should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             constexpr uint32_t kCt32PayloadOffset = 5u * 16u + 16u + kT4Bytes + 5u * 16u + 16u;
             t.IsTrue(capturedGifPacket.size() >= kCt32PayloadOffset + kCt32Bytes,
@@ -1232,6 +1259,7 @@ void register_ps2_memory_tests() {
             }
             t.IsTrue(ct32PayloadOk, "flattened GIF chain should preserve CT32 REF bytes after the T4 REF payload");
 
+            finishGsWork(gs);
             const uint32_t row1Off = GSPSMCT32::addrPSMCT32(kCt32Dbp, 1u, 0u, 1u);
             uint32_t actualRow1X0 = 0u;
             uint32_t expectedRow1X0 = 0u;
@@ -1280,11 +1308,13 @@ void register_ps2_memory_tests() {
 
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x10u, kSrc), "write VIF1 MADR should succeed");
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x20u, kQwc), "write VIF1 QWC should succeed");
-            t.IsTrue(mem.writeIORegister(kVif1Ch + 0x00u, 0x100u), "write VIF1 CHCR STR should succeed");
+            t.IsTrue(mem.writeIORegister(kVif1Ch + 0x00u, 0x101u), "write VIF1 CHCR STR should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(captured.size(), static_cast<size_t>(1u), "VIF1 DIRECT should emit one GIF packet");
+            if (captured.empty())
+                return;
             t.Equals(captured[0].size(), static_cast<size_t>(16u), "VIF1 DIRECT packet should be 1 QW");
             bool contentOk = true;
             for (uint32_t i = 0; i < 16u; ++i) {
@@ -1326,9 +1356,11 @@ void register_ps2_memory_tests() {
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x30u, kTag), "write VIF1 TADR should succeed");
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x00u, 0x144u), "write VIF1 CHCR STR|CHAIN|TTE should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(captured.size(), static_cast<size_t>(1u), "compact VIF1 chain should emit one GIF packet");
+            if (captured.empty())
+                return;
             t.Equals(captured[0].size(), static_cast<size_t>(16u), "compact VIF1 DIRECT packet should be 1 QW");
 
             bool payloadOk = true;
@@ -1362,7 +1394,7 @@ void register_ps2_memory_tests() {
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x30u, kTag), "write VIF1 TADR should succeed");
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x00u, 0x144u), "write VIF1 CHCR STR|CHAIN|TTE should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(mem.vif1_regs.itops, 0x44u, "qwc-zero compact VIF1 chain should still process high-half VIFcodes");
             t.IsTrue((mem.readIORegister(kVif1Ch + 0x00u) & 0x100u) == 0u,
@@ -1397,7 +1429,7 @@ void register_ps2_memory_tests() {
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x30u, kTag0), "write VIF1 TADR should succeed");
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x00u, 0x144u), "write VIF1 CHCR STR|CHAIN|TTE should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(captured.size(), static_cast<size_t>(1u), "REF tag high-half DIRECT should emit one GIF packet");
             if (!captured.empty()) {
@@ -1431,7 +1463,7 @@ void register_ps2_memory_tests() {
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x00u, 0x104u),
                      "write VIF1 CHCR STR|CHAIN without TTE should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(mem.vif1_regs.itops, 0u, "tag high-half VIFcodes must stay hidden when CHCR.TTE is clear");
         });
@@ -1486,9 +1518,11 @@ void register_ps2_memory_tests() {
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x30u, kBaseAddr), "write VIF1 TADR should succeed");
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x00u, 0x144u), "write VIF1 CHCR STR|CHAIN|TTE should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(captured.size(), static_cast<size_t>(1u), "live VIF1 packet should emit one GIF packet");
+            if (captured.empty())
+                return;
             t.Equals(captured[0].size(), static_cast<size_t>(16u), "live VIF1 packet should emit one qword");
 
             bool payloadOk = true;
@@ -1517,7 +1551,7 @@ void register_ps2_memory_tests() {
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x30u, kTag0), "write VIF1 TADR should succeed");
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x00u, 0x185u), "write VIF1 CHCR chain start should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             const uint32_t chcr = mem.readIORegister(kVif1Ch + 0x00u);
             t.Equals(chcr & 0x100u, 0u, "VIF1 STR should clear after DMA chain drain");
@@ -1554,9 +1588,11 @@ void register_ps2_memory_tests() {
             // STR + CHAIN mode (MOD=1)
             t.IsTrue(mem.writeIORegister(kGifCh + 0x00u, 0x104u), "write CHCR should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(captured.size(), static_cast<size_t>(1u), "chain CALL should emit one packet");
+            if (captured.empty())
+                return;
             t.Equals(captured[0].size(), static_cast<size_t>(32u), "CALL+END should emit two qwords");
 
             bool firstQwOk = true;
@@ -1602,9 +1638,11 @@ void register_ps2_memory_tests() {
             t.IsTrue(mem.writeIORegister(kGifCh + 0x30u, kTagCall), "write TADR should succeed");
             t.IsTrue(mem.writeIORegister(kGifCh + 0x00u, 0x104u), "write CHCR should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(captured.size(), static_cast<size_t>(1u), "CALL/RET chain should emit one packet");
+            if (captured.empty())
+                return;
             t.Equals(captured[0].size(), static_cast<size_t>(48u), "CALL+RET+END should emit three qwords");
 
             bool q0 = true;
@@ -1649,7 +1687,7 @@ void register_ps2_memory_tests() {
                     return false;
                 if (!mem.writeIORegister(kGifCh + 0x00u, chcrValue))
                     return false;
-                mem.processPendingTransfers();
+                runPendingTransfers(mem);
                 if (captured.empty())
                     return false;
                 packetOut = captured[0];
@@ -1696,7 +1734,7 @@ void register_ps2_memory_tests() {
             t.IsTrue((mem.readIORegister(kDStat) & kGifStatusBit) == 0u,
                      "D_STAT status should not set before transfer drain");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             const uint32_t dstatAfter = mem.readIORegister(kDStat);
             t.IsTrue((dstatAfter & kGifStatusBit) != 0u,
@@ -1730,14 +1768,14 @@ void register_ps2_memory_tests() {
             t.IsTrue(mem.writeIORegister(kGifCh + 0x10u, kSrc), "write MADR should succeed");
             t.IsTrue(mem.writeIORegister(kGifCh + 0x20u, 1u), "write QWC should succeed");
             t.IsTrue(mem.writeIORegister(kGifCh + 0x00u, 0x100u), "write CHCR STR should succeed");
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(captured.size(), static_cast<size_t>(0u), "DMAE=0 should prevent GIF DMA transfer");
             t.Equals(mem.dmaStartCount(), 0ull, "DMAE=0 should not increment dmaStartCount");
 
             t.IsTrue(mem.writeIORegister(kDctrl, 1u), "setting D_CTRL.DMAE should succeed");
             t.IsTrue(mem.writeIORegister(kGifCh + 0x00u, 0x100u), "restarting GIF DMA should succeed");
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
             t.Equals(captured.size(), static_cast<size_t>(1u), "DMAE=1 should allow GIF DMA transfer");
             if (!captured.empty()) {
@@ -1865,11 +1903,41 @@ void register_ps2_memory_tests() {
             setRegU32(ctx, 4, 1u); // sceDmaGetChan(1) / VIF1
             setRegU32(ctx, 5, kTag);
             ps2_stubs::sceDmaSend(rdram, &ctx, &runtime);
+            vu1async::sync();
 
             t.Equals(static_cast<int32_t>(::getRegU32(&ctx, 2)), 0, "sceDmaSend should accept the VIF1 chain");
             t.IsTrue((mem.readIORegister(kVif1Ch + 0x00u) & 0x40u) != 0u,
                      "sceDmaSend must preserve guest-configured CHCR.TTE");
             t.Equals(mem.vif1_regs.itops, 0x66u, "preserved TTE should deliver the tag high-half VIFcode");
+        });
+
+        tc.Run("VU1 worker takes jobs again after a runtime shut it down", [](TestCase& t) {
+            PS2Memory mem;
+            t.IsTrue(mem.initialize(), "PS2Memory initialize should succeed");
+
+            constexpr uint32_t kVif1Ch = 0x10009000u;
+            constexpr uint32_t kSrc = 0x00028600u;
+            const auto sendItop = [&](uint16_t value) {
+                const uint32_t itopCmd = makeVifCmd(0x04u, 0u, value);
+                std::memset(mem.getRDRAM() + kSrc, 0, 16u);
+                std::memcpy(mem.getRDRAM() + kSrc, &itopCmd, sizeof(itopCmd));
+                mem.writeIORegister(kVif1Ch + 0x10u, kSrc);
+                mem.writeIORegister(kVif1Ch + 0x20u, 1u);
+                mem.writeIORegister(kVif1Ch + 0x00u, 0x101u);
+                runPendingTransfers(mem);
+            };
+
+            sendItop(0x11u); // starts the worker
+            t.Equals(mem.vif1_regs.itops, 0x11u, "the worker should run the first job");
+            {
+                PS2Runtime runtime;
+            } // its destructor stops the worker
+
+            sendItop(0x22u); // starts it again
+            t.Equals(mem.vif1_regs.itops, 0x22u, "a restarted worker should run a job");
+            std::this_thread::sleep_for(std::chrono::milliseconds(20)); // long enough for a wrongly ending worker to go
+            sendItop(0x33u);
+            t.Equals(mem.vif1_regs.itops, 0x33u, "a restarted worker should stay for the next job");
         });
 
         tc.Run("VIF1 DMA DIRECT image packet reaches GS through arbiter", [](TestCase& t) {
@@ -1910,10 +1978,11 @@ void register_ps2_memory_tests() {
 
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x10u, kSrc), "write VIF1 MADR should succeed");
             t.IsTrue(mem.writeIORegister(kVif1Ch + 0x20u, kQwc), "write VIF1 QWC should succeed");
-            t.IsTrue(mem.writeIORegister(kVif1Ch + 0x00u, 0x100u), "write VIF1 CHCR STR should succeed");
+            t.IsTrue(mem.writeIORegister(kVif1Ch + 0x00u, 0x101u), "write VIF1 CHCR STR should succeed");
 
-            mem.processPendingTransfers();
+            runPendingTransfers(mem);
 
+            finishGsWork(gs);
             const uint8_t* vramOut = mem.getGSVRAM();
             bool imageOk = true;
             for (uint32_t x = 0; x < 4u && imageOk; ++x) {
@@ -1955,6 +2024,7 @@ void register_ps2_memory_tests() {
 
             mem.processVIF1Data(packet.data(), static_cast<uint32_t>(packet.size()));
 
+            finishGsWork(gs);
             const uint8_t* vramOut = mem.getGSVRAM();
             bool imageOk = true;
             for (uint32_t x = 0; x < 4u && imageOk; ++x) {
@@ -1997,6 +2067,7 @@ void register_ps2_memory_tests() {
 
             mem.processVIF1Data(packet.data(), static_cast<uint32_t>(packet.size()));
 
+            finishGsWork(gs);
             const uint8_t* vramOut = mem.getGSVRAM();
             bool imageOk = true;
             for (uint32_t x = 0; x < 4u && imageOk; ++x) {
