@@ -11,6 +11,7 @@
 #include "ServerSetup.h"
 #include "net/CoopCharacters.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -879,6 +880,42 @@ void firstTimeSetup() {
     fs::remove_all(dir, ec);
 }
 
+// Names from a map pack reach the log without control sequences; a saved server.ini keeps its mode (POSIX).
+void hostileMapText() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "drakan_server_hostile_maps_test";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    std::ofstream(dir / "evil.ini")
+        << "[arena evil]\nname = Evil\x1b[31m\x07\nlevel = L\nspawn = 0 0 0\nspawn = 1 0 0\n"
+           "[arena odd]\nname = Odd\nbad\x1b[2Jkey = 1\n";
+    LiveRig rig;
+    rig.host.setConfigPath((dir / "server.ini").string());
+    rig.host.postSettings({{"maps", (dir / "evil.ini").string()}, {"auto-start", "0"}}, false, true);
+    rig.run(50);
+    rig.host.post("maps");
+    rig.run(50);
+    const auto lines = rig.host.logSince(0);
+    CHECK(std::any_of(lines.begin(), lines.end(),
+                      [](const LogLine& l) { return l.text.find("Evil[31m") != std::string::npos; }));
+    CHECK(std::none_of(lines.begin(), lines.end(), [](const LogLine& l) { return isControlText(l.text); }));
+
+    const fs::path ini = dir / "saved.ini";
+    rig.host.post("save " + ini.string());
+    rig.run(50);
+    CHECK(fs::exists(ini) && !fs::exists(dir / "saved.ini.saving"));
+#ifndef _WIN32
+    const auto mode = [&] { return fs::status(ini).permissions(); };
+    CHECK(mode() == (fs::perms::owner_read | fs::perms::owner_write));
+    fs::permissions(ini, fs::perms::group_read, fs::perm_options::add);
+    rig.host.post("save " + ini.string());
+    rig.run(50);
+    CHECK(mode() == (fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read));
+#endif
+    fs::remove_all(dir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -893,6 +930,7 @@ int main() {
     liveCommands();
     matchControl();
     firstTimeSetup();
+    hostileMapText();
     std::puts("server_host_test: ok");
     return 0;
 }

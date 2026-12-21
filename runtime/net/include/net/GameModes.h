@@ -68,6 +68,8 @@ struct ModeDef {
     uint8_t teamCount() const { return !teamBase ? 0 : teams >= 2 ? teams : 2; }
 };
 
+inline constexpr size_t kMaxModes = 256; // see kMaxArenas (ArenaMaps.h)
+
 class ModeCatalog {
 public:
     // Parses the [mode <id>] sections of `text` (other sections are skipped); an existing id is replaced. Errors are

@@ -119,6 +119,12 @@ struct ArenaDef {
     bool supportsOotfRules(OotfArenaRules rules) const;
 };
 
+// Limits of both catalogs (this one and ModeCatalog): map packs come from strangers, and a server lists every mode
+// that fits every arena, so a small file of tiny sections could otherwise use up its memory.
+inline constexpr size_t kMaxArenas = 256;
+inline constexpr size_t kMaxCatalogDescription = 1024;
+inline constexpr size_t kMaxCatalogErrors = 100; // later problems are dropped without a message
+
 class ArenaCatalog {
 public:
     // Parses `text`; every valid arena is added (an existing id is replaced, so later sources win). Problems are

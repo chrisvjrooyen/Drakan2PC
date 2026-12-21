@@ -351,6 +351,7 @@ int main(int argc, char** argv) {
         return code;
     }
 
+    host.setPublishSnapshot(false);
     if (!host.startServer())
         return host.exitCode();
 

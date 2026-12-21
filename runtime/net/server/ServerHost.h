@@ -157,6 +157,8 @@ public:
     using Changes = std::vector<std::pair<std::string, std::string>>;
     void postSettings(Changes changes, bool save = false, bool start = false);
     HostSnapshot snapshot() const;
+    // Off for a server without a window: nobody reads the snapshot there, and each tick copies the whole catalogue.
+    void setPublishSnapshot(bool on) { publishSnapshot_ = on; }
     std::vector<LogLine> logSince(uint64_t afterSeq) const;
     void requestQuit() { quit_ = true; }
     bool quitRequested() const { return quit_; }
@@ -250,6 +252,7 @@ private:
 
     std::atomic<bool> quit_{false};
     std::atomic<bool> echo_{true};
+    std::atomic<bool> publishSnapshot_{true};
     int exitCode_ = 0;
 
     mutable std::mutex queueMutex_;

@@ -500,6 +500,21 @@ int main() {
         CHECK(rig.server->player(opponent.playerId())->health == 75);
         CHECK(rig.server->player(teammate.playerId())->health == (friendlyFire ? 75 : 100));
     }
+    { // a hostile pack of tiny sections stays bounded; replacing a known arena still works at the limit
+        std::string many;
+        for (int i = 0; i < 1000; ++i)
+            many += "[arena x" + std::to_string(i) + "]\nname = X\nlevel = L\nspawn = 0 0 0\nspawn = 1 0 0\n";
+        ArenaCatalog c;
+        std::vector<std::string> errs;
+        CHECK(c.add(many, "many", &errs) == kMaxArenas && c.arenas().size() == kMaxArenas);
+        CHECK(errs.size() == kMaxCatalogErrors);
+        CHECK(c.add("[arena x0]\nname = New\nlevel = L\nspawn = 0 0 0\nspawn = 1 0 0\n", "later") == 1);
+        CHECK(c.find("x0")->name == "New" && c.arenas().size() == kMaxArenas);
+        ArenaCatalog d;
+        CHECK(d.add("[arena y]\nname = Y\nlevel = L\nspawn = 0 0 0\nspawn = 1 0 0\ndescription = " +
+                        std::string(kMaxCatalogDescription + 1, 'a') + "\n",
+                    "long") == 0);
+    }
     std::puts("net_arena_test: ok");
     return 0;
 }

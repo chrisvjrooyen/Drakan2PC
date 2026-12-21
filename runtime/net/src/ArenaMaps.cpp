@@ -99,7 +99,7 @@ size_t ArenaCatalog::add(const std::string& text, const std::string& source, std
     bool open = false, bad = false, skipMode = false;
     int sectionLine = 0;
     const auto err = [&](int line, const std::string& msg) {
-        if (errors)
+        if (errors && errors->size() < kMaxCatalogErrors)
             errors->push_back(source + ":" + std::to_string(line) + ": " + msg);
     };
     const auto finish = [&]() {
@@ -119,6 +119,8 @@ size_t ArenaCatalog::add(const std::string& text, const std::string& source, std
             why = "needs at least 2 spawn points";
         else if (!cur.deathmatch && !cur.teamDeathmatch)
             why = "no supported mode";
+        else if (cur.description.size() > kMaxCatalogDescription)
+            why = "description longer than " + std::to_string(kMaxCatalogDescription) + " bytes";
         if (!why.empty()) {
             err(sectionLine, "arena '" + cur.id + "' dropped: " + why);
             return;
@@ -132,6 +134,10 @@ size_t ArenaCatalog::add(const std::string& text, const std::string& source, std
                 ++added;
                 return;
             }
+        if (arenas_.size() >= kMaxArenas) {
+            err(sectionLine, "arena '" + cur.id + "' dropped: more than " + std::to_string(kMaxArenas) + " arenas");
+            return;
+        }
         arenas_.push_back(cur);
         ++added;
     };

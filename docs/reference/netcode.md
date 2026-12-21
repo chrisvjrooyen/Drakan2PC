@@ -1738,7 +1738,11 @@ scope: an attacker on the path between a player and the server (see "Not protect
   folder scan reads only a pack's manifest (at most 64 KiB) through the zip central directory, never extracts, never
   follows a path from inside a zip, skips links and caps the count at 256 and every manifest field's length; a zip that
   names a member twice lists only the one that is read, and a `mod.json` nests at most 32 deep (a file of brackets
-  overflowed the stack before). The command file is refused above 64 KiB. Nothing
+  overflowed the stack before). A selected map pack can define at most
+  256 arenas and 256 modes, with descriptions of at most 1,024 bytes and 100 reported problems (a server lists every
+  mode that fits every arena, so a small file of tiny sections used up its memory before). Log lines lose control
+  characters, so a pack's names cannot send terminal sequences. On Linux `save` creates `server.ini` readable by its
+  owner only and keeps the mode of an existing file. The command file is refused above 64 KiB. Nothing
   received from the network runs a console command; console commands come only from the console, the window and the
   local command file.
 * A co-op save from the server (game side, `hle/SaveBundle.h`, `drakan_coop_saves.cpp`). It is untrusted data and

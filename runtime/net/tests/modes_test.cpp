@@ -109,6 +109,14 @@ int main() {
     bm.add(builtinArenaText(), "built-in", &errs);
     CHECK(errs.empty());
     CHECK(bm.find("instagib-lite"));
+    std::string many;
+    for (int i = 0; i < 1000; ++i)
+        many += "[mode x" + std::to_string(i) + "]\nname = X\n";
+    ModeCatalog limited;
+    errs.clear();
+    CHECK(limited.add(many, "many", &errs) == kMaxModes && limited.modes().size() == kMaxModes);
+    CHECK(errs.size() == kMaxCatalogErrors);
+    CHECK(limited.add("[mode x0]\nname = New\n", "later") == 1 && limited.find("x0")->name == "New");
     std::puts("net_modes_test ok");
     return 0;
 }

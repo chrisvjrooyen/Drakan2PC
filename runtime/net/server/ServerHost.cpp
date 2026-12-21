@@ -24,6 +24,7 @@
 #include <thread>
 
 #ifndef _WIN32
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -333,6 +334,7 @@ void ServerHost::log(LogLine::Kind kind, const std::string& text) {
     std::istringstream lines(body);
     std::string line;
     while (std::getline(lines, line)) {
+        line = cleanText(line); // names from a map pack must not send control sequences to the admin's terminal
         if (echo_ && kind != LogLine::Echo) {
             FILE* f = kind == LogLine::Error ? stderr : stdout;
             std::fputs(line.c_str(), f);
@@ -1112,6 +1114,8 @@ std::string ServerHost::nextMapName() const {
 }
 
 void ServerHost::updateSnapshot() {
+    if (!publishSnapshot_)
+        return;
     std::lock_guard<std::mutex> l(snapMutex_);
     HostSnapshot s;
     s.campaignLevels = catalog_.campaignLevels;
@@ -1857,6 +1861,23 @@ bool ServerHost::cmdSave(const std::vector<std::string>& a) {
     const std::filesystem::path p = common::pathFromUtf8(path);
     std::filesystem::path tmp = p;
     tmp += ".saving";
+#ifndef _WIN32
+    // The file can hold the password: a new one is for its owner only, and an existing one keeps the mode the admin
+    // gave it (the systemd setup needs a root owned file the service account can read).
+    {
+        struct stat old{};
+        const mode_t mode = ::stat(p.c_str(), &old) == 0 ? old.st_mode & 0777 : 0600;
+        ::unlink(tmp.c_str());
+        const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+        const bool ready = fd >= 0 && ::fchmod(fd, mode) == 0;
+        if (fd >= 0)
+            ::close(fd);
+        if (!ready) {
+            fail("cannot write " + common::utf8FromPath(tmp));
+            return false;
+        }
+    }
+#endif
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         out << text;

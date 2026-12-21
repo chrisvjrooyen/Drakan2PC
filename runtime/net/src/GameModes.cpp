@@ -56,7 +56,7 @@ size_t ModeCatalog::add(const std::string& text, const std::string& source, std:
     bool open = false, bad = false;
     int sectionLine = 0;
     const auto err = [&](int line, const std::string& msg) {
-        if (errors)
+        if (errors && errors->size() < kMaxCatalogErrors)
             errors->push_back(source + ":" + std::to_string(line) + ": " + msg);
     };
     const auto finish = [&]() {
@@ -72,6 +72,8 @@ size_t ModeCatalog::add(const std::string& text, const std::string& source, std:
             why = "name longer than 40 characters";
         else if (!cur.teamBase && cur.teams != 0)
             why = "teams needs base = tdm";
+        else if (cur.description.size() > kMaxCatalogDescription)
+            why = "description longer than " + std::to_string(kMaxCatalogDescription) + " bytes";
         if (!why.empty()) {
             err(sectionLine, "mode '" + cur.id + "' dropped: " + why);
             return;
@@ -85,6 +87,10 @@ size_t ModeCatalog::add(const std::string& text, const std::string& source, std:
                 ++added;
                 return;
             }
+        if (modes_.size() >= kMaxModes) {
+            err(sectionLine, "mode '" + cur.id + "' dropped: more than " + std::to_string(kMaxModes) + " modes");
+            return;
+        }
         modes_.push_back(cur);
         ++added;
     };
