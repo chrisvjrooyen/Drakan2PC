@@ -43,3 +43,22 @@ Found by reading the code, not measured in play; expect a small saving per busy 
 * `ps2x_tests`: codegen, interrupt, memory, vu1, gs, recompiler and expansion fail, case for case as on 7d794f48. The
   `memory` suite crashes after 8 cases on both, so its later DMA tests did not run. `sceGsSyncV` and
   `sceGsSyncVCallback` fail now and then on both.
+
+## Follow-up, same day
+
+The items above that are now closed:
+
+* **Crafted saves**: `drakan-formats` db565f6 stops at 16 MiB per entry and 64 MiB per save. It reads and rebuilds 75
+  real saves byte for byte (largest entry 46 KB, largest total 423 KB). Five copies of one `OotF 01 - Ruined Village`
+  save are refused by the index check, which this change did not touch; why is not known.
+* **vitest** 4.1.12 in both repositories; `npm audit` reports nothing. npm 11.3.0 cannot make this update (it stops with
+  `reading 'edgesOut'`): the lock files were made with npm 12.2.3, and `npm ci` of 11.3.0 installs them.
+* **Rust crates**: checked against the OSV database, not with `cargo-audit`. `serde_json`, `url` and `cookie` are
+  updated. Left: `glib` 0.18.5 (unsound iterator, Linux only, held back by Tauri's GTK 3) and the unmaintained `chrono`
+  and `proc-macro-error`.
+* **`ps2x_tests`**: 446 of 446 pass. The failing suites tested older behaviour (direct call macros, queued draws, empty
+  sprites, results applied at issue) or did not wait for the VU1 worker, which also caused the crash in `memory`.
+* **Runtime bug found by them**: a VU1 worker started again after `vu1async::shutdown()` quit once its queue was empty,
+  and the next `sync()` hung. The game makes one runtime, so players could not reach it.
+
+Still open: `PS2Memory::m_ioRegisters`, as above.
