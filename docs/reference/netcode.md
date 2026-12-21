@@ -147,7 +147,9 @@ says setup was never run). `profile-hash` takes `pal` / `usa` / `any` as well as
 | `mode` | `dm` (the shipped ini: `coop`) | `coop`, `dm`, `tdm` |
 | `teams` | 2 | Standard team deathmatch supports 2, 3 or 4 teams. Each needs a player slot on the server and the map. Custom modes supply their own team count. |
 | `level` | see below | co-op start level or deathmatch map |
-| `maps` (repeatable), `game-mode` | | extra `mp_maps.ini` files; a custom deathmatch mode (`[mode <id>]`) |
+| `maps` (repeatable) | | Extra INI files or explicitly selected ZIP or folder packs with `maps/*.ini`. Later definitions of the same id win. |
+| `arena-group` | `all` | Use all compatible maps or limit the rotation and vote to `air` (Dragon's Duel), `ground` or `master` (Dragon Master). |
+| `game-mode` | | A custom versus ruleset (`[mode <id>]`). Quick Frags uses `instagib-lite`. |
 | `frag-limit`, `time-limit`, `damage-scale`, `respawn-ms`, `max-hit-range` | 20, 600, 3, 3000, 900 | deathmatch rules |
 | `ready-start` | yes | start when every connected player is Ready (`ServerOptions::startWhenAllReady`) |
 | `auto-start`, `lobby-countdown` | 2, 5 s | also start once N players are connected (0 = never) |
@@ -165,14 +167,19 @@ says setup was never run). `profile-hash` takes `pal` / `usa` / `any` as well as
 **Co-op vs PvP.** `finalizeServerConfig` resolves the level once all settings are in:
 
 * `mode = coop`: the level must be a campaign level, named in full, by code (`1A`, `level 4b`, `8`) or by place
-  (`Surdana`, `northern tundra`; `net/CampaignLevels.h`, the same list as the game's `kDiscLevels`). Empty = `Level 1A -
+  (`Surdana`, `northern tundra`). Both the server and game use the 13 playable disc levels in
+  `common/DiscLevels.h`. Code `6` selects Valley of the Fallen. The unused Transition to Desert exit has no level file.
+  Empty = `Level 1A -
   Surdana`. A multiplayer map name and a `game-mode` are refused; an unknown name is kept with a note (a mod pack level
   every player must install). No arena, no rotation. The first player to join owns the creature world; when it leaves the
   longest-connected player takes over (see "Co-op mode"), so a dedicated co-op session survives any player leaving. The
   server keeps the exit route (`coopRoute_`) for late joiners.
 * `mode = dm | tdm`: a multiplayer map name or id gives the arena; empty = the first catalog map that fits the mode (or
-  the `game-mode`). A campaign level name (any spelling above) is played with its campaign stripped. The whole catalog is
-  the rotation ("Next map" and the map vote).
+  the `game-mode`). A campaign level name (any spelling above) is played with its campaign stripped when no group
+  or explicit rotation is selected. A group uses the imported `ootf_order` for automatic rotation. An explicit
+  `map-rotation` narrows and orders the group. The server checks team capacity, allowed modes and required objectives
+  before offering a map. Dragon Master requires the dragon pad and Soul Crystal. A smaller map limits the lobby
+  for that map. Later maps can use the configured player limit again.
 
 Before 2026-12-16 a server started without `--level` advertised an empty level, which every client refused ("Level files
 mismatch"), and a lobby could only start through `--auto-start` or the console (nobody had a Start button).
@@ -199,7 +206,7 @@ every server.ini key with its label, group, help, default and when a change appl
   players connected, re-checks every player's character, broadcasts the `MatchConfig` when a field the clients show
   changed (limits, name, slots, allowed characters) and checks the match end at once (a frag limit lowered below the
   leader ends the match). A password set during a match applies to the next Hello; players already in stay;
-* **next match**: `mode`, `teams`, `campaign`, `level`, `maps`, `game-mode`. `ServerHost` rebuilds the whole
+* **next match**: `mode`, `teams`, `arena-group`, `campaign`, `level`, `maps`, `game-mode`. `ServerHost` rebuilds the whole
   `DedicatedServerConfig` from the settings (`finalizeServerConfig`, so a level that does not fit the mode is refused
   before anything changes) and calls `MatchServer::applyOptions()` when the phase is Lobby: at once in the lobby, else
   when the results give way to it. The server also checks for pending settings before loading, since a zero-countdown
@@ -260,8 +267,9 @@ ImGui `drakan::imgui_dx11`, the Gelasio faces from `third_party/fonts`, Consolas
 phase, mode, level, players, uptime, Start / Stop, and the join addresses (`localAddresses()`: this PC's IPv4 addresses,
 private ranges first, or `bind`) with Copy. Tabs: **Players** (table, Kick with a confirmation and reason, message to
 everyone), **Match** (the picture of the running map, start (also with nobody), end, restart, next map, rematch, back to
-lobby; next match game type, co-op campaign and level / map picker filtered by what fits, with the picture, then `set
-campaign` / `mode <x> [level]`), **Maps** (the rotation: tick, order, picture and details of the selected map; posts
+lobby, next match game type, campaign or arena group, and compatible level or map). **Apply** submits those choices
+together through `ServerHost::postSettings` so the operator can change several interdependent settings at once.
+**Maps** (the rotation: tick, order, picture and details of the selected map; posts
 `rotation add|remove|move|clear`, `level`), **Co-op** (campaign picker, allowed characters as `characters
 allow|deny|all`, the server's co-op saves with `saves launch|fresh|rename|delete|import`), **Mods** (the packs of
 `mods-folder` with `mods require|optional`, `mods rescan`, Browse for the folder), **Settings** (every
@@ -346,13 +354,21 @@ bytes, no control characters). A server with `required-mods` (or a campaign pack
 `RejectReason::MissingMods` and the message "Missing mod packs: a, b"; the game shows it as the join error. The server
 list's mods text falls back to the required ids.
 
-**Campaigns.** `ModFolder.cpp` scans `mods-folder` (at most 256 zips or folders, links skipped) and reads each pack's
-`mod.toml` / `mod.json` only, through `hle::mods::openArchive` (zip central directory) when it is at most 64 KiB; it never
-extracts or opens another entry. A pack with `campaign = "<id>"` is a co-op campaign: `campaign` picks it, `level` then
+**Map packs.** A path explicitly selected with `maps` or `--maps` can point to an INI file or to a ZIP or unpacked
+mod pack. `readMapPack` reads the manifest and direct `maps/*.ini` entries in place. The limits per pack are 256
+map files, 1 MiB each and 8 MiB total. Every selected pack id is required for versus joins, including on
+the built-in maps, so players have the rest of the rotation. Plain INI files have no pack id. The server's normal
+mods folder scan never opts a pack into the arena catalog.
+
+**Campaigns.** `ModFolder.cpp` scans `mods-folder` (at most 256 zips or folders, links skipped) and reads only each
+pack's `mod.toml` / `mod.json` through `hle::mods::openArchive` when it is at most 64 KiB.
+A pack with `campaign = "<id>"` is a co-op campaign. `campaign` picks it, `level` then
 names one of its levels (default its `campaign_start`), and its pack id joins the required packs. The id goes out in
 `MatchConfigData::campaign` (v18, at most 32 bytes); a co-op client switches its game card to that campaign before the
 New Game (`drakan_netplay` `takeLaunchRequest`, `drakan_game::select`), and refuses with a launch error when it is not
-installed.
+installed. A player-hosted co-op game advertises the selected campaign and requires its pack too. The converted
+Order of the Flame pack also contains arenas. The co-op lists omit the converter's `(air)`, `(ground)` and
+`(mod)` entries.
 
 **Co-op saves on the server** (`server-saves`, `SaveStore.{h,cpp}`). `MsgType::SaveChunk` (33) carries a save in slices
 of at most 1,024 bytes: total (1..4 MiB), offset, level, label and the slice; offsets must follow each other and stay
@@ -361,7 +377,9 @@ token (burst 3, one per 20 s); out-of-order or malformed slices drop the peer. A
 `<saves-folder>/<campaign>/<YYYY-MM-DD HH-MM-SS code>.dsave` (a text header and the bytes), at most `saves-max` per
 campaign. `saves launch <name>` (`MatchServer::setLaunchSave`) makes the next co-op match load the save's level and send
 the save back to the world owner in SaveChunks (16 KiB per tick, again to a new world owner); the client assembles it in
-`MatchClient::takeReceivedSave()`.
+`MatchClient::takeReceivedSave()`. A transfer keeps its original bytes even when the operator selects a different
+save or chooses **Start fresh**. The configured starting level returns in the lobby. Switching campaigns or save
+directories clears the queued selection.
 
 The game side (`drakan_coop_saves.{h,cpp}`, the bundle format and its checks in `runtime/hle` `SaveBundle.{h,cpp}`):
 
@@ -959,10 +977,10 @@ game's own font and skin art (Paint / `GameUiRenderer`); no OotF art is used.
 
 | Page | Contents |
 | --- | --- |
-| Multiplayer (OotF's player setup screen) | Player Name, Player Color (swatch), Character (15-character initial roster), Dragon Skin (7 names, no effect yet), Host Game, Join Game, Back (saves the profile) |
+| Multiplayer (OotF's player setup screen) | Player Name, Player Color (swatch), Character (15-character initial roster), Dragon Appearance (original Arokh), Host Game, Join Game, Back (saves the profile) |
 | Host Game | Server Name, Password (blank = open), Level Group (disc, custom or an installed Order of the Flame group), Starting Level, Game Type, Maximum Number of Players 2..12, Kills Limit (No Limit, 5 .. 200), Time Limit (No Limit, 5 .. 45 minutes, 60), Number of Teams (No Teams, 2, 3 or 4), Friendly Fire? (team games), Register With Master Servers? (disabled), Begin Game, Back. Versus chooses Deathmatch or Team Deathmatch from the team count. The imported Order of the Flame arenas also apply their own map rules. Co-op hosts a `MatchMode::Coop` match and disables the combat limits and team choices. |
 | Join Game | the server table Server Name / Current Level / Players / Ping sorted by ping (blue = LAN, white "+" = Add Server entry, green = selected, "[password]" marker), Refresh, Add Server (address entry; OK keeps it for this session), Server Info (IP, level, players, mode, password card), Password, Connect; a list row also joins. No Stop / Remove / master server / version-colour rows yet. |
-| Lobby | server / mode / map / limits, the roster (ready flags, team names Fire / Water, `[host]`, character names), Character (every mode, hosts and joiners), Ready, Start Match (host), Leave; a Loading card while the match starts. Team select (four teams) is not shown: the server assigns teams. |
+| Lobby | server / mode / map / limits, the roster (ready flags, team names Fire / Water / Earth / Air, `[host]`, character names), Character (every mode, hosts and joiners), Ready, Start Match (host), Leave; a Loading card while the match starts. Team select (four teams) is not shown: the server assigns teams. |
 | In game | see "Match flow and HUD": **F4** held = scoreboard (Player / Kills / Deaths / Ping / Time), kill feed, death overlay with the respawn countdown, limits chip with the time left, **F6** = chat, results banner with the final standings, then the lobby page again after Quit to Title. OotF binds the scoreboard to Tab; here Tab is the inventory, hence F4. |
 
 Navigation: keyboard (arrows / WASD, Enter, Esc), mouse (hover, click, wheel, right click = back) and pad (D-pad, Cross,
@@ -1574,8 +1592,7 @@ breath damage, reload and energy values, including the arena recharge multiplier
 and spawn its converted poison projectile. The server implements pursuit and targeting for the port.
 
 The bound dragon and rider take damage separately. Killing either transfers the dragon at its last position and restores
-its health. The bound dragon's health cannot be restored by pickups. All peers need the same converted pack and protocol
-version 16. Standard Team Deathmatch advertises the configured team count and friendly-fire setting. A friendly-fire
+its health. The bound dragon's health cannot be restored by pickups. All peers need the same converted pack and matching protocol version. Standard Team Deathmatch advertises the configured team count and friendly-fire setting. A friendly-fire
 kill records a death and earns zero frags.
 
 The [parity verification](../journal/2026-11-22/ootf-parity-verification.md) records the map audit and the two-client

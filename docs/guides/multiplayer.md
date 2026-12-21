@@ -1,11 +1,14 @@
 # Multiplayer
 
-The PC version adds multiplayer that the PS2 game never had: **deathmatch** and **team deathmatch** on arena maps, and **co-op**, where friends play the campaign together. It runs over your local network or the internet with no account or online service. Every player needs their own copy of the PC version, the same release, built from the same disc region.
+Play **deathmatch**, **team deathmatch** or **Quick Frags** in an arena, or follow the campaign together in **co-op**.
+You can host from the game or [run a dedicated server](#run-a-dedicated-server) on Windows or Linux.
+Each player needs a native PC build from the same release and disc region, with the same required packs enabled.
 
 **Play with people you trust.** Use a trusted LAN or a private VPN for both co-op and arena games.
 Lobby passwords and game traffic travel in plaintext. [See the hosting instructions](#hosting-over-the-internet).
 
-Multiplayer is new and still growing. Some menu rows are placeholders that are greyed out.
+Use the LAN list or **Add Server** to find a game. The old master servers are gone. **Dragon Appearance** stays
+on the original Arokh.
 
 ## Play against each other (deathmatch)
 
@@ -13,8 +16,26 @@ Multiplayer is new and still growing. Some menu rows are placeholders that are g
 
 1. On the title screen choose **Multiplayer**.
 2. Set your **Player Name** and **Player Color**, then choose **Host Game**.
-3. Pick the **Starting Level** from the disc levels or installed maps marked **(custom)**. Set the **Maximum Number of Players** (2 to 12), the **Kills Limit** and the **Time Limit**. **Number of Teams: 2** makes it team deathmatch. A **Password** limits who can join. Choose a password unique to this game.
-4. Choose **Begin Game**. You are now in the lobby. When everyone has joined and pressed **Ready**, press **Start Match**.
+3. Choose a **Level Group** and **Map**. The three included arenas are Surdana Meadow, Skeleton Square and The Depths.
+   Installed maps are marked **(custom)**.
+4. For standard play, set **Number of Teams** to **No Teams** for deathmatch or choose 2, 3 or 4 for team deathmatch.
+   Set **Friendly Fire**, **Kills Limit** and **Time Limit** as needed. For **Quick Frags** or another compatible
+   custom ruleset, use **Game Mode**. The ruleset sets its own teams and limits.
+5. Set **Maximum Number of Players** (2 to 12). Both the map and the lobby need at least one slot per team.
+   Use a unique **Password** if you want to limit who can join.
+6. Choose **Begin Game**. When everyone in the lobby has pressed **Ready**, press **Start Match**.
+
+### Order of the Flame arenas
+
+Install the converted arena pack on every player's PC and enable it before launching the game. **Level Group**
+offers each group when a compatible map is installed. The group selects the arena rules. You can play them
+individually or in teams.
+
+| In-game level group | Dedicated server `arena-group` | How you play |
+| --- | --- | --- |
+| Air Only | `air` | Dragon's Duel starts players on their dragons. |
+| Ground Only | `ground` | Fight on foot. |
+| Master of the Dragon | `master` | In Dragon Master, take the Soul Crystal to claim the dragon. |
 
 ### Join a game
 
@@ -30,12 +51,15 @@ Multiplayer is new and still growing. Some menu rows are placeholders that are g
 | F6 | Chat |
 | Esc | Pause menu (Quit to Title leaves the match) |
 
-When the match ends, the results screen shows the standings. The host chooses **Back to lobby**, **Next map** or **Rematch**; everyone can vote for the next map by clicking its card.
+When the match ends, click a map card to vote. The host chooses **Back to lobby**, **Next map** or **Rematch**.
+On a dedicated server the operator controls the result. With `host-kick = yes`, the longest-connected player
+can also kick players and choose what happens after the match.
 
 ## Play the campaign together (co-op)
 
 1. On the title screen choose **New Game > Co-op**.
-2. The host chooses **Host Game**, picks a campaign level and chooses **Begin Game**. Friends choose **Join Game** and connect as above.
+2. The host chooses **Host Game**, picks a level from the selected campaign and chooses **Begin Game**.
+   Friends choose **Join Game** and connect as above. For a campaign from a pack, everyone needs that pack enabled.
 3. Players share creatures and cannot hurt each other. The host takes campaign exits for the party. If a guest reaches the exit first, they stay in the current level until the host takes it.
 
 A player who joins after the host has moved on starts at the match's starting level and follows the host's recorded exits in order. They see the party when they reach its current level. If the game reports that the route is too long, start a new co-op match at the level you want to play.
@@ -50,15 +74,15 @@ If the host quits, the game ends for everyone. To keep a session running while p
 
 A dedicated server keeps a co-op campaign or a deathmatch running on a PC of its own, with nobody playing on it. Download
 `DrakanServer-win64.zip` (Windows) or `DrakanServer-linux-x64.zip` (Linux) from the same
-[release](https://github.com/ChristopherVR/Drakan2PC/releases/latest) as your game. It needs no disc image and holds no
-game files. Both speak the same protocol: Windows players join a Linux server like any other.
+[release](https://github.com/chrisvjrooyen/Drakan2PC/releases/latest) as your game. A standalone server can run
+without a disc image. Windows players join a Linux server like any other.
 
-1. Unzip it and open `server.ini` in Notepad. Set `mode` to `coop` (the campaign) or `dm` / `tdm` (deathmatch), and set
-   `level`: a campaign level such as `1A`, `Ravenshold` or `Level 3B - Crystal Mine` for co-op, or a multiplayer map name
-   such as `Surdana Meadow` for deathmatch. Leave it empty for the first level or map. Give the server a `name` and, if
-   you like, a `password`.
-2. Double-click `DrakanServer.exe`. The server window opens and the server starts. Allow it through the Windows
-   firewall for your private network. The top of the window shows the address players type, with a Copy button.
+1. Unzip the folder and open `DrakanServer.exe`. First-time setup can find your game folder, disc region, mods
+   and map packs. Standalone operators can leave the game and disc paths empty. Choose a server name, UDP port,
+   game type and optional password, then select **Finish and start the server**. Use **Settings > Run setup** to repeat.
+2. Under **Match > Next match** choose the game type and level. Pick a campaign level such as `1A` or `Ravenshold`
+   for co-op, or a map such as `Surdana Meadow` for deathmatch. Leave the level blank for the first compatible
+   choice. Allow the server through the Windows firewall on your private network. Use **Copy** to share the address.
 3. Players choose **Multiplayer > Join Game**. The server appears in the list on the same network; otherwise use **Add
    Server** with the server PC's address and port (for example `192.168.1.20:47800`).
 4. In the lobby every player presses **Ready**. The match starts when everyone is ready, or once `auto-start` players
@@ -67,6 +91,30 @@ game files. Both speak the same protocol: Windows players join a Linux server li
 In co-op the first player to join controls the level's creatures for everybody. If that player leaves, the player who
 has been connected longest takes over and the game goes on. The party follows that player through level exits, and
 players who join later follow the same route.
+
+### Set up versus modes
+
+Use **Settings > Number of teams** for team deathmatch. To add converted arenas, select the pack under
+**Settings > Map packs**. Choose **Arena group** on the **Match** tab and apply the change. Save to file to keep
+the settings. The console and Linux server use the same `server.ini` keys. For example, this selects three teams
+and the Dragon Master maps in a pack stored alongside the server in its `mods` folder.
+
+```ini
+mode = tdm
+teams = 3
+maps = mods/ootf-levels.zip
+arena-group = master
+level =
+```
+
+* Choose `arena-group = all` to include all compatible maps. An explicit `map-rotation` narrows the selection and
+  controls the order. Clear a fixed `level` before switching groups if the new group doesn't include it.
+* For Quick Frags, use `mode = dm` and `game-mode = instagib-lite`. Clear `game-mode` to return to standard rules.
+  Use the console commands `maps` and `modes` to see what's available.
+* A `maps` line accepts a map INI file, ZIP pack or unpacked pack folder. Repeat the line or `--maps` to add more.
+  Every versus player needs **all** selected ZIP or folder packs enabled, even on the built-in arenas.
+  For a standalone INI file, install the corresponding map and mode definitions on each client.
+  Putting a pack in `mods` alone makes its campaign visible but doesn't select it as a source of arenas.
 
 ### The server window
 
@@ -118,8 +166,8 @@ setting also works as a command line option, for example `DrakanServer.exe --mod
 * `set password <text>` during a match keeps new players out at once; players already in stay. `set password ""` opens
   the server again. The server never shows or logs the password, and the server list shows "password required" at once.
 * Kills to win, match length, slots, damage, respawn delay, allowed characters, required mod packs and the map
-  rotation change the running match at once (`set frag-limit 30`); the game type, level and campaign wait for the next
-  match.
+  rotation change the running match at once (`set frag-limit 30`). Game type, teams, arena group, map packs, level
+  and campaign apply at the next match, including a restart or rematch.
 
 ### Co-op campaigns and saves on a server
 
@@ -139,9 +187,9 @@ setting also works as a command line option, for example `DrakanServer.exe --mod
 The Linux server runs on x86-64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12 and later); nothing else needs
 installing.
 
-1. `unzip DrakanServer-linux-x64.zip && cd DrakanServer`, then edit `server.ini` as above.
-2. Run `./DrakanServer`. The Linux server has no window: the console commands above work in the terminal; Ctrl+C
-   stops it.
+1. Run `unzip DrakanServer-linux-x64.zip && cd DrakanServer`.
+2. Run `./DrakanServer` and follow setup in the terminal. Press Ctrl+C to stop. For unattended operation, edit
+   `server.ini` first and use `./DrakanServer --headless` to skip setup.
 3. Open the port for UDP, for example `sudo ufw allow 47800/udp`.
 4. To run it as a service that starts with the machine, use the included `drakan-server.service` (it runs
    `--headless`): its first lines list the commands. Stop it with `sudo systemctl stop drakan-server`; players are

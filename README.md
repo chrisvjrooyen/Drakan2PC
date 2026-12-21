@@ -79,8 +79,10 @@ your disc. Everything it adds is optional. [See each addition in action](https:/
 
 - **Play anywhere**: Windows, Linux, Android and desktop Chrome or Edge, from a PAL or USA disc.
   Options [vary by platform](docs/reference/portability.md).
-- **Multiplayer**: deathmatch, team deathmatch and campaign co-op. [Host or join](docs/guides/multiplayer.md)
-  on a trusted LAN or private VPN; everyone needs the same release and disc region.
+- **Multiplayer** supports campaign co-op, deathmatch, two to four teams, Quick Frags and imported
+  Dragon's Duel, ground and Dragon Master arenas. [Host or join](docs/guides/multiplayer.md) on a trusted LAN
+  or private VPN, including [dedicated servers for Windows and Linux](docs/guides/multiplayer.md#run-a-dedicated-server).
+  Everyone needs the same release, disc region and required packs.
 - **Level and mod editor**: place creatures, write dialogue and connect levels, follow the
   [editor task guides](https://chrisvjrooyen.github.io/Drakan2PC/guides/editor-tasks.html) to build a puzzle or an
   arena, then [share your mod pack](docs/guides/mods.md). [Editor guide](docs/guides/editor.md)
