@@ -319,6 +319,41 @@ void dedicatedResults() {
     CHECK(a.hostPlayer() == kNoPlayer);
 }
 
+void lobbyTeams() {
+    LiveRig rig;
+    std::string error;
+    CHECK(rig.host.settings().set("auto-start", "0", error));
+    CHECK(rig.host.settings().set("start-countdown", "0", error));
+    CHECK(rig.host.startServer());
+    for (int i = 0; i < 4; ++i)
+        rig.add("Player " + std::to_string(i));
+    rig.run(200);
+    rig.host.post("mode tdm");
+    for (int teams : {2, 3, 4, 2}) {
+        rig.host.post("set teams " + std::to_string(teams));
+        rig.run(100);
+        CHECK(rig.host.matchServer()->teamCount() == teams);
+        for (const auto& client : rig.clients) {
+            CHECK(client->teamCount() == teams);
+            std::set<int> assigned;
+            for (const auto& p : client->roster())
+                assigned.insert(p.second.team);
+            CHECK(assigned.size() == static_cast<size_t>(teams) && *assigned.rbegin() == teams - 1);
+        }
+    }
+    rig.host.post("start");
+    rig.run(100);
+    for (const auto& client : rig.clients)
+        client->sendLoadDone();
+    rig.run(100);
+    rig.host.post("set teams 4");
+    rig.run(100);
+    CHECK(rig.host.matchServer()->teamCount() == 2 && rig.host.snapshot().changesWaiting);
+    rig.host.post("restart");
+    rig.run(100);
+    CHECK(rig.host.matchServer()->teamCount() == 4 && rig.clients.front()->teamCount() == 4);
+}
+
 void liveCommands() {
     LiveRig rig;
     std::string error;
@@ -756,6 +791,7 @@ int main() {
     docsCoverEverything();
     immediateRestarts();
     dedicatedResults();
+    lobbyTeams();
     liveCommands();
     matchControl();
     firstTimeSetup();

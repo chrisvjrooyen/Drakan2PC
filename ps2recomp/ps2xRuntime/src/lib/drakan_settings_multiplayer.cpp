@@ -160,6 +160,7 @@ gameui::mp::MpState mpState(bool wantLan) {
     s.level = ns.level;
     s.mode = ns.mode == 2 ? GameMode::Coop : ns.mode == 1 ? GameMode::TeamDeathmatch : GameMode::Deathmatch;
     s.maxPlayers = ns.maxPlayers;
+    s.teamCount = ns.teamCount;
     s.fragLimit = ns.fragLimit;
     s.timeLimitMin = (ns.timeLimitSec + 59) / 60; // a mode's 150 s is 3 min (the Host page rounds up too)
     s.modeId = ns.modeId;

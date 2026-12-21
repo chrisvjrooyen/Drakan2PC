@@ -298,6 +298,15 @@ void applyModeToConfig(const ModeDef& mode, MatchConfigData& config) {
         config.startHealth = mode.startHealth;
 }
 
+bool matchFitsArena(const MatchConfigData& config, const ModeDef* mode, const ArenaDef& arena) {
+    if (config.mode == MatchMode::Coop)
+        return false;
+    if (mode)
+        return modeFitsArena(*mode, arena);
+    return config.mode == MatchMode::TeamDeathmatch ? arena.teamDeathmatch && config.teams <= arena.maxPlayers
+                                                    : arena.deathmatch;
+}
+
 bool modeFitsArena(const ModeDef& mode, const ArenaDef& arena, std::string* why) {
     const auto no = [&](const char* text) {
         if (why)

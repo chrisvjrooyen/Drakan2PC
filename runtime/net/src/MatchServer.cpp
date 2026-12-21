@@ -404,13 +404,15 @@ uint8_t MatchServer::pickTeam(PlayerId except) const {
     return static_cast<uint8_t>(best);
 }
 
-// A match is about to start: every player has a team of the mode's team count (or none in a free for all). Players that
-// joined under other rules (the host changed the mode in the lobby) are placed now and the clients told.
-void MatchServer::fixTeams() {
+// Reassign the whole roster when the team count changes so a new team also gets players who are already in the lobby.
+void MatchServer::fixTeams(bool reassign) {
     const uint8_t teams = teamCount();
+    size_t index = 0;
     for (auto& kv : players_) {
         ServerPlayer& p = kv.second;
-        const uint8_t want = teams == 0 ? kNoTeam : (p.team < teams ? p.team : pickTeam(p.id));
+        const uint8_t want = teams == 0 ? kNoTeam
+                             : reassign ? static_cast<uint8_t>(index++ % teams)
+                                        : (p.team < teams ? p.team : pickTeam(p.id));
         if (want == p.team)
             continue;
         p.team = want;
@@ -890,6 +892,10 @@ void MatchServer::beginLoading() {
 }
 
 bool MatchServer::setConfig(const MatchConfigData& config) {
+    return setLobbyConfig(config, teamCount());
+}
+
+bool MatchServer::setLobbyConfig(const MatchConfigData& config, uint8_t oldTeams) {
     if (phase_ != MatchPhase::Lobby || !configValid(config) || config.maxPlayers < players_.size())
         return false;
     options_.config = config;
@@ -897,6 +903,8 @@ bool MatchServer::setConfig(const MatchConfigData& config) {
     MatchConfigMsg c;
     c.config = options_.config;
     broadcast(encode(c), Channel::Reliable);
+    if (teamCount() != oldTeams)
+        fixTeams(true);
     if (config.mode != MatchMode::Coop && coopAuthority_ != kNoPlayer) {
         coopAuthority_ = kNoPlayer;
         broadcast(encode(CoopAuthority{}), Channel::Reliable);
@@ -1299,9 +1307,7 @@ bool MatchServer::advanceMap() {
         const ArenaDef& a = options_.rotation[i];
         if (i == cur)
             break;
-        const bool fits = mode ? modeFitsArena(*mode, a)
-                               : (options_.config.mode == MatchMode::TeamDeathmatch ? a.teamDeathmatch : a.deathmatch);
-        if (!fits)
+        if (!matchFitsArena(options_.config, mode, a))
             continue;
         return applyArena(a);
     }
@@ -1344,9 +1350,7 @@ void MatchServer::collectCandidates() {
         if (i == cur)
             break;
         const ArenaDef& a = options_.rotation[i];
-        const bool fits = mode ? modeFitsArena(*mode, a)
-                               : (options_.config.mode == MatchMode::TeamDeathmatch ? a.teamDeathmatch : a.deathmatch);
-        if (fits)
+        if (matchFitsArena(options_.config, mode, a))
             voteCands_.push_back(a);
     }
     if (cur != n && !voteCands_.empty() && voteCands_.size() < kMaxVoteCandidates)
@@ -2068,8 +2072,7 @@ void MatchServer::onPickupClaim(ServerPlayer& p, const std::vector<uint8_t>& dat
                       : ", back in " + std::to_string(backSec) + " s"));
 }
 
-// Dedicated server admin: new settings for the next match (lobby only). The vote of a finished match is dropped; teams
-// are placed for the new mode when the match loads (fixTeams).
+// Dedicated server admin: new settings for the next match (lobby only). The vote of a finished match is dropped.
 bool MatchServer::applyOptions(const ServerOptions& next) {
     if (phase_ != MatchPhase::Lobby)
         return false;
@@ -2077,11 +2080,11 @@ bool MatchServer::applyOptions(const ServerOptions& next) {
     c.maxPlayers = std::max<uint8_t>(c.maxPlayers, static_cast<uint8_t>(players_.size()));
     if (!configValid(c))
         return false;
+    const uint8_t oldTeams = teamCount(); // the mode definition itself may have changed on reload
     const ServerOptions old = options_;
     options_ = next;
     options_.serverId = old.serverId;
-    options_.config = old.config; // setConfig compares against and broadcasts the change
-    if (!setConfig(c)) {
+    if (!setLobbyConfig(c, oldTeams)) {
         options_ = old;
         return false;
     }

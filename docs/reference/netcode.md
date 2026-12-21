@@ -145,6 +145,7 @@ says setup was never run). `profile-hash` takes `pal` / `usa` / `any` as well as
 | `bind` | every interface | listen on one IPv4 address (`UdpTransport::setBindAddress`). Some systems then miss LAN broadcasts; Add Server still works |
 | `name`, `password`, `max-players` | | server list name, join password (plaintext, v5), 1..16 |
 | `mode` | `dm` (the shipped ini: `coop`) | `coop`, `dm`, `tdm` |
+| `teams` | 2 | Standard team deathmatch supports 2, 3 or 4 teams. Each needs a player slot on the server and the map. Custom modes supply their own team count. |
 | `level` | see below | co-op start level or deathmatch map |
 | `maps` (repeatable), `game-mode` | | extra `mp_maps.ini` files; a custom deathmatch mode (`[mode <id>]`) |
 | `frag-limit`, `time-limit`, `damage-scale`, `respawn-ms`, `max-hit-range` | 20, 600, 3, 3000, 900 | deathmatch rules |
@@ -198,13 +199,13 @@ every server.ini key with its label, group, help, default and when a change appl
   players connected, re-checks every player's character, broadcasts the `MatchConfig` when a field the clients show
   changed (limits, name, slots, allowed characters) and checks the match end at once (a frag limit lowered below the
   leader ends the match). A password set during a match applies to the next Hello; players already in stay;
-* **next match**: `mode`, `campaign`, `level`, `maps`, `game-mode`. `ServerHost` rebuilds the whole
+* **next match**: `mode`, `teams`, `campaign`, `level`, `maps`, `game-mode`. `ServerHost` rebuilds the whole
   `DedicatedServerConfig` from the settings (`finalizeServerConfig`, so a level that does not fit the mode is refused
   before anything changes) and calls `MatchServer::applyOptions()` when the phase is Lobby: at once in the lobby, else
   when the results give way to it. The server also checks for pending settings before loading, since a zero-countdown
   restart or an always-on server can pass through the lobby within one tick.
   `applyOptions` (lobby only) swaps the options, keeps `serverId`, raises `maxPlayers` to the connected count, broadcasts
-  the `MatchConfig` (`setConfig`) and drops the old map vote; teams are placed for the new mode when the match loads
+  the `MatchConfig` and drops the old map vote. A change in team count immediately redistributes the lobby roster
   (`fixTeams`). `MatchServer::resultsChoice()` is the host's results screen buttons for the admin (`nextmap`, `rematch`,
   `lobby`, `restart`);
 * **restart**: `port`, `bind`, `tick-rate`, `start-empty` (`server restart` closes and reopens the listener).

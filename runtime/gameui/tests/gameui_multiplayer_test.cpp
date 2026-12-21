@@ -604,6 +604,12 @@ int main() {
         r.s.host().level = 0;
         r.press(UiKey::Down);
         CHECK(r.s.rows()[static_cast<size_t>(r.rowOf(RowId::HostStart))].enabled);
+        r.st.arenas[0].maxPlayers = 2;
+        r.s.host().teams = 3;
+        r.press(UiKey::Down);
+        CHECK(!r.s.rows()[static_cast<size_t>(r.rowOf(RowId::HostStart))].enabled);
+        r.s.host().teams = 2;
+        r.st.arenas[0].maxPlayers = 6;
         // Unavailable modes ignore the card click.
         CHECK(!r.s.selectMode(GameMode::DragonsDuel, r.st) && r.s.hostMode() == GameMode::TeamDeathmatch);
         // Co-op plays campaign levels: the list switches to them.
@@ -729,6 +735,32 @@ int main() {
         r.st.countdownSec = 2.4;
         r.press(UiKey::Down);
         CHECK(r.last.draw.size() > base); // the countdown card
+    }
+
+    // At the dedicated server limit, every team has its own column and every player fits above the character panel.
+    for (int teams : {2, 3, 4}) {
+        Rig r;
+        r.st.conn = Conn::Connected;
+        r.st.mode = GameMode::TeamDeathmatch;
+        r.st.teamCount = teams;
+        r.st.maxPlayers = 16;
+        for (int i = 0; i < 16; ++i)
+            r.st.roster.push_back({i + 1, "Player", i % teams, true, i == 0, false, 0, 0});
+        r.s.setPage(MpPage::Lobby, r.st);
+        r.press(UiKey::Down);
+        float lastY[4] = {};
+        int count = 0;
+        for (const Row& row : r.s.rows()) {
+            if (row.id != RowId::LobbyPlayer)
+                continue;
+            const int col = row.index % teams;
+            const float width = 1020.0f / static_cast<float>(teams);
+            CHECK(row.rect.x >= 80 + width * col && row.rect.right() <= 80 + width * (col + 1));
+            CHECK(row.rect.y > lastY[col] && row.rect.bottom() <= 676);
+            lastY[col] = row.rect.bottom();
+            ++count;
+        }
+        CHECK(count == 16);
     }
 
     // Join: the selection drives the details model; the table shows mode and mods.

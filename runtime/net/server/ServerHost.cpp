@@ -971,6 +971,8 @@ std::string ServerHost::statusText() const {
           << static_cast<int>(c.maxPlayers) << " players, " << modeText(c.mode) << ", level '" << c.level << "'";
         if (!c.modeId.empty())
             o << ", mode " << c.modeId;
+        if (c.mode == MatchMode::TeamDeathmatch)
+            o << ", " << static_cast<unsigned>(server_->teamCount()) << " teams";
         if (c.mode == MatchMode::Coop && server_->coopAuthority() != kNoPlayer)
             o << ", world owner " << static_cast<int>(server_->coopAuthority());
         if (kind != CountdownKind::None)
@@ -1015,9 +1017,7 @@ std::string ServerHost::nextMapName() const {
         if (i == cur)
             break;
         const ArenaDef& a = opt.rotation[i];
-        const bool fits = mode ? modeFitsArena(*mode, a)
-                               : (opt.config.mode == MatchMode::TeamDeathmatch ? a.teamDeathmatch : a.deathmatch);
-        if (fits)
+        if (matchFitsArena(opt.config, mode, a))
             return a.name;
     }
     return {};

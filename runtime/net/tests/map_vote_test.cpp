@@ -157,6 +157,17 @@ void editRotationDuringVote() {
     CHECK(r.rig.server->config().level == "alpha");
 }
 
+void teamCapacity() {
+    ServerOptions o = options(4);
+    o.config.mode = MatchMode::TeamDeathmatch;
+    o.config.teams = 4;
+    o.rotation[1].maxPlayers = 3;
+    Results r(o);
+    CHECK(r.a->mapVote().candidates == std::vector<std::string>({"gamma", "delta", "alpha"}));
+    CHECK(r.rig.server->resultsChoice(ResultsChoice::NextMap));
+    CHECK(r.rig.server->config().level == "gamma");
+}
+
 void fewMaps() {
     Results two(options(2)); // one other map: the current one fills the list
     CHECK(two.a->mapVote().candidates.size() == 2 && two.a->mapVote().candidates[0] == "beta" &&
@@ -181,6 +192,7 @@ int main() {
     tiesAndNoVotes();
     hostNextMapUsesVote();
     editRotationDuringVote();
+    teamCapacity();
     fewMaps();
     std::puts("net_map_vote_test: ok");
     return 0;

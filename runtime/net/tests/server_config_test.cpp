@@ -51,6 +51,9 @@ void settings() {
     CHECK(cfg.options.config.maxPlayers == 5);
     CHECK(applyServerSetting(cfg, "mode", "coop", error) && cfg.options.config.mode == MatchMode::Coop);
     CHECK(!applyServerSetting(cfg, "mode", "ctf", error));
+    CHECK(applyServerSetting(cfg, "teams", "4", error) && cfg.options.config.teams == 4);
+    CHECK(!applyServerSetting(cfg, "teams", "1", error));
+    CHECK(!applyServerSetting(cfg, "teams", "5", error));
     CHECK(applyServerSetting(cfg, "host-kick", "yes", error) && cfg.options.hostKick);
     CHECK(applyServerSetting(cfg, "host-kick", "off", error) && !cfg.options.hostKick);
     CHECK(!applyServerSetting(cfg, "host-kick", "maybe", error));
@@ -178,6 +181,31 @@ void finalizePvp() {
     CHECK(!finalizeServerConfig(cfg, {}, notes, error) && error.find("no_such_mode") != std::string::npos);
 }
 
+void teamCapacity() {
+    const std::string extra = "[arena tiny]\nname = Tiny\nlevel = Level 1A - Surdana\nplayers = 2\n"
+                              "spawn = 0 0 0\nspawn = 100 0 0\n"
+                              "[mode trio]\nname = Trio\nbase = tdm\nteams = 3\n";
+    std::vector<std::string> notes;
+    std::string error;
+    auto cfg = defaultDedicatedServerConfig();
+    CHECK(applyServerSetting(cfg, "mode", "tdm", error));
+    CHECK(applyServerSetting(cfg, "teams", "4", error));
+    CHECK(applyServerSetting(cfg, "map-rotation", "tiny,surdana-meadow", error));
+    CHECK(finalizeServerConfig(cfg, {{"test", extra}}, notes, error));
+    CHECK(cfg.options.config.teams == 4 && cfg.options.arena.id == "surdana-meadow");
+    CHECK(applyServerSetting(cfg, "level", "tiny", error));
+    CHECK(!finalizeServerConfig(cfg, {{"test", extra}}, notes, error) && error.find("4 teams") != std::string::npos);
+
+    cfg = defaultDedicatedServerConfig();
+    CHECK(applyServerSetting(cfg, "mode", "tdm", error));
+    CHECK(applyServerSetting(cfg, "teams", "4", error));
+    CHECK(applyServerSetting(cfg, "max-players", "3", error));
+    CHECK(!finalizeServerConfig(cfg, {}, notes, error) && error.find("max-players") != std::string::npos);
+    CHECK(applyServerSetting(cfg, "game-mode", "trio", error));
+    CHECK(finalizeServerConfig(cfg, {{"test", extra}}, notes, error));
+    CHECK(cfg.options.config.teams == 3);
+}
+
 void shippedIni() {
 #ifdef DRAKAN_SERVER_INI
     std::ifstream in(DRAKAN_SERVER_INI, std::ios::binary);
@@ -206,6 +234,7 @@ int main() {
     iniText();
     finalizeCoop();
     finalizePvp();
+    teamCapacity();
     shippedIni();
     std::puts("net_server_config_test ok");
     return 0;

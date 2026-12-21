@@ -530,9 +530,10 @@ std::vector<std::string> levelOptions(const HostSnapshot& s, const std::string& 
                 return c->levels;
         return s.campaignLevels;
     }
+    const unsigned teams = static_cast<unsigned>(std::clamp(std::atoi(settingValue(s, "teams").c_str()), 2, 4));
     for (const auto& m : s.maps) {
         const bool fits = mode == "dm"    ? m.dm
-                          : mode == "tdm" ? m.tdm
+                          : mode == "tdm" ? m.tdm && teams <= m.maxPlayers
                                           : std::find(m.modes.begin(), m.modes.end(), mode) != m.modes.end();
         if (fits)
             out.push_back(m.name);

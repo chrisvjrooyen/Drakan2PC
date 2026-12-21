@@ -51,7 +51,7 @@ struct LevelEntry {
     std::string game;       // which game the map belongs to ("Drakan 1" / "Drakan 2"), empty = not shown
     std::vector<std::string> modeIds; // custom game modes (ModeEntry::id) the map can play (the glue checks them)
     LevelGroup ootfGroup = LevelGroup::All;
-    bool supports(GameMode m) const;
+    bool supports(GameMode m, const std::string& modeId = {}) const;
 };
 // The disc's levels (the playable ones; cut scene levels are not matches), in campaign order.
 std::vector<LevelEntry> vanillaLevels();
@@ -129,7 +129,7 @@ struct LanServer {
 struct RosterRow {
     int id = 0;
     std::string name;
-    int team = -1; // 0 / 1, -1 none
+    int team = -1; // 0..3, -1 none
     bool ready = false;
     bool self = false;
     bool host = false;
@@ -161,6 +161,7 @@ struct MpState {
     std::string serverName, level;
     GameMode mode = GameMode::Deathmatch;
     int maxPlayers = 8, fragLimit = 0, timeLimitMin = 0;
+    int teamCount = 2;
     std::vector<RosterRow> roster;
     bool selfReady = false;
     std::string endNotice; // why the joined session ended on us (kept after the teardown, for the title screen)

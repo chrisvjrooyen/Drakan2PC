@@ -311,7 +311,8 @@ private:
     int voteLeader() const;
     // Leaves the results for the lobby, applying the vote's leading map when there is one (true then).
     bool leaveResults(bool byHost);
-    void fixTeams();
+    bool setLobbyConfig(const MatchConfigData& config, uint8_t oldTeams);
+    void fixTeams(bool reassign = false);
     Score makeScore(const ServerPlayer& p) const;
     void award(ServerPlayer& p, int32_t points);
     void tickObjectives();

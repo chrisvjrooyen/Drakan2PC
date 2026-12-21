@@ -91,6 +91,9 @@ const std::vector<SettingInfo>& serverSettings() {
          "How many players may join, 1 to 16. A change applies at once (never below the players already in)."},
         {"mode", "Game type", "What to play", K::Mode, A::NextMatch, "dm",
          "coop = the campaign together, dm = deathmatch, tdm = team deathmatch."},
+        {"teams", "Number of teams", "What to play", K::Number, A::NextMatch, "2",
+         "Standard team deathmatch uses 2, 3 or 4 teams. Allow at least one player slot per team. A custom mode sets "
+         "its own team count."},
         {"campaign", "Co-op campaign", "What to play", K::Campaign, A::NextMatch, "",
          "Co-op: the campaign to play. Empty = the disc's own campaign; else the campaign id of a mod pack in the mods "
          "folder (campaigns lists them). Every player needs that pack."},

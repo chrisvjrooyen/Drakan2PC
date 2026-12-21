@@ -172,6 +172,8 @@ is showing, else when the current match is over); restart (server restart).
   max-players         8              now         player slots, 1 to 16 (never below the players already in).
   mode                dm             next match  coop = the campaign together, dm = deathmatch, tdm = team
                                                  deathmatch.
+  teams               2              next match  2, 3 or 4 teams in standard team deathmatch. Allow at least one
+                                                 player slot per team. Custom modes set their own team count.
   campaign            (empty)        next match  co-op: the campaign; empty = the disc's own, else the campaign id
                                                  of a pack in the mods folder (see campaigns). Its pack becomes
                                                  required.

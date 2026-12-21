@@ -91,6 +91,9 @@ void applyModeToConfig(const ModeDef& mode, MatchConfigData& config);
 // map's player limit to allow that many players. `why` (optional) gets the reason when it does not fit.
 bool modeFitsArena(const ModeDef& mode, const ArenaDef& arena, std::string* why = nullptr);
 
+// The same selection rule for the starting arena, rotation and map vote. A custom mode sets its own team count.
+bool matchFitsArena(const MatchConfigData& config, const ModeDef* mode, const ArenaDef& arena);
+
 // Plain-language text for menus and the HUD. modeGoal: one short line, what wins ("Last one standing, 3 lives",
 // "First to 20 points", "Capture the flag, first to 5"). modeSummary: the rules in one or two sentences
 // ("Free for all. 3 lives each, the last one standing wins. 5 minutes. Pickups do not come back.").

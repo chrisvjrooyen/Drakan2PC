@@ -19,6 +19,11 @@ constexpr float kPanelH = 840, kPanelY = 150, kPad = 28;
 constexpr float kRowH = 46, kRowStep = 52;
 constexpr int kVisibleList = 8; // Join: servers shown at once
 constexpr int kVisibleMaps = 8; // Host: maps shown at once
+constexpr float kRosterWidth = 1020;
+
+int lobbyColumns(const MpState& st) {
+    return st.mode == GameMode::TeamDeathmatch ? std::clamp(st.teamCount, 2, 4) : 1;
+}
 constexpr size_t kNameMax = 24, kServerNameMax = 32, kAddrMax = 64, kPasswordMax = 24, kChatMax = 120;
 int wrapIdx(int v, int n) {
     return n <= 0 ? 0 : ((v % n) + n) % n;
@@ -82,7 +87,9 @@ const char* dragonModeName(LevelGroup group) {
     }
 }
 
-bool LevelEntry::supports(GameMode mode) const {
+bool LevelEntry::supports(GameMode mode, const std::string& modeId) const {
+    if (!modeId.empty())
+        return std::find(modeIds.begin(), modeIds.end(), modeId) != modeIds.end();
     const LevelGroup group = dragonGroup(mode);
     if (group != LevelGroup::All)
         return arena && ootfGroup == group;
@@ -551,9 +558,11 @@ void MultiplayerScreen::buildRows(const MpState& st) {
                 !coop && team && friendlyFire ? tr("Yes") : tr("No"), !fixed && team);
             add(RowId::HostRegister, RowKind::Toggle, tr("Register With Master Servers?"), tr("No  (servers are gone)"),
                 false);
+            const LevelEntry* selected = levels.empty() ? nullptr : &levels[static_cast<size_t>(host_.level)];
+            const int slots = selected && selected->maxPlayers > 0 ? std::min(host_.maxPlayers, selected->maxPlayers)
+                                                                   : host_.maxPlayers;
             add(RowId::HostStart, RowKind::Action, tr("Begin Game"), {},
-                net && !levels.empty() && (coop || host_.teams <= host_.maxPlayers) &&
-                    levels[static_cast<size_t>(host_.level)].supports(hostMode()));
+                net && selected && (coop || host_.teams <= slots) && selected->supports(hostMode(), host_.modeId));
             add(RowId::HostBack, RowKind::Action, tr("Back"));
             break;
         }
@@ -648,8 +657,11 @@ int MultiplayerScreen::rowOf(RowId id) const {
 // Host fields in two columns with the map list, the Join table with the details pane, the Lobby roster with the chat.
 void MultiplayerScreen::layoutRows(const MpState& st) {
     int infoOrd = 0;
-    int colA = 0, colB = 0;
-    const bool teamLobby = st.mode == GameMode::TeamDeathmatch;
+    const int columns = lobbyColumns(st);
+    const auto column = [columns](const RosterRow& pl) { return std::clamp(pl.team, 0, columns - 1); };
+    int counts[4] = {}, ordinals[4] = {};
+    for (const auto& pl : st.roster)
+        ++counts[column(pl)];
     for (Row& r : rows_) {
         switch (r.id) {
             case RowId::MenuName:
@@ -733,16 +745,13 @@ void MultiplayerScreen::layoutRows(const MpState& st) {
                 }
                 break;
             case RowId::LobbyPlayer: {
-                const bool second = teamLobby && r.index < static_cast<int>(st.roster.size()) &&
-                                    (st.roster[static_cast<size_t>(r.index)].team & 1) == 1;
-                int& ord = second ? colB : colA;
-                if (teamLobby)
-                    r.rect = {second ? 600.0f : 80.0f, 276 + static_cast<float>(ord) * 56, 500, 50};
-                else {
-                    const float step = std::min(50.0f, 398.0f / std::max(1.0f, float(st.roster.size())));
-                    r.rect = {80, 262 + static_cast<float>(ord) * step, 1020, step - 6};
-                }
-                ++ord;
+                const int col = column(st.roster[static_cast<size_t>(r.index)]);
+                const float width = kRosterWidth / static_cast<float>(columns);
+                const float top = columns > 1 ? 276.0f : 262.0f;
+                const float step =
+                    std::min(columns > 1 ? 56.0f : 50.0f, (668.0f - top) / static_cast<float>(counts[col]));
+                r.rect = {80 + static_cast<float>(col) * width, top + static_cast<float>(ordinals[col]++) * step,
+                          width - (columns > 1 ? 12.0f : 0.0f), step - (step < 36 ? 3.0f : 6.0f)};
                 break;
             }
             case RowId::LobbyChat:
@@ -1662,7 +1671,7 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                         sel ? th.panelRaised : withAlpha(th.inset, 150));
                 if (sel)
                     d.outline(p.map(ir), lfoc ? th.select : th.gilt, 2.0f, 4);
-                const bool supp = e.supports(hostMode());
+                const bool supp = e.supports(hostMode(), host_.modeId);
                 p.text(d, {ir.x + 16, ir.y, ir.w - (e.game.empty() ? 140 : 270), ir.h}, e.title, FontRole::Body,
                        !supp ? th.textDisabled : (sel ? th.heading : th.text), TextAlign::Left, 24);
                 if (!e.game.empty()) // which game the map comes from
@@ -1731,7 +1740,10 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                              (me.author.empty() ? tr("mod pack") : me.author) +
                                  (me.game.empty() ? std::string() : "  (" + me.game + ")"),
                              th.ember);
-                if (!me.supports(hostMode()))
+                if (host_.teams > host_.maxPlayers || (me.maxPlayers > 0 && host_.teams > me.maxPlayers))
+                    p.text(d, {pv.x, pv.y + 646, pv.w, 34}, tr("Each team needs a player slot."), FontRole::Body,
+                           th.bad, TextAlign::Left, 22);
+                else if (!me.supports(hostMode(), host_.modeId))
                     p.text(d, {pv.x, pv.y + 646, pv.w, 34},
                            tr("This map does not support ") + tr(modeName(hostMode())) + ".", FontRole::Body, th.bad,
                            TextAlign::Left, 22);
@@ -1835,6 +1847,23 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                         const Color sw = pl.colour >= 0 ? colourRgba(pl.colour)
                                          : pl.team >= 0 ? teamRgba(st.teamColors, pl.team)
                                                         : colourRgba(pl.id);
+                        if (r.rect.w < 450 || r.rect.h < 38) {
+                            // Three or four teams, or a full server. Reserve room for Ready even with long names.
+                            const bool stacked = r.rect.h >= 44;
+                            const float nameH = stacked ? r.rect.h * 0.55f : r.rect.h;
+                            d.rect(p.map({r.rect.x + 6, r.rect.y + 4, 5, r.rect.h - 8}), sw, 2);
+                            p.text(d, {r.rect.x + 18, r.rect.y, r.rect.w - (stacked ? 24 : 112), nameH},
+                                   pl.name + (pl.self ? tr("  (you)") : "") + (pl.host ? tr("  host") : ""),
+                                   FontRole::Body, pl.self ? th.heading : th.text, TextAlign::Left, stacked ? 21 : 17);
+                            if (stacked)
+                                p.text(d, {r.rect.x + 18, r.rect.y + nameH, r.rect.w - 112, r.rect.h - nameH},
+                                       pl.characterName, FontRole::Small, th.textMuted, TextAlign::Left, 16);
+                            const float offset = stacked ? nameH : 0.0f;
+                            p.text(d, {r.rect.right() - 90, r.rect.y + offset, 82, r.rect.h - offset},
+                                   pl.ready ? tr("READY") : tr("WAITING"), FontRole::Small,
+                                   pl.ready ? th.good : th.textMuted, TextAlign::Right, 15);
+                            break;
+                        }
                         d.rect(p.map({r.rect.x + 12, r.rect.y + 9, 14, r.rect.h - 18}), sw, 3);
                         p.text(d, {r.rect.x + 40, r.rect.y, r.rect.w - 220, r.rect.h},
                                pl.name + (pl.self ? tr("  (you)") : "") + (pl.host ? tr("  host") : "") +
@@ -1916,10 +1945,8 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
             for (const RosterRow& pl : st.roster)
                 ready += pl.ready ? 1 : 0;
             if (team) {
-                int teams = 2; // custom modes play with up to four teams: one column per team on the roster
-                for (const RosterRow& pl : st.roster)
-                    teams = std::max(teams, std::min(pl.team + 1, 4));
-                const float colW = 1020.0f / static_cast<float>(teams);
+                const int teams = lobbyColumns(st);
+                const float colW = kRosterWidth / static_cast<float>(teams);
                 for (int t = 0; t < teams; ++t) {
                     const float x = kM + static_cast<float>(t) * colW;
                     d.rect(p.map({x, 258, colW - 20, 6}), teamRgba(st.teamColors, t));

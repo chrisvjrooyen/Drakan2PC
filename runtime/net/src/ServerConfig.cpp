@@ -130,7 +130,7 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
             "results-sec",   "status-sec",   "log",          "mods",          "ready-start",  "lobby-countdown",
             "host-kick",     "command-file", "keep-running", "start-empty",   "map-rotation", "allowed-characters",
             "required-mods", "mods-folder",  "campaign",     "server-saves",  "saves-folder", "saves-max",
-            "friendly-fire", "game-folder",  "iso",          "setup-done"};
+            "friendly-fire", "game-folder",  "iso",          "setup-done",    "teams"};
         for (const char* k : kKnown)
             if (key == k)
                 return true;
@@ -162,6 +162,10 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
             opt.config.mode = MatchMode::Coop;
         else
             return bad("dm, tdm or coop");
+    } else if (key == "teams") {
+        if (!parseUint(value, kMaxTeams, v) || v < 2)
+            return bad("2..4");
+        opt.config.teams = static_cast<uint8_t>(v);
     } else if (key == "level") {
         if (value.size() > kMaxLevelLength)
             return bad("at most " + std::to_string(kMaxLevelLength) + " characters");
@@ -413,6 +417,10 @@ bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefin
                         " teams, " + std::to_string(mode->objectives.size()) + " objectives");
     }
 
+    if (opt.config.mode == MatchMode::TeamDeathmatch && opt.config.teams > opt.config.maxPlayers) {
+        error = "team deathmatch needs at least one player slot per team (raise max-players or choose fewer teams)";
+        return false;
+    }
     if (coop && !opt.config.campaign.empty()) {
         // A mod pack's campaign: its levels, from its start level; every player needs the pack.
         const ServerModPack* pack = nullptr;
@@ -506,10 +514,7 @@ bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefin
                 opt.rotation.push_back(*a);
         }
     }
-    const auto fits = [&](const ArenaDef& a) {
-        return mode ? modeFitsArena(*mode, a)
-                    : (opt.config.mode == MatchMode::TeamDeathmatch ? a.teamDeathmatch : a.deathmatch);
-    };
+    const auto fits = [&](const ArenaDef& a) { return matchFitsArena(opt.config, mode, a); };
     const ArenaDef* arena = nullptr;
     if (!cfg.mapRotation.empty() && !opt.config.level.empty()) {
         const ArenaDef* want = maps.find(opt.config.level);
@@ -542,6 +547,8 @@ bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefin
                 modeFitsArena(*mode, *arena, &why);
             error = "map '" + arena->name + "' does not fit " +
                     (mode ? "game mode '" + mode->id + "': " + why : std::string(modeText(opt.config.mode)));
+            if (!mode && opt.config.mode == MatchMode::TeamDeathmatch && opt.config.teams > arena->maxPlayers)
+                error += " with " + std::to_string(opt.config.teams) + " teams";
             return false;
         }
         opt.hasArena = true;

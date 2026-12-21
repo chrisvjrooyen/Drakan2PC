@@ -467,6 +467,7 @@ drakan::net::ServerOptions buildServerOptions(const Cmd& c) {
         level = g_levelName;
     }
     ServerOptions so;
+    applyDrakanPvpTuning(so); // custom modes can override the standard 3-second respawn delay below
     so.config.mode = c.host.mode == 2   ? MatchMode::Coop
                      : c.host.mode == 1 ? MatchMode::TeamDeathmatch
                                         : MatchMode::Deathmatch;
@@ -484,8 +485,7 @@ drakan::net::ServerOptions buildServerOptions(const Cmd& c) {
         so.config.mode = customMode->teamBase ? MatchMode::TeamDeathmatch : MatchMode::Deathmatch;
     if (const drakan::net::ArenaDef* arena = drakan_arena::findMap(level);
         arena && so.config.mode != MatchMode::Coop && arena->supportsOotfRules(c.host.ootfRules) &&
-        (customMode ? drakan::net::modeFitsArena(*customMode, *arena)
-                    : (so.config.mode == MatchMode::TeamDeathmatch ? arena->teamDeathmatch : arena->deathmatch))) {
+        drakan::net::matchFitsArena(so.config, customMode, *arena)) {
         // A multiplayer map: the server also owns its spawn choice and its pickups (MatchServer arena options).
         so.hasArena = true;
         so.arena = *arena;
@@ -530,7 +530,6 @@ drakan::net::ServerOptions buildServerOptions(const Cmd& c) {
     // last-standing match with three: the third would otherwise join a match in progress and watch).
     if (const char* ap = std::getenv("DRAKAN_NET_AUTO_START_PLAYERS"); ap && *ap && c.host.autoStart)
         so.autoStartPlayers = static_cast<uint8_t>(std::clamp(std::atoi(ap), 1, static_cast<int>(kMaxPlayers)));
-    applyDrakanPvpTuning(so); // melee reach, weapon limits, damage x3, respawn after 3 s (MatchServer.h)
     if (const char* hr = std::getenv("DRAKAN_PVP_MAX_HIT_RANGE"); hr && *hr) // test aid: the harness's ghosts are held
     {
         so.maxHitRange = static_cast<float>(std::atof(hr)); // next to each player, far from the real spawns

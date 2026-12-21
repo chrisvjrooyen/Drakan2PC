@@ -128,6 +128,7 @@ void usage() {
         "  --password TEXT   require this password to join\n"
         "  --max-players N   1..16 (default 8)\n"
         "  --mode dm|tdm|coop deathmatch, team deathmatch or co-op campaign (default dm)\n"
+        "  --teams N         2, 3 or 4 teams in standard team deathmatch (default 2)\n"
         "  --level NAME      co-op: the campaign level to start from (1A, Surdana or \"Level 1A - Surdana\"; default\n"
         "                    the first level). Deathmatch: a multiplayer map name or id (default the first map\n"
         "                    that fits the mode); it gives the spawn points and pickups\n"
