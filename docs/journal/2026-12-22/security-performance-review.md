@@ -62,3 +62,14 @@ The items above that are now closed:
   and the next `sync()` hung. The game makes one runtime, so players could not reach it.
 
 Still open: `PS2Memory::m_ioRegisters`, as above.
+
+## Second follow-up, same day
+
+* **Rust**: Tauri 2.13.1 (npm `cli` 2.13.1, `api` 2.13.0) brings `glib` 0.22.11 and drops `chrono` and
+  `proc-macro-error`. The Windows shell builds and its 36 tests pass; the Linux shell was not built here.
+* **Ruined Village save**: not damaged. The header puts the end of the index 3,292 bytes before the end of the file, and
+  all 421 entries are valid. The rest is the end of a longer save written over: `sceMcOpen` with the create flag did not
+  empty the file, as a real card does. Fixed in `MemoryCard.cpp`; the save editor (`drakan-formats`) and `savetool.py`
+  ignore such bytes and drop them when they write. All 80 local saves read now.
+* **I/O registers**: `m_ioRegisters` is an `IoRegisterFile` (two flat tables, `ps2_io_registers.h`). 18 lookups, about
+  one DMA kick, take 21 ns instead of 86 ns in a stand-alone benchmark (MSVC 19.29, `/O2`). Not visible in fps.
