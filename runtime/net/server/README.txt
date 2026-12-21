@@ -29,7 +29,7 @@ Until server.ini has `setup-done = yes`, DrakanServer.exe opens on the setup pag
                  dropdown: any disc, PAL (Europe) SCES-500.06 or USA (NTSC-U) SCUS-97128.
   3 Mod packs    the mods folder, then dropdowns with a tick box per pack: the packs every player must have, and
                  the packs the server list names.
-  4 Map packs    extra map pack files (mp_maps.ini format): Add and Remove.
+  4 Map packs    Add or remove mp_maps.ini files or ZIP packs containing maps/*.ini.
   5 The server   name, UDP port, game type and password.
 Finish saves the answers to server.ini (`setup-done = yes`) and starts the server; Finish without starting only
 saves. The console: Enter keeps the value in [brackets], `none` clears it, `quit` leaves without starting or
@@ -174,6 +174,8 @@ is showing, else when the current match is over); restart (server restart).
                                                  deathmatch.
   teams               2              next match  2, 3 or 4 teams in standard team deathmatch. Allow at least one
                                                  player slot per team. Custom modes set their own team count.
+  arena-group         all            next match  all maps or one imported group. Choose air for Dragon's Duel,
+                                                 ground for foot combat or master for Dragon Master.
   campaign            (empty)        next match  co-op: the campaign; empty = the disc's own, else the campaign id
                                                  of a pack in the mods folder (see campaigns). Its pack becomes
                                                  required.
@@ -182,8 +184,8 @@ is showing, else when the current match is over); restart (server restart).
                                                  campaign's first level, or the first map that fits.
   map-rotation        (empty)        now         the maps that may be played, in order, comma separated. Empty =
                                                  every map that fits the game type.
-  maps                (empty)        next match  extra maps and game modes from a map pack file (mp_maps.ini
-                                                 format); repeat the line for more files.
+  maps                (empty)        next match  mp_maps.ini, a ZIP or a folder pack containing maps/*.ini.
+                                                 Repeat the line for each file or pack.
   game-mode           (empty)        next match  a custom game mode id (deathmatch only), for example a capture or
                                                  a lives mode; it also sets the limits it names.
   frag-limit          20             now         kills that win a deathmatch, 0 = no limit. Lowered below the
@@ -243,6 +245,19 @@ Deathmatch: `level` names a multiplayer map (or leave it empty for the first one
 Next map go through the map rotation (`map-rotation`, or every map the server knows when it is empty); `maps` adds
 the maps and modes of a map pack.
 
+For the imported Order of the Flame arenas, select your own ootf-levels.zip under Settings > Map packs, then
+choose an arena group on the Match tab. Every versus player needs the selected packs enabled in the same build.
+The console accepts the same choices. Replace the example path with your pack's actual location.
+
+  DrakanServerConsole.exe --mode dm --maps "C:\DrakanPC\mods\ootf-levels.zip" --arena-group air
+  DrakanServerConsole.exe --mode tdm --teams 3 --maps "C:\DrakanPC\mods\ootf-levels.zip" --arena-group master
+
+Leave level blank for the first compatible map. A selected group rotates in the pack's order after results.
+An explicit map-rotation narrows and orders that list. Use the commands maps and modes to check the choices.
+Use set arena-group all to go back to all maps. Clear an explicit starting level before changing groups.
+The server reads only the manifest and direct maps/*.ini entries of an explicitly selected pack. It extracts
+nothing and runs no pack code. A regular mods-folder scan still reads only manifests.
+
 Empty servers and always-on matches
 -----------------------------------
 `start` (the window's Start match now) works with nobody connected: the match loads and runs, the time limit runs,
@@ -263,8 +278,8 @@ campaign and game mode wait for the next match; port, bind, tick-rate and start-
 Co-op campaigns, characters and saves
 -------------------------------------
 Campaigns: `campaign` chooses what co-op plays: the disc's campaign (empty) or a campaign pack (a mod pack whose
-manifest says `campaign = "<id>"`, such as Order of the Flame) found in `mods-folder`. The server reads only each
-pack's manifest; it never opens, unpacks or runs anything else in a pack. Every player needs that pack; the players'
+manifest says `campaign = "<id>"`, such as Order of the Flame) found in `mods-folder`. Campaign discovery reads
+only the manifest of each pack. Every player needs that pack. The players'
 games switch to the campaign when they join. `campaigns` lists them, `levels` lists the chosen campaign's levels.
 
 Characters: `allowed-characters` (the window's Co-op tab, or `characters allow|deny`) limits the stand-in characters

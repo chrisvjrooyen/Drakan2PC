@@ -475,7 +475,8 @@ bool runConsoleSetup(ServerSettings& s, std::istream& in, std::ostream& out) {
     }
 
     // 4. Map packs.
-    out << "\n4/5  Map packs: extra multiplayer maps and modes (mp_maps.ini format files).\n";
+    out << "\n4/5  Map packs: mp_maps.ini or ZIP/folder packs containing maps/*.ini. Players need these packs for "
+           "versus matches.\n";
     for (;;) {
         if (!a.ask("     Map pack files (comma separated)", joinList(c.mapPacks), v))
             return false;
@@ -483,7 +484,7 @@ bool runConsoleSetup(ServerSettings& s, std::istream& in, std::ostream& out) {
         std::string missing;
         for (const std::string& f : splitList(v)) {
             files.push_back(unquote(f));
-            if (!isFile(common::pathFromUtf8(files.back())))
+            if (!isFile(common::pathFromUtf8(files.back())) && !isDir(common::pathFromUtf8(files.back())))
                 missing = files.back();
         }
         if (!missing.empty()) {

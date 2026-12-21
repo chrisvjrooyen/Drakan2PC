@@ -132,7 +132,8 @@ void usage() {
         "  --level NAME      co-op: the campaign level to start from (1A, Surdana or \"Level 1A - Surdana\"; default\n"
         "                    the first level). Deathmatch: a multiplayer map name or id (default the first map\n"
         "                    that fits the mode); it gives the spawn points and pickups\n"
-        "  --maps FILE       extra multiplayer map and mode definitions (the mp_maps.ini format); repeatable\n"
+        "  --maps PATH       mp_maps.ini or a ZIP/folder pack containing maps/*.ini (repeatable)\n"
+        "  --arena-group ID  all (default), air (Dragon's Duel), ground or master (Dragon Master)\n"
         "  --game-mode ID    custom game mode ([mode <id>] of the built-in list or --maps files): scoring,\n"
         "                    teams, friendly fire, capture / hold objectives; also sets the limits it names\n"
         "  --frag-limit N    kills to win, 0 = none (default 20)\n"
@@ -301,14 +302,14 @@ int main(int argc, char** argv) {
             host.setConfigPath(drakan::common::utf8FromPath(beside));
         }
     }
-    for (const auto& [key, value] : cli) {
-        drakan::net::DedicatedServerConfig scratch = drakan::net::defaultDedicatedServerConfig();
+    if (!cli.empty()) {
         std::string error;
-        if (!drakan::net::applyServerSetting(scratch, key, value, error) || !host.settings().set(key, value, error)) {
-            std::fprintf(stderr, "--%s: %s\n", key.c_str(), error.c_str());
+        if (!host.settings().applyCommandLine(cli, error)) {
+            std::fprintf(stderr, "%s\n", error.c_str());
             usage();
             return 2;
         }
+        host.settingsChanged();
     }
 
     g_host = &host;

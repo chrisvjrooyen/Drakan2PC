@@ -78,7 +78,8 @@ struct HostSnapshot {
         std::string id, name, description;
         std::string level; // the level it is built on
         std::string game;  // "Drakan 1" / "Drakan 2" / ""
-        std::string rules; // "air", "ground", "master of the dragon" (Order of the Flame rules), "" = none
+        std::string rules; // "air", "ground", "master" (Order of the Flame rules), "" = none
+        uint32_t order = UINT32_MAX;
         bool dm = true, tdm = true;
         unsigned maxPlayers = 8;
         unsigned spawns = 0, pickups = 0;
@@ -113,6 +114,10 @@ struct HostSnapshot {
     std::string launchSave;            // the save the next co-op match starts from ("" = from the level)
     std::string workDir;               // the server's working folder (relative paths in settings start here)
     std::vector<std::pair<std::string, std::string>> settings; // key, value (password shown as typed)
+    // The window previews unsaved edits. Keep its choices in the same order as the next match and rotation.
+    std::vector<std::string> levelOptions(const std::string& mode, const std::string& campaignId,
+                                          const std::string& group, const std::string& teams,
+                                          const std::vector<std::string>& mapRotation) const;
     uint64_t version = 0;
 };
 
@@ -147,6 +152,9 @@ public:
 
     // ---- any thread
     void post(const std::string& commandLine);
+    // Validate related edits together on the server thread. Setup saves and starts only after successful validation.
+    using Changes = std::vector<std::pair<std::string, std::string>>;
+    void postSettings(Changes changes, bool save = false, bool start = false);
     HostSnapshot snapshot() const;
     std::vector<LogLine> logSince(uint64_t afterSeq) const;
     void requestQuit() { quit_ = true; }
@@ -193,7 +201,7 @@ private:
     void cmdMode(const std::vector<std::string>& a);
     void cmdLevel(const std::vector<std::string>& a);
     void cmdGet(const std::vector<std::string>& a);
-    void cmdSave(const std::vector<std::string>& a);
+    bool cmdSave(const std::vector<std::string>& a);
     void cmdLoad(const std::vector<std::string>& a);
     void cmdServer(const std::vector<std::string>& a);
     void cmdResults(net::ResultsChoice c, const char* what);
@@ -242,7 +250,12 @@ private:
     int exitCode_ = 0;
 
     mutable std::mutex queueMutex_;
-    std::vector<std::string> queue_;
+    struct Request {
+        std::string command;
+        Changes changes;
+        bool save = false, start = false;
+    };
+    std::vector<Request> queue_;
 
     mutable std::mutex logMutex_;
     std::deque<LogLine> log_;

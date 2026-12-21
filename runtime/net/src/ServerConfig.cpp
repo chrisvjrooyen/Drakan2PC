@@ -130,7 +130,7 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
             "results-sec",   "status-sec",   "log",          "mods",          "ready-start",  "lobby-countdown",
             "host-kick",     "command-file", "keep-running", "start-empty",   "map-rotation", "allowed-characters",
             "required-mods", "mods-folder",  "campaign",     "server-saves",  "saves-folder", "saves-max",
-            "friendly-fire", "game-folder",  "iso",          "setup-done",    "teams"};
+            "friendly-fire", "game-folder",  "iso",          "setup-done",    "teams",        "arena-group"};
         for (const char* k : kKnown)
             if (key == k)
                 return true;
@@ -166,6 +166,18 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
         if (!parseUint(value, kMaxTeams, v) || v < 2)
             return bad("2..4");
         opt.config.teams = static_cast<uint8_t>(v);
+    } else if (key == "arena-group") {
+        const auto group = lower(value);
+        if (group == "all")
+            cfg.arenaGroup = OotfArenaRules::None;
+        else if (group == "air")
+            cfg.arenaGroup = OotfArenaRules::Air;
+        else if (group == "ground")
+            cfg.arenaGroup = OotfArenaRules::Ground;
+        else if (group == "master")
+            cfg.arenaGroup = OotfArenaRules::MasterOfTheDragon;
+        else
+            return bad("all, air, ground or master");
     } else if (key == "level") {
         if (value.size() > kMaxLevelLength)
             return bad("at most " + std::to_string(kMaxLevelLength) + " characters");
@@ -390,7 +402,7 @@ bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefin
     maps.add(builtinArenaText(), "built-in", &errors);
     modes.add(builtinArenaText(), "built-in", &errors);
     for (const MapDefinitions& m : extraMaps) {
-        maps.add(m.text, m.origin, &errors);
+        maps.add(m.text, m.origin, &errors, m.defaultGame);
         modes.add(m.text, m.origin, &errors);
     }
     for (const std::string& e : errors)
@@ -398,6 +410,21 @@ bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefin
     opt.modes = modes.modes();
 
     const bool coop = opt.config.mode == MatchMode::Coop;
+    const auto requirePack = [&](const std::string& id) {
+        if (!validPackId(id)) {
+            error = "invalid multiplayer pack id '" + id + "'";
+            return false;
+        }
+        for (const auto& existing : opt.requiredMods)
+            if (lower(existing) == lower(id))
+                return true;
+        if (opt.requiredMods.size() >= kMaxHelloMods) {
+            error = "too many required mods to include '" + id + "' (maximum " + std::to_string(kMaxHelloMods) + ")";
+            return false;
+        }
+        opt.requiredMods.push_back(id);
+        return true;
+    };
     opt.playerLimit = opt.config.maxPlayers;
     const ModeDef* mode = nullptr;
     if (!cfg.gameMode.empty()) {
@@ -468,10 +495,8 @@ bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefin
             return false;
         }
         opt.config.level = level;
-        if (std::none_of(opt.requiredMods.begin(), opt.requiredMods.end(),
-                         [&](const std::string& m) { return lower(m) == lower(pack->id); }) &&
-            opt.requiredMods.size() < kMaxHelloMods)
-            opt.requiredMods.push_back(pack->id); // the campaign's pack is needed to play it
+        if (!requirePack(pack->id))
+            return false;
         notes.push_back("co-op campaign '" + (pack->campaignName.empty() ? pack->campaign : pack->campaignName) +
                         "' from '" + level + "' (mod pack " + pack->id + ")");
         return true;
@@ -499,9 +524,22 @@ bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefin
 
     // "Next map" on the results screen and the vote walk through the rotation: the admin's map-rotation (only those
     // maps may be played) or the whole list.
+    opt.config.campaign.clear(); // switching from a campaign pack to an arena does not launch that campaign
+    for (const auto& m : extraMaps)
+        if (!m.packId.empty() && !requirePack(m.packId))
+            return false;
+    const auto inGroup = [&](const ArenaDef& a) {
+        return a.supportsOotfRules(a.ootfRules) && a.supportsOotfRules(cfg.arenaGroup);
+    };
+    opt.autoRotateArena = cfg.arenaGroup != OotfArenaRules::None;
     opt.rotation.clear();
     if (cfg.mapRotation.empty()) {
-        opt.rotation = maps.arenas();
+        for (const auto& a : maps.arenas())
+            if (inGroup(a))
+                opt.rotation.push_back(a);
+        if (opt.autoRotateArena)
+            std::stable_sort(opt.rotation.begin(), opt.rotation.end(),
+                             [](const auto& a, const auto& b) { return a.ootfOrder < b.ootfOrder; });
     } else {
         for (const std::string& n : cfg.mapRotation) {
             const ArenaDef* a = maps.find(n);
@@ -509,18 +547,30 @@ bool finalizeServerConfig(DedicatedServerConfig& cfg, const std::vector<MapDefin
                 error = "map-rotation: no multiplayer map '" + n + "' (`maps` lists them)";
                 return false;
             }
-            if (std::none_of(opt.rotation.begin(), opt.rotation.end(),
-                             [&](const ArenaDef& r) { return r.id == a->id; }))
+            if (inGroup(*a) && std::none_of(opt.rotation.begin(), opt.rotation.end(),
+                                            [&](const ArenaDef& r) { return r.id == a->id; }))
                 opt.rotation.push_back(*a);
         }
     }
     const auto fits = [&](const ArenaDef& a) { return matchFitsArena(opt.config, mode, a); };
     const ArenaDef* arena = nullptr;
-    if (!cfg.mapRotation.empty() && !opt.config.level.empty()) {
+    if (opt.autoRotateArena && opt.rotation.empty()) {
+        error = "no maps in the selected arena-group (check maps and map-rotation)";
+        return false;
+    }
+    if (!opt.config.level.empty()) {
         const ArenaDef* want = maps.find(opt.config.level);
-        if (want && std::none_of(opt.rotation.begin(), opt.rotation.end(),
-                                 [&](const ArenaDef& r) { return r.id == want->id; })) {
-            error = "map '" + want->name + "' is not in map-rotation (add it with `rotation add`)";
+        if ((want && !inGroup(*want)) || (!want && opt.autoRotateArena)) {
+            error = "map '" + opt.config.level + "' does not support the selected arena rules";
+            return false;
+        }
+        if (!want && mode && !mode->objectives.empty()) {
+            error = "game mode '" + mode->id + "' requires a multiplayer map with objective markers";
+            return false;
+        }
+        if (!cfg.mapRotation.empty() && (!want || std::none_of(opt.rotation.begin(), opt.rotation.end(),
+                                                               [&](const ArenaDef& r) { return r.id == want->id; }))) {
+            error = "map '" + opt.config.level + "' is not in map-rotation (add it with `rotation add`)";
             return false;
         }
     }

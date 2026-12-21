@@ -1,7 +1,11 @@
 #include "ServerSettings.h"
 
+#include "ModFolder.h"
+#include "common/Path.h"
+
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <set>
 #include <sstream>
 
@@ -94,6 +98,9 @@ const std::vector<SettingInfo>& serverSettings() {
         {"teams", "Number of teams", "What to play", K::Number, A::NextMatch, "2",
          "Standard team deathmatch uses 2, 3 or 4 teams. Allow at least one player slot per team. A custom mode sets "
          "its own team count."},
+        {"arena-group", "Arena group", "What to play", K::ArenaGroup, A::NextMatch, "all",
+         "All maps, or one Order of the Flame group from a selected map pack. Air plays Dragon's Duel. Ground uses "
+         "foot combat. Master plays Dragon Master. A map rotation can narrow the group further."},
         {"campaign", "Co-op campaign", "What to play", K::Campaign, A::NextMatch, "",
          "Co-op: the campaign to play. Empty = the disc's own campaign; else the campaign id of a mod pack in the mods "
          "folder (campaigns lists them). Every player needs that pack."},
@@ -105,8 +112,8 @@ const std::vector<SettingInfo>& serverSettings() {
          "The multiplayer maps that may be played, in order, comma separated (names or ids). Next map, the map vote "
          "and nextmap only offer these, and level only accepts these. Empty = every map that fits the game type."},
         {"maps", "Map packs", "What to play", K::File, A::NextMatch, "",
-         "Extra multiplayer maps and game modes from map pack files in the mp_maps.ini format (several files: repeat "
-         "the line in server.ini, or separate them with commas)."},
+         "Choose mp_maps.ini files or mod packs (ZIP or folder) with maps/*.ini. Players need these packs for "
+         "versus matches. Repeat the line in server.ini or separate paths with commas here."},
         {"game-mode", "Custom game mode", "What to play", K::GameMode, A::NextMatch, "",
          "A custom game mode id from the built-in list or a map pack (deathmatch only), for example a capture or a "
          "lives mode. Empty = a standard match. It also sets the limits it names."},
@@ -235,6 +242,33 @@ bool ServerSettings::set(const std::string& key, const std::string& value, std::
     return true;
 }
 
+bool ServerSettings::applyCommandLine(const std::vector<std::pair<std::string, std::string>>& options,
+                                      std::string& error) {
+    ServerSettings trial = *this;
+    net::DedicatedServerConfig cfg = net::defaultDedicatedServerConfig();
+    bool replaceMaps = true;
+    for (const auto& [key, value] : options) {
+        if (!net::applyServerSetting(cfg, key, value, error)) {
+            error = "--" + key + ": " + error;
+            return false;
+        }
+        if (normalKey(key) == "maps") {
+            if (replaceMaps)
+                trial.maps_.clear();
+            replaceMaps = false;
+            if (value.find_first_of("\r\n") != std::string::npos) {
+                error = "--maps: a path cannot span lines";
+                return false;
+            }
+            if (!value.empty())
+                trial.maps_.push_back(value);
+        } else if (!trial.set(key, value, error))
+            return false;
+    }
+    *this = std::move(trial);
+    return true;
+}
+
 bool ServerSettings::loadText(const std::string& text, const std::string& origin, std::vector<std::string>& errors) {
     // Checked with the same parser the server always used, then taken over line by line.
     net::DedicatedServerConfig scratch = net::defaultDedicatedServerConfig();
@@ -348,6 +382,32 @@ std::string ServerSettings::saveText(const std::string& original) const {
     return out;
 }
 
+bool ServerSettings::readMaps(const ReadFile& readFile, std::vector<net::MapDefinitions>& extra,
+                              std::string& error) const {
+    for (const std::string& f : maps_) {
+        const auto path = common::pathFromUtf8(f);
+        std::error_code ec;
+        std::string ext = common::utf8FromPath(path.extension());
+        for (char& c : ext)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (ext == ".zip" || std::filesystem::is_directory(path, ec)) {
+            if (!readMapPack(f, extra, error)) {
+                error = "cannot load the map pack " + f + ": " + error;
+                return false;
+            }
+        } else {
+            net::MapDefinitions m;
+            m.origin = f;
+            if (!readFile || !readFile(f, m.text)) {
+                error = "cannot read the maps file " + f;
+                return false;
+            }
+            extra.push_back(std::move(m));
+        }
+    }
+    return true;
+}
+
 bool ServerSettings::build(net::DedicatedServerConfig& cfg, const ReadFile& readFile, std::vector<std::string>& notes,
                            std::string& error, const ScanMods& scanMods) const {
     cfg = net::defaultDedicatedServerConfig();
@@ -366,15 +426,8 @@ bool ServerSettings::build(net::DedicatedServerConfig& cfg, const ReadFile& read
         }
     }
     std::vector<net::MapDefinitions> extra;
-    for (const std::string& f : cfg.mapFiles) {
-        net::MapDefinitions m;
-        m.origin = f;
-        if (!readFile || !readFile(f, m.text)) {
-            error = "cannot read the maps file " + f;
-            return false;
-        }
-        extra.push_back(std::move(m));
-    }
+    if (!readMaps(readFile, extra, error))
+        return false;
     if (scanMods)
         cfg.modPacks = scanMods(cfg.modsFolder);
     return net::finalizeServerConfig(cfg, extra, notes, error);

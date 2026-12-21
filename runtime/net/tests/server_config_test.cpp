@@ -206,6 +206,63 @@ void teamCapacity() {
     CHECK(cfg.options.config.teams == 3);
 }
 
+void arenaGroups() {
+    const auto arena = [](const std::string& id, const std::string& rules, int order) {
+        return "[arena " + id + "]\nname = " + id + "\nlevel = Test\nootf_rules = " + rules +
+               "\nootf_order = " + std::to_string(order) + "\nspawn = 0 0 0\nspawn = 100 0 0\n";
+    };
+    const std::vector<MapDefinitions> extra = {
+        {"maps/sky.ini", arena("sky2", "air", 2) + arena("sky1", "air", 1), "sky-pack", "Drakan 1"},
+        {"maps/land.ini",
+         arena("land", "ground", 0) + arena("unfinished", "qod", 4) + arena("crown", "qod", 3) +
+             "marker = zone 0 0 0 name=Red dragon launch pad\n"
+             "pickup = 1000 0 1000 1 rewards=soul_crystal\n"
+             "[mode flags]\nname = Flags\nobjective = capture\n",
+         "sky-pack"}};
+    std::vector<std::string> notes;
+    std::string error;
+    auto cfg = defaultDedicatedServerConfig();
+    CHECK(!applyServerSetting(cfg, "arena-group", "unknown", error));
+    CHECK(applyServerSetting(cfg, "arena-group", "AIR", error));
+    CHECK(!finalizeServerConfig(cfg, {}, notes, error));
+    CHECK(applyServerSetting(cfg, "campaign", "ootf", error));
+    CHECK(applyServerSetting(cfg, "required-mods", "SKY-PACK", error));
+    CHECK(finalizeServerConfig(cfg, extra, notes, error));
+    CHECK(cfg.options.rotation.size() == 2 && cfg.options.rotation[0].id == "sky1");
+    CHECK(cfg.options.autoRotateArena && cfg.options.arena.game == "Drakan 1");
+    CHECK(cfg.options.requiredMods.size() == 1 && cfg.options.config.campaign.empty());
+
+    cfg = defaultDedicatedServerConfig();
+    CHECK(applyServerSetting(cfg, "arena-group", "air", error));
+    CHECK(applyServerSetting(cfg, "map-rotation", "land,sky2,sky1", error));
+    CHECK(finalizeServerConfig(cfg, extra, notes, error));
+    CHECK(cfg.options.rotation.size() == 2 && cfg.options.rotation[0].id == "sky2");
+    CHECK(cfg.options.requiredMods == std::vector<std::string>{"sky-pack"});
+    CHECK(applyServerSetting(cfg, "level", "land", error));
+    CHECK(!finalizeServerConfig(cfg, extra, notes, error));
+    CHECK(applyServerSetting(cfg, "level", "unknown", error));
+    CHECK(!finalizeServerConfig(cfg, extra, notes, error));
+
+    cfg = defaultDedicatedServerConfig();
+    CHECK(applyServerSetting(cfg, "arena-group", "master", error));
+    CHECK(finalizeServerConfig(cfg, extra, notes, error));
+    CHECK(cfg.options.rotation.size() == 1 && cfg.options.arena.id == "crown");
+    CHECK(applyServerSetting(cfg, "level", "unfinished", error));
+    CHECK(!finalizeServerConfig(cfg, extra, notes, error));
+
+    cfg = defaultDedicatedServerConfig();
+    CHECK(applyServerSetting(cfg, "mode", "coop", error));
+    CHECK(finalizeServerConfig(cfg, extra, notes, error));
+    CHECK(cfg.options.requiredMods.empty() && !cfg.options.hasArena);
+    cfg = defaultDedicatedServerConfig();
+    cfg.options.requiredMods.resize(kMaxHelloMods, "another");
+    CHECK(!finalizeServerConfig(cfg, extra, notes, error) && error.find("too many") != std::string::npos);
+    cfg = defaultDedicatedServerConfig();
+    CHECK(applyServerSetting(cfg, "game-mode", "flags", error));
+    CHECK(applyServerSetting(cfg, "level", "Surdana", error));
+    CHECK(!finalizeServerConfig(cfg, extra, notes, error) && error.find("objective") != std::string::npos);
+}
+
 void shippedIni() {
 #ifdef DRAKAN_SERVER_INI
     std::ifstream in(DRAKAN_SERVER_INI, std::ios::binary);
@@ -235,6 +292,7 @@ int main() {
     finalizeCoop();
     finalizePvp();
     teamCapacity();
+    arenaGroups();
     shippedIni();
     std::puts("net_server_config_test ok");
     return 0;

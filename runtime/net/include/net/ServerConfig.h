@@ -35,9 +35,10 @@ struct DedicatedServerConfig {
     std::string commandFile;
     bool startEmpty = false;              // start the first match when the server starts, with nobody connected
     std::vector<std::string> mapRotation; // `map-rotation`: the allowed maps in order (empty = every map that fits)
-    std::string modsFolder = "mods";      // where the mod packs (and campaigns) are looked for
-    std::string savesFolder = "saves";    // where the server keeps co-op saves (ServerOptions::serverSaves)
-    unsigned savesMax = 50;               // saves kept per campaign (the oldest go first)
+    OotfArenaRules arenaGroup = OotfArenaRules::None; // optional imported arena rules and rotation
+    std::string modsFolder = "mods";                  // where the mod packs (and campaigns) are looked for
+    std::string savesFolder = "saves";                // where the server keeps co-op saves (ServerOptions::serverSaves)
+    unsigned savesMax = 50;                           // saves kept per campaign (the oldest go first)
     // The packs found in modsFolder (filled by the caller before finalizeServerConfig, which takes the campaign's pack
     // and checks required-mods against it).
     std::vector<ServerModPack> modPacks;
@@ -84,6 +85,8 @@ bool applyServerConfigText(DedicatedServerConfig& cfg, const std::string& text, 
 struct MapDefinitions {
     std::string origin;
     std::string text;
+    std::string packId{};      // an explicitly selected mod pack, empty for a standalone ini
+    std::string defaultGame{}; // the pack's game tag when its maps omit it
 };
 
 // Resolves what the settings imply once all are in: the multiplayer map and mode catalogs (built in plus `maps`), the

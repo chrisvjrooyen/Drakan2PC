@@ -185,6 +185,10 @@ void saveKeepsComments() {
         CHECK(again.get(info.key) == s.get(info.key));
     }
     CHECK(s.set("name", "two\nlines", error) == false);
+    CHECK(s.applyCommandLine({{"maps", "one.ini"}, {"maps", "two pack.zip"}, {"mode", "tdm"}}, error));
+    CHECK(s.mapFiles().size() == 2 && s.mapFiles()[0] == "one.ini" && s.mapFiles()[1] == "two pack.zip");
+    CHECK(!s.applyCommandLine({{"maps", "new.ini"}, {"teams", "5"}}, error));
+    CHECK(s.mapFiles().size() == 2 && s.get("mode") == "tdm");
 }
 
 // README.txt (shipped in the release zip) and server.ini name every command and setting, so the docs cannot drift.
@@ -220,9 +224,10 @@ struct LiveRig {
         host.setClock([this] { return now; });
         host.setTransportFactory([this] { return std::unique_ptr<Transport>(net.createTransport()); });
     }
-    MatchClient& add(const std::string& name) {
+    MatchClient& add(const std::string& name, const std::vector<std::string>& mods = {}) {
         ClientOptions co;
         co.name = name;
+        co.mods = mods;
         clientTransports.push_back(net.createTransport());
         clients.push_back(std::make_unique<MatchClient>(*clientTransports.back(), co));
         CHECK(clients.back()->connect("127.0.0.1", 47800, now));
@@ -523,6 +528,56 @@ void matchControl() {
     fs::create_directories(dir / "mods" / "broken");
     std::ofstream(dir / "mods" / "broken" / "mod.toml") << "this is = = not toml [\n";
     const std::string mods = (dir / "mods").string(), saves = (dir / "saves").string();
+
+    // A pack in mods-folder contributes a campaign only. An explicit maps setting opts into its arenas.
+    {
+        const auto pack = dir / "mods" / "test-campaign";
+        fs::create_directories(pack / "maps" / "nested");
+        std::ofstream(pack / "maps" / "duel.ini")
+            << "[arena sky2]\nname = Sky Two\nlevel = Test\nootf_rules = air\nootf_order = 2\n"
+               "spawn = 0 0 0\nspawn = 100 0 0\n"
+               "[arena sky1]\nname = Sky One\nlevel = Test\nootf_rules = air\nootf_order = 1\n"
+               "players = 2\nspawn = 0 0 0\nspawn = 100 0 0\n[mode flying]\nname = Flying\nbase = dm\n";
+        std::ofstream(pack / "maps" / "nested" / "skip.ini") << "[mode nested]\nname = Nested\n";
+        LiveRig preview;
+        auto& h = preview.host;
+        h.setConfigPath((dir / "preview.ini").string());
+        h.postSettings({{"mode", "coop"}, {"level", "1A"}, {"mods-folder", mods}, {"auto-start", "0"}}, false, true);
+        preview.run(50);
+        CHECK(h.listening() && h.snapshot().levelOptions("dm", "", "air", "2", {}).empty());
+        h.postSettings({{"campaign", "vale"}, {"level", "9B"}});
+        preview.run(50);
+        CHECK(h.matchServer()->config().level == "Level 9B - Old Keep");
+        h.postSettings({{"mode", "dm"}, {"maps", pack.string()}, {"arena-group", "air"}, {"level", ""}});
+        preview.run(50);
+        const auto snap = h.snapshot();
+        const auto sky = snap.levelOptions("dm", "", "air", "2", {});
+        CHECK(sky.size() == 2 && sky.front() == "Sky One" && sky.back() == "Sky Two");
+        CHECK(snap.levelOptions("tdm", "", "air", "4", {}) == std::vector<std::string>{"Sky Two"});
+        CHECK(snap.levelOptions("flying", "", "air", "2", {"sky2", "sky1"}).front() == "Sky Two");
+        CHECK(snap.levelOptions("nested", "", "air", "2", {}).empty());
+        CHECK(h.matchServer()->config().level == sky.front() && h.matchServer()->config().campaign.empty());
+        auto& missing = preview.add("Missing");
+        auto& player = preview.add("Installed", {"test-camp"});
+        preview.run(200);
+        CHECK(missing.rejected() && missing.rejectInfo().reason == RejectReason::MissingMods);
+        CHECK(player.connected() && player.config().level == sky.front());
+        h.postSettings({{"name", "Partial"}, {"arena-group", "master"}}, true, true);
+        preview.run(50);
+        CHECK(h.settings().get("name") != "Partial" && h.settings().get("arena-group") == "air");
+        CHECK(!fs::exists(dir / "preview.ini"));
+        h.postSettings({{"mode", "coop"}, {"campaign", ""}, {"level", "1A"}}, true);
+        preview.run(50);
+        CHECK(h.matchServer()->options().requiredMods.empty() && fs::exists(dir / "preview.ini"));
+        ServerSettings trial;
+        std::vector<MapDefinitions> extra;
+        std::string why;
+        CHECK(trial.set("maps", (dir / "mods" / "broken").string(), why));
+        CHECK(!trial.readMaps({}, extra, why) && extra.empty());
+        std::ofstream(pack / "maps" / "oversize.ini") << std::string(1024 * 1024 + 1, 'x');
+        CHECK(trial.set("maps", pack.string(), why));
+        CHECK(!trial.readMaps({}, extra, why) && extra.empty());
+    }
 
     LiveRig rig;
     std::string error;

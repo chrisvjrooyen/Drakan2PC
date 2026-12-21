@@ -59,7 +59,7 @@ if(NOT EMSCRIPTEN)
 
     # The server's admin layer (settings, console commands, the listener), shared by the window, the console and the
     # tests. The window (Win32 + Direct3D 11 + Dear ImGui) is Windows only; elsewhere the server runs the console.
-    # ModFolder reads only the manifest of each mod pack (drakan::hle's zip directory reader and manifest parser).
+    # ModFolder reads manifests and explicitly selected maps/*.ini files through drakan::hle.
     drakan_component_require(hle)
     add_library(drakan_server_host STATIC server/ServerHost.cpp server/ServerSettings.cpp server/LocalAddresses.cpp
                                           server/ModFolder.cpp server/SaveStore.cpp server/ServerSetup.cpp)

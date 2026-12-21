@@ -359,9 +359,54 @@ std::vector<LogLine> ServerHost::logSince(uint64_t afterSeq) const {
     return out;
 }
 
+std::vector<std::string> HostSnapshot::levelOptions(const std::string& mode, const std::string& campaignId,
+                                                    const std::string& group, const std::string& teams,
+                                                    const std::vector<std::string>& mapRotation) const {
+    if (mode == "coop") {
+        for (const auto& c : campaigns)
+            if (lower(c.id) == lower(campaignId) || (c.id.empty() && isDiscCampaign(campaignId)))
+                return c.levels;
+        return {};
+    }
+    std::vector<const MapChoice*> choices;
+    const bool grouped = !group.empty() && lower(group) != "all";
+    const unsigned count = teams == "4" ? 4 : teams == "3" ? 3 : 2;
+    for (const auto& m : maps) {
+        if (grouped && lower(group) != m.rules)
+            continue;
+        const bool fits = mode == "dm"    ? m.dm
+                          : mode == "tdm" ? m.tdm && count <= m.maxPlayers
+                                          : std::find(m.modes.begin(), m.modes.end(), mode) != m.modes.end();
+        if (fits)
+            choices.push_back(&m);
+    }
+    std::vector<std::string> out;
+    if (mapRotation.empty()) {
+        if (grouped)
+            std::stable_sort(choices.begin(), choices.end(),
+                             [](const auto* a, const auto* b) { return a->order < b->order; });
+        for (const auto* m : choices)
+            out.push_back(m->name);
+    } else {
+        for (const auto& name : mapRotation)
+            for (const auto* m : choices)
+                if (lower(m->id) == lower(name) || lower(m->name) == lower(name)) {
+                    if (std::find(out.begin(), out.end(), m->name) == out.end())
+                        out.push_back(m->name);
+                    break;
+                }
+    }
+    return out;
+}
+
 void ServerHost::post(const std::string& line) {
     std::lock_guard<std::mutex> l(queueMutex_);
-    queue_.push_back(line);
+    queue_.push_back({line, {}});
+}
+
+void ServerHost::postSettings(Changes changes, bool save, bool start) {
+    std::lock_guard<std::mutex> l(queueMutex_);
+    queue_.push_back({{}, std::move(changes), save, start});
 }
 
 HostSnapshot ServerHost::snapshot() const {
@@ -435,16 +480,19 @@ void ServerHost::refreshCatalog() {
     ModeCatalog modes;
     maps.add(builtinArenaText(), "built-in");
     modes.add(builtinArenaText(), "built-in");
-    for (const std::string& f : settings_.mapFiles()) {
-        std::string text;
-        if (readFile(f, text)) {
-            maps.add(text, f);
-            modes.add(text, f);
-        }
+    std::vector<MapDefinitions> extra;
+    std::string error;
+    if (!settings_.readMaps(readFile, extra, error))
+        fail(error);
+    for (const auto& m : extra) {
+        maps.add(m.text, m.origin, nullptr, m.defaultGame);
+        modes.add(m.text, m.origin);
     }
     for (const ModeDef& m : modes.modes())
         c.modes.push_back({m.id, m.name, m.description.empty() ? modeGoal(m) : m.description});
     for (const ArenaDef& a : maps.arenas()) {
+        if (!a.supportsOotfRules(a.ootfRules))
+            continue;
         HostSnapshot::MapChoice m;
         m.id = a.id;
         m.name = a.name;
@@ -453,8 +501,9 @@ void ServerHost::refreshCatalog() {
         m.game = a.game;
         m.rules = a.ootfRules == OotfArenaRules::Air                 ? "air"
                   : a.ootfRules == OotfArenaRules::Ground            ? "ground"
-                  : a.ootfRules == OotfArenaRules::MasterOfTheDragon ? "master of the dragon"
+                  : a.ootfRules == OotfArenaRules::MasterOfTheDragon ? "master"
                                                                      : "";
+        m.order = a.ootfOrder;
         m.dm = a.deathmatch;
         m.tdm = a.teamDeathmatch;
         m.maxPlayers = a.maxPlayers;
@@ -479,6 +528,7 @@ void ServerHost::refreshCatalog() {
         return cfg.options.requiredMods;
     }();
     const std::string campaign = lower(settings_.get("campaign"));
+    const bool coop = settings_.get("mode") == "coop" || settings_.get("mode") == "co-op";
     for (const ServerModPack& p : packsFor(settings_.get("mods-folder"))) {
         HostSnapshot::ModChoice m;
         m.file = p.file;
@@ -490,7 +540,11 @@ void ServerHost::refreshCatalog() {
         m.error = p.error;
         for (const std::string& r : required)
             m.required = m.required || (!p.id.empty() && lower(r) == lower(p.id));
-        m.required = m.required || (!p.campaign.empty() && lower(p.campaign) == campaign);
+        if (coop)
+            m.required = m.required || (!p.campaign.empty() && lower(p.campaign) == campaign);
+        else
+            for (const auto& source : extra)
+                m.required = m.required || (!source.packId.empty() && lower(source.packId) == lower(p.id));
         c.modPacks.push_back(std::move(m));
         if (!p.campaign.empty() && p.error.empty()) {
             HostSnapshot::CampaignChoice k;
@@ -692,13 +746,21 @@ void ServerHost::run() {
 }
 
 void ServerHost::pump() {
-    std::vector<std::string> lines;
+    std::vector<Request> requests;
     {
         std::lock_guard<std::mutex> l(queueMutex_);
-        lines.swap(queue_);
+        requests.swap(queue_);
     }
-    for (const std::string& line : lines)
-        execute(line);
+    for (const auto& request : requests) {
+        if (request.changes.empty()) {
+            execute(request.command);
+            continue;
+        }
+        if (!changeSettings(request.changes) || (request.save && !cmdSave({"save"})))
+            continue;
+        if (request.start && !server_)
+            startServer();
+    }
     if (server_) {
         server_->tick(serverMs());
         uint32_t ms = 0;
@@ -819,12 +881,13 @@ bool ServerHost::changeSettings(const std::vector<std::pair<std::string, std::st
         return false;
     }
     settings_ = std::move(trial);
-    bool live = false;
+    bool live = false, refresh = false;
     for (const auto& [key, value] : changes) {
         const SettingInfo* info = findSetting(key);
         const std::string k = info->key;
-        if (k == "maps" || k == "mods-folder" || k == "campaign" || k == "required-mods" || k == "saves-folder")
-            refreshCatalog();
+        if (k == "maps" || k == "mods-folder" || k == "campaign" || k == "required-mods" || k == "saves-folder" ||
+            k == "mode")
+            refresh = true;
         std::string when;
         switch (info->apply) {
             case SettingApply::Now:
@@ -863,6 +926,8 @@ bool ServerHost::changeSettings(const std::vector<std::pair<std::string, std::st
                 reply(k + " = " + settings_.get(k) + ": " + when);
         }
     }
+    if (refresh)
+        refreshCatalog();
     if (live)
         applyLiveSettings();
     applyWaitingSettings();
@@ -1332,7 +1397,8 @@ void ServerHost::cmdMode(const std::vector<std::string>& a) {
         fail("not changed: " + error);
         return;
     }
-    changeSettings({{"mode", mode}, {"game-mode", gameMode}, {"level", level}}, true);
+    if (!changeSettings({{"mode", mode}, {"game-mode", gameMode}, {"level", level}}, true))
+        return;
     reply(std::string("next match: ") + modeText(cfg.options.config.mode) +
           (gameMode.empty() ? "" : " (" + gameMode + ")") + " on '" + cfg.options.config.level + "'" +
           (server_ && server_->phase() != MatchPhase::Lobby && changesWaiting_ ? ", after the current match" : ""));
@@ -1384,6 +1450,8 @@ void ServerHost::cmdList(const std::string& what) {
             bool inRotation = rotation.empty();
             for (const std::string& r : rotation)
                 inRotation = inRotation || lower(r) == lower(m.name) || lower(r) == lower(m.id);
+            const std::string group = lower(settings_.get("arena-group"));
+            inRotation = inRotation && (group == "all" || group == m.rules);
             char line[400];
             std::snprintf(line, sizeof line, "%s %-28s %-24s %2u players, %2u spawns, %2u pickups%s%s: %s\n",
                           inRotation ? " *" : "  ", m.name.c_str(), m.id.c_str(), m.maxPlayers, m.spawns, m.pickups,
@@ -1405,6 +1473,12 @@ void ServerHost::cmdList(const std::string& what) {
             out += "  (no campaign packs in the mods folder '" + settings_.get("mods-folder") + "')\n";
     } else {
         out = "game modes (`mode <id>`; coop, dm and tdm are always there):\n";
+        for (const char* group : {"air", "ground", "master"})
+            if (std::any_of(c.maps.begin(), c.maps.end(), [&](const auto& map) { return map.rules == group; }))
+                out += std::string("  set arena-group ") + group +
+                       (std::string(group) == "air"      ? "  Dragon's Duel\n"
+                        : std::string(group) == "master" ? "  Dragon Master\n"
+                                                         : "  Ground combat\n");
         for (const auto& m : c.modes) {
             char line[400];
             std::snprintf(line, sizeof line, "  %-16s %-24s %s\n", m.id.c_str(), m.name.c_str(), m.description.c_str());
@@ -1742,7 +1816,7 @@ void ServerHost::cmdGet(const std::vector<std::string>& a) {
     reply(out);
 }
 
-void ServerHost::cmdSave(const std::vector<std::string>& a) {
+bool ServerHost::cmdSave(const std::vector<std::string>& a) {
     std::string path = configPath_;
     if (a.size() >= 2) {
         path.clear();
@@ -1762,7 +1836,7 @@ void ServerHost::cmdSave(const std::vector<std::string>& a) {
         out << text;
         if (!out) {
             fail("cannot write " + common::utf8FromPath(tmp));
-            return;
+            return false;
         }
     }
     std::error_code ec;
@@ -1770,11 +1844,12 @@ void ServerHost::cmdSave(const std::vector<std::string>& a) {
     if (ec) {
         std::filesystem::remove(tmp, ec);
         fail("cannot write " + path);
-        return;
+        return false;
     }
     savedSettings_ = settings_;
     configPath_ = path;
     reply("settings saved to " + path);
+    return true;
 }
 
 void ServerHost::cmdLoad(const std::vector<std::string>& a) {

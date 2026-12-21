@@ -103,6 +103,7 @@ struct Window {
     std::string nextModeBase, nextLevelBase;
 
     std::string nextCampaign, nextCampaignBase;
+    std::string nextGroup, nextGroupBase;
 
     // settings
     std::map<std::string, std::string> edit, editBase;
@@ -520,25 +521,30 @@ bool sameText(const std::string& a, const std::string& b) {
            });
 }
 
-// Levels or maps that fit the `mode` argument (co-op: the levels of `campaign`).
-std::vector<std::string> levelOptions(const HostSnapshot& s, const std::string& mode,
-                                      const std::string* campaign = nullptr) {
-    std::vector<std::string> out;
-    if (mode == "coop") {
-        if (campaign)
-            if (const auto* c = findCampaign(s, *campaign))
-                return c->levels;
-        return s.campaignLevels;
+bool arenaGroupPicker(const HostSnapshot& s, std::string& group) {
+    static const char* const ids[] = {"all", "air", "ground", "master"};
+    static const char* const names[] = {"All maps", "Dragon's Duel (air)", "Ground combat", "Dragon Master"};
+    const char* label = group.c_str();
+    for (int i = 0; i < 4; ++i)
+        if (sameText(group, ids[i]))
+            label = names[i];
+    bool changed = false;
+    if (ImGui::BeginCombo("##arenaGroup", label)) {
+        for (int i = 0; i < 4; ++i) {
+            const bool available =
+                !i || std::any_of(s.maps.begin(), s.maps.end(), [i](const auto& map) { return map.rules == ids[i]; });
+            ImGui::BeginDisabled(!available);
+            if (ImGui::Selectable(names[i], sameText(group, ids[i])) && !sameText(group, ids[i])) {
+                group = ids[i];
+                changed = true;
+            }
+            ImGui::EndDisabled();
+            if (!available)
+                tooltip("Choose a map pack with these arenas under Settings > Map packs.");
+        }
+        ImGui::EndCombo();
     }
-    const unsigned teams = static_cast<unsigned>(std::clamp(std::atoi(settingValue(s, "teams").c_str()), 2, 4));
-    for (const auto& m : s.maps) {
-        const bool fits = mode == "dm"    ? m.dm
-                          : mode == "tdm" ? m.tdm && teams <= m.maxPlayers
-                                          : std::find(m.modes.begin(), m.modes.end(), mode) != m.modes.end();
-        if (fits)
-            out.push_back(m.name);
-    }
-    return out;
+    return changed;
 }
 
 // ---- disc profile and mod pack pickers ---------------------------------------------------------------------------
@@ -873,7 +879,7 @@ std::string mapFooter(const HostSnapshot::MapChoice& m) {
 
 // The level or map a `mode` / `level` pair resolves to ("" = the first that fits, as the server picks it).
 std::string resolveLevel(const HostSnapshot& s, const std::string& mode, const std::string& level,
-                         const std::string& campaign) {
+                         const std::string& campaign, const std::string& group) {
     if (!level.empty())
         return level;
     if (mode == "coop") {
@@ -881,11 +887,7 @@ std::string resolveLevel(const HostSnapshot& s, const std::string& mode, const s
             return !c->start.empty() ? c->start : (c->levels.empty() ? std::string() : c->levels.front());
         return {};
     }
-    const std::vector<std::string> fits = levelOptions(s, mode);
-    for (const std::string& r : s.rotation)
-        for (const std::string& f : fits)
-            if (sameText(r, f))
-                return f;
+    const auto fits = s.levelOptions(mode, campaign, group, settingValue(s, "teams"), s.rotation);
     return fits.empty() ? std::string() : fits.front();
 }
 
@@ -1174,17 +1176,18 @@ void drawMatch(Window& w) {
         curMode = settingValue(s, "mode");
     const std::string curLevel = settingValue(s, "level");
     const std::string curCampaign = settingValue(s, "campaign");
-    if (!w.nextInit ||
-        (w.nextMode == w.nextModeBase && w.nextLevel == w.nextLevelBase && w.nextCampaign == w.nextCampaignBase)) {
+    if (!w.nextInit || (w.nextMode == w.nextModeBase && w.nextLevel == w.nextLevelBase &&
+                        w.nextCampaign == w.nextCampaignBase && w.nextGroup == w.nextGroupBase)) {
         w.nextMode = w.nextModeBase = curMode;
         w.nextLevel = w.nextLevelBase = curLevel;
         w.nextCampaign = w.nextCampaignBase = curCampaign;
+        w.nextGroup = w.nextGroupBase = settingValue(s, "arena-group");
         w.nextInit = true;
     }
     {
         const bool c = w.nextMode == "coop";
-        cardFor(w, w.nextMode, resolveLevel(s, w.nextMode, w.nextLevel, w.nextCampaign), c ? "Co-op campaign" : "",
-                cardWidth(w), w.nextCampaign);
+        cardFor(w, w.nextMode, resolveLevel(s, w.nextMode, w.nextLevel, w.nextCampaign, w.nextGroup),
+                c ? "Co-op campaign" : "", cardWidth(w), w.nextCampaign);
         ImGui::SameLine(0, 14 * w.scale);
         ImGui::BeginGroup();
         ImGui::PushTextWrapPos(0);
@@ -1243,7 +1246,15 @@ void drawMatch(Window& w) {
             ImGui::EndCombo();
         }
     }
-    const std::vector<std::string> levels = levelOptions(s, w.nextMode, &w.nextCampaign);
+    if (!nextCoop) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(kMuted, "Arena group");
+        ImGui::SameLine(130 * w.scale);
+        ImGui::SetNextItemWidth(-1);
+        if (arenaGroupPicker(s, w.nextGroup))
+            w.nextLevel.clear();
+    }
+    const auto levels = s.levelOptions(w.nextMode, w.nextCampaign, w.nextGroup, settingValue(s, "teams"), s.rotation);
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(kMuted, nextCoop ? "Start level" : "Map");
     ImGui::SameLine(130 * w.scale);
@@ -1262,11 +1273,13 @@ void drawMatch(Window& w) {
         ImGui::TextColored(kRed, "No map fits this game type.");
     ImGui::Dummy(ImVec2(0, 4 * w.scale));
     const bool changed = w.nextMode != w.nextModeBase || w.nextLevel != w.nextLevelBase ||
-                         (nextCoop && w.nextCampaign != w.nextCampaignBase);
-    if (button("Apply", changed, nullptr, ImVec2(120 * w.scale, 32 * w.scale))) {
-        if (nextCoop && w.nextCampaign != w.nextCampaignBase)
-            w.post("set campaign " + quoteArg(w.nextCampaign));
-        w.post("mode " + w.nextMode + (w.nextLevel.empty() ? "" : " " + w.nextLevel));
+                         (nextCoop ? w.nextCampaign != w.nextCampaignBase : w.nextGroup != w.nextGroupBase);
+    if (button("Apply", changed && (nextCoop || !levels.empty()), nullptr, ImVec2(120 * w.scale, 32 * w.scale))) {
+        const bool custom = !nextCoop && w.nextMode != "dm" && w.nextMode != "tdm";
+        w.host.postSettings({{"mode", custom ? "dm" : w.nextMode},
+                             {"game-mode", custom ? w.nextMode : ""},
+                             {"level", w.nextLevel},
+                             {nextCoop ? "campaign" : "arena-group", nextCoop ? w.nextCampaign : w.nextGroup}});
         w.nextInit = false; // follow the settings again once the host took it
     }
     ImGui::SameLine();
@@ -1398,8 +1411,12 @@ void drawCoop(Window& w) {
     ImGui::SetNextItemWidth(-1);
     if (ImGui::BeginCombo("##camp", camp ? camp->name.c_str() : chosen.c_str())) {
         for (const auto& c : s.campaigns) {
-            if (ImGui::Selectable(c.name.c_str(), c.id == chosen) && c.id != chosen)
-                w.post("set campaign " + quoteArg(c.id));
+            if (ImGui::Selectable(c.name.c_str(), c.id == chosen) && c.id != chosen) {
+                if (settingValue(s, "mode") == "coop")
+                    w.host.postSettings({{"campaign", c.id}, {"level", ""}});
+                else
+                    w.host.postSettings({{"campaign", c.id}});
+            }
             if (!c.description.empty())
                 tooltip(c.description.c_str());
         }
@@ -1535,9 +1552,9 @@ void drawMods(Window& w) {
     ImGui::PushTextWrapPos(0);
     ImGui::TextColored(kMuted, "Tick Required for the packs every player must have turned on; a player without one is "
                                "refused with a message naming it. Tick Shown for the packs the server list names, so "
-                               "players know what to install (none ticked = the required ones). The server only reads "
-                               "each pack's description (its manifest), never anything else inside it. Applies at "
-                               "once to new players.");
+                               "players know what to install (none ticked = the required ones). Folder scans read "
+                               "only manifests. Select packs under Settings > Map packs to use their arenas. "
+                               "Required changes apply at once to new players.");
     ImGui::PopTextWrapPos();
     const std::vector<std::string> required = splitCommas(settingValue(s, "required-mods"));
     const std::vector<std::string> shownMods = splitCommas(settingValue(s, "mods"));
@@ -1566,13 +1583,13 @@ void drawMods(Window& w) {
                 std::any_of(required.begin(), required.end(), [&](const std::string& r) { return sameText(r, m.id); });
             if (m.error.empty()) {
                 bool on = m.required;
-                const bool byCampaign = m.required && !named;
-                ImGui::BeginDisabled(byCampaign);
+                const bool automatic = m.required && !named;
+                ImGui::BeginDisabled(automatic);
                 if (ImGui::Checkbox("##req", &on))
                     w.post(std::string(on ? "mods require " : "mods optional ") + m.id);
                 ImGui::EndDisabled();
-                if (byCampaign)
-                    tooltip("Required by the chosen co-op campaign.");
+                if (automatic)
+                    tooltip("Required by the chosen campaign or map pack.");
             }
             ImGui::TableNextColumn();
             if (m.error.empty()) {
@@ -1636,8 +1653,10 @@ void drawSettings(Window& w) {
                "Use the edited settings. Each one applies now, at the next match "
                "or after a restart, as its badge says.",
                ImVec2(150 * w.scale, 0))) {
+        ServerHost::Changes edits;
         for (const std::string& k : changed)
-            w.post("set " + k + " " + quoteArg(w.edit[k]));
+            edits.emplace_back(k, w.edit[k]);
+        w.host.postSettings(std::move(edits));
     }
     ImGui::SameLine();
     if (button("Undo changes", !changed.empty(), nullptr, ImVec2(140 * w.scale, 0)))
@@ -1728,6 +1747,9 @@ void drawSettings(Window& w) {
                 }
                 break;
             }
+            case SettingKind::ArenaGroup:
+                arenaGroupPicker(s, v);
+                break;
             case SettingKind::GameMode: {
                 if (ImGui::BeginCombo("##v", v.empty() ? "Standard match" : v.c_str())) {
                     if (ImGui::Selectable("Standard match", v.empty()))
@@ -1748,7 +1770,8 @@ void drawSettings(Window& w) {
                 ImGui::SetNextItemWidth(comboW);
                 if (ImGui::BeginCombo("##pick", "", ImGuiComboFlags_NoPreview | ImGuiComboFlags_HeightLarge)) {
                     const std::string mode = w.edit["game-mode"].empty() ? w.edit["mode"] : w.edit["game-mode"];
-                    for (const std::string& l : levelOptions(s, mode))
+                    for (const std::string& l : s.levelOptions(mode, w.edit["campaign"], w.edit["arena-group"],
+                                                               w.edit["teams"], splitCommas(w.edit["map-rotation"])))
                         if (ImGui::Selectable(l.c_str(), l == v))
                             v = l;
                     ImGui::EndCombo();
@@ -1786,8 +1809,8 @@ void drawSettings(Window& w) {
                         browse(w, Picker::Kind::SaveFile, set, L"Server log file",
                                {{L"Log files (*.log; *.txt)", L"*.log;*.txt"}, {L"All files", L"*.*"}}, L"log", start);
                     else if (key == "maps")
-                        browse(w, Picker::Kind::OpenFiles, set, L"Map pack files", {{L"Map packs (*.ini)", L"*.ini"}},
-                               L"", start);
+                        browse(w, Picker::Kind::OpenFiles, set, L"Map pack files",
+                               {{L"Map packs (*.ini, *.zip)", L"*.ini;*.zip"}}, L"", start);
                     else if (key == "iso")
                         browse(w, Picker::Kind::OpenFile, set, L"The game's disc image",
                                {{L"Disc images (*.iso)", L"*.iso"}, {L"All files", L"*.*"}}, L"", start);
@@ -2226,8 +2249,9 @@ void drawSetup(Window& w) {
     // 3. Mod packs
     heading(w, "3   Mod packs");
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(kMuted, "The server reads only each pack's description (its manifest). Required packs must be "
-                               "turned on by every player; the shown ones are named in the server list.");
+    ImGui::TextColored(kMuted,
+                       "This folder scan reads only each pack's description (its manifest). Required packs must be "
+                       "turned on by every player; the shown ones are named in the server list.");
     ImGui::PopTextWrapPos();
     setupLabel("Mods folder", labelW);
     inputString("##mods", c.modsFolder, "mods", fieldW);
@@ -2265,8 +2289,8 @@ void drawSetup(Window& w) {
     // 4. Map packs
     heading(w, "4   Map packs");
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(kMuted, "Extra multiplayer maps and game modes: files in the mp_maps.ini format. The built-in "
-                               "maps are always there.");
+    ImGui::TextColored(kMuted,
+                       "Add mp_maps.ini files or ZIP packs with maps/*.ini. Versus players need each selected pack.");
     ImGui::PopTextWrapPos();
     setupLabel("Map pack files", labelW);
     ImGui::BeginGroup();
@@ -2282,8 +2306,8 @@ void drawSetup(Window& w) {
     ImGui::SameLine();
     ImGui::BeginGroup();
     if (button("Add...", !g_picker.busy, "Add map pack files.", ImVec2(browseW, 0)))
-        browse(w, Picker::Kind::OpenFiles, "@maps", L"Map pack files", {{L"Map packs (*.ini)", L"*.ini"}}, L"",
-               c.gameFolder);
+        browse(w, Picker::Kind::OpenFiles, "@maps", L"Map pack files", {{L"Map packs (*.ini, *.zip)", L"*.ini;*.zip"}},
+               L"", c.gameFolder);
     const bool picked = std::find(c.mapPacks.begin(), c.mapPacks.end(), w.selectedMapPack) != c.mapPacks.end();
     if (button("Remove", picked, "Remove the selected file from the list.", ImVec2(browseW, 0))) {
         c.mapPacks.erase(std::remove(c.mapPacks.begin(), c.mapPacks.end(), w.selectedMapPack), c.mapPacks.end());
@@ -2324,11 +2348,7 @@ void drawSetup(Window& w) {
     // Footer
     ImGui::Dummy(ImVec2(0, 4 * w.scale));
     const auto finish = [&](bool start) {
-        for (const auto& [key, value] : setupSettings(c))
-            w.post("set " + key + " " + quoteArg(value));
-        w.post("save");
-        if (start && !w.snap.listening)
-            w.post("server start");
+        w.host.postSettings(setupSettings(c), true, start && !w.snap.listening);
         w.setup = false;
         w.setupInit = false;
     };

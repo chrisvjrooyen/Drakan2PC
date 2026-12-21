@@ -25,6 +25,7 @@ enum class SettingKind {
     Decimal,
     Switch,
     Mode,
+    ArenaGroup,
     Level,
     GameMode,
     File,          // a file path (the window has a Browse button)
@@ -59,6 +60,8 @@ public:
     // Sets a value without checking it against the others (ServerHost builds the whole config to check). `maps` takes
     // a comma separated list. False and `error` when the key is unknown or the value has a line break.
     bool set(const std::string& key, const std::string& value, std::string& error);
+    // Command-line options override the file. Each --maps contributes one path, in argument order.
+    bool applyCommandLine(const std::vector<std::pair<std::string, std::string>>& options, std::string& error);
     bool isSet(const std::string& key) const;
     const std::vector<std::string>& mapFiles() const { return maps_; }
 
@@ -71,6 +74,8 @@ public:
     // The DedicatedServerConfig these values give, finalized (map and mode catalogs, the level). `readFile` reads the
     // `maps` files. False and `error` when the server could not run with them.
     using ReadFile = std::function<bool(const std::string& path, std::string& text)>;
+    // The admin pickers and match construction use the same definitions and override order.
+    bool readMaps(const ReadFile& readFile, std::vector<net::MapDefinitions>& extra, std::string& error) const;
     // `scanMods` lists the packs of the mods folder (campaigns, required mods); none = no packs.
     using ScanMods = std::function<std::vector<net::ServerModPack>(const std::string& folder)>;
     bool build(net::DedicatedServerConfig& cfg, const ReadFile& readFile, std::vector<std::string>& notes,

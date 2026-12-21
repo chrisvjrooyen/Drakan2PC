@@ -21,16 +21,12 @@ std::string shown(const std::string& s, size_t max = 200) {
     return net::cleanText(s).substr(0, max);
 }
 
-// Reads the manifest of one pack: the archive's directory, then the one manifest entry when it is small enough.
-bool readManifest(const std::filesystem::path& path, hle::mods::Manifest& m, std::string& error) {
+// Read one small manifest from the archive directory shared with the optional map reader.
+bool readManifest(const hle::mods::ModArchive& archive, const std::vector<hle::mods::ModArchive::Item>& entries,
+                  hle::mods::Manifest& m, std::string& error) {
     std::string err;
-    const std::shared_ptr<hle::mods::ModArchive> archive = hle::mods::openArchive(common::utf8FromPath(path), err);
-    if (!archive) {
-        error = err.empty() ? "cannot open it" : err;
-        return false;
-    }
     for (const char* name : {"mod.toml", "mod.json"}) {
-        for (const hle::mods::ModArchive::Item& item : archive->list()) {
+        for (const auto& item : entries) {
             if (lower(item.path) != name)
                 continue;
             if (item.size > kMaxManifestBytes) {
@@ -38,7 +34,7 @@ bool readManifest(const std::filesystem::path& path, hle::mods::Manifest& m, std
                 return false;
             }
             std::vector<hle::u8> bytes;
-            if (!archive->read(item.path, bytes) || bytes.size() > kMaxManifestBytes) {
+            if (!archive.read(item.path, bytes) || bytes.size() > kMaxManifestBytes) {
                 error = std::string("cannot read ") + name;
                 return false;
             }
@@ -55,6 +51,46 @@ bool readManifest(const std::filesystem::path& path, hle::mods::Manifest& m, std
 }
 
 } // namespace
+
+bool readMapPack(const std::string& path, std::vector<net::MapDefinitions>& maps, std::string& error) {
+    const auto archive = hle::mods::openArchive(path, error);
+    if (!archive)
+        return false;
+    const auto entries = archive->list();
+    hle::mods::Manifest manifest;
+    if (!readManifest(*archive, entries, manifest, error))
+        return false;
+    if (manifest.id.empty() || manifest.id.size() > net::kMaxModIdLength) {
+        error = "the manifest needs a multiplayer pack id";
+        return false;
+    }
+    constexpr size_t kMaxMapBytes = 1024 * 1024;
+    constexpr size_t kMaxPackBytes = 8 * kMaxMapBytes;
+    constexpr size_t kMaxFiles = 256;
+    const size_t start = maps.size();
+    size_t total = 0;
+    for (const auto& item : entries) {
+        const std::string name = lower(item.path);
+        if (name.size() <= 9 || name.compare(0, 5, "maps/") != 0 || name.find('/', 5) != std::string::npos ||
+            name.compare(name.size() - 4, 4, ".ini") != 0)
+            continue;
+        std::vector<hle::u8> bytes;
+        if (maps.size() - start >= kMaxFiles || item.size > kMaxMapBytes || item.size > kMaxPackBytes - total ||
+            !archive->read(item.path, bytes) || bytes.size() != item.size) {
+            maps.resize(start);
+            error = "unreadable or oversized map definitions at " + shown(item.path);
+            return false;
+        }
+        total += bytes.size();
+        maps.push_back({path + "/" + item.path, std::string(bytes.begin(), bytes.end()), manifest.id,
+                        lower(manifest.campaign) == "ootf" ? "Drakan 1" : ""});
+    }
+    if (maps.size() == start) {
+        error = "no maps/*.ini definitions in this pack";
+        return false;
+    }
+    return true;
+}
 
 std::vector<net::ServerModPack> scanModFolder(const std::string& folder) {
     std::vector<net::ServerModPack> out;
@@ -79,8 +115,9 @@ std::vector<net::ServerModPack> scanModFolder(const std::string& folder) {
         pack.file = shown(common::utf8FromPath(p.filename()), 128);
         hle::mods::Manifest m;
         std::string error;
-        if (!readManifest(p, m, error)) {
-            pack.error = shown(error);
+        const auto archive = hle::mods::openArchive(common::utf8FromPath(p), error);
+        if (!archive || !readManifest(*archive, archive->list(), m, error)) {
+            pack.error = error.empty() ? "cannot open it" : shown(error);
             out.push_back(std::move(pack));
             continue;
         }
