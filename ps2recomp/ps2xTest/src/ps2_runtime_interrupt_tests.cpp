@@ -6,8 +6,10 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -87,6 +89,7 @@ int32_t g_resumedResult = 0;
 uint32_t g_vsyncFlag = 0;
 uint64_t g_vsyncTick = 0;
 uint64_t g_vsyncCsr = 0;
+uint64_t g_vsyncTickAtResume = 0;
 std::atomic<bool> g_timer2Resumed{false};
 uint32_t g_irqObservedSp = 0u;
 uint32_t g_invocationQueueRuns = 0u;
@@ -133,6 +136,40 @@ bool waitUntil(Predicate pred, std::chrono::milliseconds timeout) {
     return pred();
 }
 
+// Selects the world rate of the scheduler run() that follows; it reads the variable at each start. "60" delivers a
+// vblank only when both its EE cycle and its host deadline are reached, so exactly one is due when a waiter wakes.
+// "uncapped" (the shipped default) follows the host clock alone: when the host wakes late,
+// EeScheduler::processDueDeadlines delivers the overdue vblanks together, before guest code runs again.
+class ScopedWorldRate {
+public:
+    explicit ScopedWorldRate(const char* rate) {
+        if (const char* previous = std::getenv(kName)) {
+            m_previous = previous;
+        }
+        set(rate);
+    }
+    ~ScopedWorldRate() {
+        set(m_previous.c_str()); // an empty value counts as not set
+    }
+    ScopedWorldRate(const ScopedWorldRate&) = delete;
+    ScopedWorldRate& operator=(const ScopedWorldRate&) = delete;
+
+private:
+    static constexpr const char* kName = "DRAKAN_WORLD_RATE";
+    static void set(const char* value) {
+#if defined(_WIN32)
+        _putenv_s(kName, value);
+#else
+        setenv(kName, value, 1);
+#endif
+    }
+    std::string m_previous;
+};
+
+// Bound for events another host thread must produce. Only a failing test waits this long; it is generous so that a busy
+// machine cannot fail or hang a test.
+constexpr auto kHostThreadTimeout = std::chrono::seconds(20);
+
 void cleanupRuntime(TestEnv& env) {
     env.runtime.requestStop();
 }
@@ -152,6 +189,7 @@ void schedulerVSyncResume(uint8_t* rdram, R5900Context* ctx, PS2Runtime* runtime
     g_vsyncFlag = readGuestU32(rdram, kVSyncFlagAddr);
     g_vsyncTick = readGuestU64(rdram, kVSyncTickAddr);
     g_vsyncCsr = runtime->memory().gs().csr.load(std::memory_order_acquire);
+    g_vsyncTickAtResume = runtime->eeScheduler().currentVSyncTick();
     g_resumedResult = getRegS32(*ctx, 2);
     ctx->pc = 0u;
     runtime->requestStop();
@@ -448,45 +486,66 @@ void register_ps2_runtime_interrupt_tests() {
         });
 
         tc.Run("VBlank deadline resumes the waiter and publishes flag tick and FIELD atomically", [](TestCase& t) {
-            TestEnv env;
-            t.IsTrue(env.runtime.memory().initialize(), "runtime memory initialize should succeed");
-            env.runtime.registerFunction(kVSyncWaitPc, schedulerVSyncWait);
-            env.runtime.registerFunction(kVSyncResumePc, schedulerVSyncResume);
+            for (const std::string rate : {"60", "uncapped"}) {
+                const ScopedWorldRate worldRate(rate.c_str());
+                TestEnv env;
+                t.IsTrue(env.runtime.memory().initialize(), "runtime memory initialize should succeed");
+                env.runtime.registerFunction(kVSyncWaitPc, schedulerVSyncWait);
+                env.runtime.registerFunction(kVSyncResumePc, schedulerVSyncResume);
 
-            g_resumedResult = -1;
-            g_vsyncFlag = 0u;
-            g_vsyncTick = 0u;
-            g_vsyncCsr = 0u;
-            R5900Context mainContext{};
-            mainContext.pc = kVSyncWaitPc;
-            env.runtime.eeScheduler().reset(env.rdram.data(), mainContext);
-            env.runtime.eeScheduler().run();
+                g_resumedResult = -1;
+                g_vsyncFlag = 0u;
+                g_vsyncTick = 0u;
+                g_vsyncCsr = 0u;
+                g_vsyncTickAtResume = 0u;
+                R5900Context mainContext{};
+                mainContext.pc = kVSyncWaitPc;
+                env.runtime.eeScheduler().reset(env.rdram.data(), mainContext);
+                env.runtime.eeScheduler().run();
 
-            t.Equals(g_vsyncFlag, 1u, "VBlank start should set the registered guest flag");
-            t.Equals(g_vsyncTick, 1ull, "the first centralized VBlank deadline should publish tick one");
-            t.Equals(g_resumedResult, 0, "the first VBlank field should return even-field parity");
-            t.Equals(g_vsyncCsr & 0x2000ull, 0x2000ull,
-                     "the first VBlank should publish GS CSR.FIELD before resuming guest code");
+                t.Equals(g_vsyncFlag, 1u, "VBlank start should set the registered guest flag, world_rate=" + rate);
+                t.Equals(g_vsyncTick, 1ull,
+                         "the first centralized VBlank deadline should publish tick one, world_rate=" + rate);
+                t.Equals(g_resumedResult, 0,
+                         "the first VBlank field should return even-field parity, world_rate=" + rate);
+                if (rate == "60") {
+                    t.Equals(g_vsyncTickAtResume, 1ull, "the waiter should resume before a second VBlank");
+                }
+                t.IsTrue(g_vsyncTickAtResume >= 1u, "a VBlank should have been delivered, world_rate=" + rate);
+                t.Equals(g_vsyncCsr & 0x2000ull, (g_vsyncTickAtResume & 1u) != 0u ? 0x2000ull : 0ull,
+                         "the latest VBlank should publish GS CSR.FIELD before resuming guest code, world_rate=" +
+                             rate);
+            }
         });
 
         tc.Run("VBlank IRQ invocation completes before the resumed base context", [](TestCase& t) {
-            TestEnv env;
-            env.runtime.registerFunction(kIrqWaitPc, schedulerIrqWait);
-            env.runtime.registerFunction(kIrqResumePc, schedulerIrqResume);
-            env.runtime.registerFunction(kIntcHandlerPc, schedulerIntcHandler);
+            for (const std::string rate : {"60", "uncapped"}) {
+                const ScopedWorldRate worldRate(rate.c_str());
+                TestEnv env;
+                env.runtime.registerFunction(kIrqWaitPc, schedulerIrqWait);
+                env.runtime.registerFunction(kIrqResumePc, schedulerIrqResume);
+                env.runtime.registerFunction(kIntcHandlerPc, schedulerIntcHandler);
 
-            g_dispatchTrace.clear();
-            g_lastIntcArg.store(0u, std::memory_order_relaxed);
-            R5900Context mainContext{};
-            mainContext.pc = kIrqWaitPc;
-            env.runtime.eeScheduler().reset(env.rdram.data(), mainContext);
-            env.runtime.eeScheduler().run();
+                g_dispatchTrace.clear();
+                g_lastIntcArg.store(0u, std::memory_order_relaxed);
+                R5900Context mainContext{};
+                mainContext.pc = kIrqWaitPc;
+                env.runtime.eeScheduler().reset(env.rdram.data(), mainContext);
+                env.runtime.eeScheduler().run();
 
-            const std::vector<int> expected{1, 2, 3};
-            t.IsTrue(g_dispatchTrace == expected,
-                     "the dispatcher should run wait, IRQ frame, then the resumed base context in exact order");
-            t.Equals(g_lastIntcArg.load(std::memory_order_relaxed), 0xCAFEu,
-                     "the IRQ frame should receive its registered argument");
+                // One IRQ frame per delivered VBlank, all of them before the base context.
+                std::vector<int> expected{1};
+                const uint64_t vblanks = rate == "60" ? 1u : env.runtime.eeScheduler().currentVSyncTick();
+                t.IsTrue(vblanks >= 1u, "a VBlank should have been delivered, world_rate=" + rate);
+                expected.insert(expected.end(), static_cast<size_t>(vblanks), 2);
+                expected.push_back(3);
+                t.IsTrue(g_dispatchTrace == expected,
+                         "the dispatcher should run wait, IRQ frame, then the resumed base context in exact order, "
+                         "world_rate=" +
+                             rate);
+                t.Equals(g_lastIntcArg.load(std::memory_order_relaxed), 0xCAFEu,
+                         "the IRQ frame should receive its registered argument, world_rate=" + rate);
+            }
         });
 
         tc.Run("IRQ callbacks use an isolated invocation stack", [](TestCase& t) {
@@ -614,8 +673,8 @@ void register_ps2_runtime_interrupt_tests() {
                 }
             });
 
-            const bool resumed = waitUntil([]() { return g_timer2Resumed.load(std::memory_order_acquire); },
-                                           std::chrono::milliseconds(150));
+            const bool resumed =
+                waitUntil([]() { return g_timer2Resumed.load(std::memory_order_acquire); }, kHostThreadTimeout);
             if (!resumed) {
                 env.runtime.requestStop();
             }
@@ -654,7 +713,7 @@ void register_ps2_runtime_interrupt_tests() {
                     return snapshot.runningThreadId == 0 && !snapshot.threads.empty() &&
                            snapshot.threads.front().waitReason == EeWaitReason::VSync;
                 },
-                std::chrono::milliseconds(80));
+                kHostThreadTimeout);
 
             env.runtime.requestStop();
             gameThread.join();

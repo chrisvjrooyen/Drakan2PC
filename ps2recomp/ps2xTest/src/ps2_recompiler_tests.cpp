@@ -208,6 +208,24 @@ static bool writeMinimalMipsElfWithVuMicroprogramSection(const std::filesystem::
     return writer.save(elfPath.string());
 }
 
+static std::string readTextFile(const std::filesystem::path& path) {
+    std::ifstream file(path);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+// Function the generated register_functions.cpp registers for a guest address ("    {0x100008u, name},"), empty when
+// the address is not registered.
+static std::string registeredFunctionName(const std::string& registration, uint32_t address) {
+    std::ostringstream prefix;
+    prefix << "    {0x" << std::hex << address << "u, ";
+    const size_t entry = registration.find(prefix.str());
+    if (entry == std::string::npos) {
+        return {};
+    }
+    const size_t name = entry + prefix.str().size();
+    return registration.substr(name, registration.find('}', name) - name);
+}
+
 static bool writeMinimalMipsElfWithUnmappedEntryHint(const std::filesystem::path& elfPath) {
     ELFIO::elfio writer;
     writer.create(ELFIO::ELFCLASS32, ELFIO::ELFDATA2LSB);
@@ -1277,12 +1295,13 @@ void register_ps2_recompiler_tests() {
                 t.IsTrue(recompiler.recompile(), "configured executable entry should be decoded even without a symbol");
                 recompiler.generateOutput();
 
-                const std::filesystem::path registrationPath = outputPath / "register_functions.cpp";
-                std::ifstream registrationFile(registrationPath);
-                const std::string registration{std::istreambuf_iterator<char>(registrationFile),
-                                               std::istreambuf_iterator<char>()};
-                t.IsTrue(registration.find("// 0x100010") != std::string::npos,
+                const std::string registration = readTextFile(outputPath / "register_functions.cpp");
+                const std::string synthesized = registeredFunctionName(registration, 0x100010u);
+                t.IsTrue(!synthesized.empty() && synthesized != registeredFunctionName(registration, 0x100000u),
                          "synthesized entry address should be registered for guest dispatch");
+                t.IsTrue(readTextFile(outputPath / "ps2_recompiled_functions.h").find("void " + synthesized + "(") !=
+                             std::string::npos,
+                         "the function registered for the synthesized entry should be generated");
                 t.IsTrue(recompiler.reportCounters().additionalEntryPoints >= 1u,
                          "synthesized entry should be visible in the report");
             }
@@ -1313,11 +1332,10 @@ void register_ps2_recompiler_tests() {
 
                 // entry_00100000 is not nested inside any other function, so a thread switched out inside its
                 // JAL must be able to resume at the return address (0x100008) through the registered owner.
-                const std::filesystem::path registrationPath = outputPath / "register_functions.cpp";
-                std::ifstream registrationFile(registrationPath);
-                const std::string registration{std::istreambuf_iterator<char>(registrationFile),
-                                               std::istreambuf_iterator<char>()};
-                t.IsTrue(registration.find("// 0x100008") != std::string::npos,
+                const std::string registration = readTextFile(outputPath / "register_functions.cpp");
+                const std::string owner = registeredFunctionName(registration, 0x100000u);
+                t.IsTrue(!owner.empty(), "the standalone entry_ block should be registered");
+                t.IsTrue(registeredFunctionName(registration, 0x100008u) == owner,
                          "JAL return address inside a standalone entry_ block should be registered as a resume point");
             }
 

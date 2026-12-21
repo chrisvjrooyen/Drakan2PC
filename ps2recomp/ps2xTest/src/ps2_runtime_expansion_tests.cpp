@@ -17,11 +17,13 @@
 #include "Stubs/GS.h"
 #include "Stubs/VU.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <exception>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace ps2recomp;
@@ -93,6 +95,11 @@ bool hasSignedRdWrite(const std::string& generated, uint8_t rd) {
     return generated.find(needle) != std::string::npos;
 }
 
+// The CPU renderer queues draws; as on the console, local memory holds them only after a FINISH.
+void finishDrawing(GS& gs) {
+    gs.writeRegister(GS_REG_FINISH, 0ull);
+}
+
 uint32_t frameOffsetBytes(uint32_t x, uint32_t y, uint32_t fbw) {
     return GSPSMCT32::addrPSMCT32(0u, (fbw != 0u) ? fbw : 1u, x, y);
 }
@@ -128,8 +135,9 @@ void testGuestBranchTransferHandler(uint8_t*, R5900Context* ctx, PS2Runtime*) {
 
 std::atomic<uint32_t> gGuestJumpTargetCount{0u};
 
-void testGuestJumpTargetHandler(uint8_t*, R5900Context*, PS2Runtime*) {
+void testGuestJumpTargetHandler(uint8_t*, R5900Context* ctx, PS2Runtime*) {
     gGuestJumpTargetCount.fetch_add(1u, std::memory_order_relaxed);
+    ctx->pc = ::getRegU32(ctx, 31); // returns through $ra, which belongs to the caller of the jumping function
 }
 
 std::atomic<uint32_t> gMpegStreamCallbackCount{0u};
@@ -157,11 +165,25 @@ constexpr uint32_t kMpegNoDuplicateImage = 0x00131000u;
 constexpr uint32_t kIpuInitMainPc = 0x00125100u;
 constexpr uint32_t kIpuInitResumePc = 0x00125104u;
 constexpr uint32_t kIpuSetD4Pc = 0x00126428u;
+constexpr uint32_t kIpuCmd = 0x10002000u;
+constexpr uint32_t kIpuCtrl = 0x10002010u;
+constexpr uint32_t kIpuTop = 0x10002030u;
+constexpr uint32_t kIpuInFifo = 0x10007010u;
+// A control value left by earlier decoding (IDP and PCT fields). IPU_CTRL.RST (bit 30) is write only: writing it resets
+// the unit and reads back as 0, so initialization is visible as this value and the queued input disappearing.
+constexpr uint32_t kIpuStaleCtrl = 0x01010000u;
 std::atomic<uint32_t> gIpuSetD4Hits{0u};
 std::atomic<uint32_t> gIpuSetD4Argument{0u};
+std::atomic<uint32_t> gIpuCtrlDuringSetD4{0u};
 std::atomic<int32_t> gIpuInitResult{-999};
 
-void testIpuSetD4(uint8_t*, R5900Context* ctx, PS2Runtime*) {
+void dirtyIpu(PS2Runtime& runtime) {
+    runtime.memory().write32(kIpuCtrl, kIpuStaleCtrl);
+    runtime.memory().write128(kIpuInFifo, _mm_set1_epi32(-1));
+}
+
+void testIpuSetD4(uint8_t*, R5900Context* ctx, PS2Runtime* runtime) {
+    gIpuCtrlDuringSetD4.store(runtime->memory().read32(kIpuCtrl), std::memory_order_release);
     gIpuSetD4Hits.fetch_add(1u, std::memory_order_acq_rel);
     gIpuSetD4Argument.store(::getRegU32(ctx, 4), std::memory_order_release);
     ctx->pc = 0u;
@@ -335,7 +357,31 @@ void register_ps2_runtime_expansion_tests() {
             t.Equals(::getRegU32(&ctx, 2), 0x00FACE42u, "callee should still execute normally");
         });
 
-        tc.Run("dispatchGuestBranch jump returns to central dispatcher without nesting", [](TestCase& t) {
+        // Tail calls (J / JR to another function) run as a nested host call instead of unwinding to the scheduler
+        // (docs/status/recomp-status.md, Runtime).
+        tc.Run("dispatchGuestBranch jump runs the target as a nested tail call", [](TestCase& t) {
+            PS2Runtime runtime;
+            runtime.registerFunction(0x3400u, &testGuestJumpTargetHandler);
+
+            for (const auto kind :
+                 {PS2Runtime::GuestBranchKind::IndirectJump, PS2Runtime::GuestBranchKind::DirectJump}) {
+                gGuestJumpTargetCount.store(0u, std::memory_order_relaxed);
+                R5900Context ctx{};
+                ctx.pc = 0x2000u;
+                setRegU32(ctx, 31, 0x1008u);
+
+                const bool continuedInCaller =
+                    runtime.dispatchGuestBranch(nullptr, &ctx, 0x3400u, 0x2000u, 0u, kind, "test-jump");
+
+                t.IsFalse(continuedInCaller, "jump should stop the current generated wrapper");
+                t.Equals(gGuestJumpTargetCount.load(std::memory_order_relaxed), 1u,
+                         "jump target should run exactly once before the dispatch returns");
+                t.Equals(ctx.pc, 0x1008u,
+                         "the PC the jump target returned to should be preserved for the outer caller");
+            }
+        });
+
+        tc.Run("dispatchGuestBranch return hands the target back without nesting", [](TestCase& t) {
             PS2Runtime runtime;
             runtime.registerFunction(0x3400u, &testGuestJumpTargetHandler);
             gGuestJumpTargetCount.store(0u, std::memory_order_relaxed);
@@ -344,12 +390,12 @@ void register_ps2_runtime_expansion_tests() {
             ctx.pc = 0x2000u;
 
             const bool continuedInCaller = runtime.dispatchGuestBranch(
-                nullptr, &ctx, 0x3400u, 0x2000u, 0u, PS2Runtime::GuestBranchKind::IndirectJump, "test-jr");
+                nullptr, &ctx, 0x3400u, 0x2000u, 0u, PS2Runtime::GuestBranchKind::Return, "test-return");
 
-            t.IsFalse(continuedInCaller, "jump should stop the current generated wrapper");
+            t.IsFalse(continuedInCaller, "return should stop the current generated wrapper");
             t.Equals(gGuestJumpTargetCount.load(std::memory_order_relaxed), 0u,
-                     "jump target must not execute on a nested host stack frame");
-            t.Equals(ctx.pc, 0x3400u, "central dispatcher should receive the exact jump target");
+                     "return target must not execute on a nested host stack frame");
+            t.Equals(ctx.pc, 0x3400u, "the caller should receive the exact return target");
         });
 
         tc.Run("dispatchGuestBranch call returns false when callee transfers elsewhere", [](TestCase& t) {
@@ -800,11 +846,18 @@ void register_ps2_runtime_expansion_tests() {
             R5900Context ctx{};
             ctx.pc = 0x0010B470u;
 
+            t.IsTrue(runtime.memory().initialize(), "runtime memory initialize should succeed");
+            dirtyIpu(runtime);
+            t.Equals(runtime.memory().read32(kIpuCtrl), kIpuStaleCtrl, "the stale IPU_CTRL value should be visible");
+            t.Equals(runtime.memory().read32(kIpuTop), 0xFFFFFFFFu, "the stale IPU input should be visible");
+
             ps2_stubs::sceIpuInit(rdram.data(), &ctx, &runtime);
 
             t.IsFalse(runtime.isStopRequested(), "sceIpuInit should tolerate the missing optional SetD4 helper");
-            t.Equals(runtime.memory().read32(0x10002010u), 0x40000000u, "sceIpuInit should still program IPU_CTRL");
-            t.Equals(runtime.memory().read32(0x10002000u), 0u,
+            t.Equals(runtime.memory().read32(kIpuCtrl), 0u, "sceIpuInit should still reset the IPU through IPU_CTRL");
+            t.Equals(runtime.memory().read32(kIpuTop), 0u, "sceIpuInit should leave no stale input in the IPU FIFO");
+            t.Equals(::getRegU32(&ctx, 2), 0u, "sceIpuInit should report success");
+            t.Equals(runtime.memory().read32(kIpuCmd), 0u,
                      "sceIpuInit should leave IPU_CMD reset after initialization");
         });
 
@@ -816,7 +869,10 @@ void register_ps2_runtime_expansion_tests() {
             runtime.registerFunction(kIpuSetD4Pc, testIpuSetD4);
             gIpuSetD4Hits.store(0u, std::memory_order_release);
             gIpuSetD4Argument.store(0u, std::memory_order_release);
+            gIpuCtrlDuringSetD4.store(0u, std::memory_order_release);
             gIpuInitResult.store(-999, std::memory_order_release);
+            t.IsTrue(runtime.memory().initialize(), "runtime memory initialize should succeed");
+            dirtyIpu(runtime);
 
             R5900Context context{};
             context.pc = kIpuInitMainPc;
@@ -829,8 +885,10 @@ void register_ps2_runtime_expansion_tests() {
                      "the invocation should receive the SetD4 enable argument");
             t.Equals(gIpuInitResult.load(std::memory_order_acquire), 0,
                      "the HLE completion should resume the preserved base context with success");
-            t.Equals(runtime.memory().read32(0x10002010u), 0x40000000u,
+            t.Equals(gIpuCtrlDuringSetD4.load(std::memory_order_acquire), kIpuStaleCtrl,
                      "IPU initialization should finish only after the guest invocation completes");
+            t.Equals(runtime.memory().read32(kIpuCtrl), 0u,
+                     "IPU initialization should reset the unit after the guest invocation");
         });
 
         tc.Run("sprintf consumes EE varargs from a2 a3 t0 and preserves width formatting", [](TestCase& t) {
@@ -1119,9 +1177,21 @@ void register_ps2_runtime_expansion_tests() {
             gs.writeRegister(GS_REG_RGBAQ, 0xFF3214C8ull); // RGBA=(200,20,50,255)
 
             // With XYOFFSET=(1,1), vertex at (2,2) draws to pixel (1,1).
+            // A sprite covers [x0,x1) x [y0,y1), so the second corner is one pixel further.
             const uint64_t xyz = (32ull) | (32ull << 16) | (0ull << 32);
+            const uint64_t xyzEnd = (48ull) | (48ull << 16) | (0ull << 32);
+
+            // Equal corners enclose no pixel.
             gs.writeRegister(GS_REG_XYZ2, xyz);
             gs.writeRegister(GS_REG_XYZ2, xyz);
+            finishDrawing(gs);
+            const bool emptyDrew =
+                std::any_of(vram.begin(), vram.begin() + 1024, [](uint8_t value) { return value != 0u; });
+            t.IsFalse(emptyDrew, "an empty sprite rectangle should not render any pixel");
+
+            gs.writeRegister(GS_REG_XYZ2, xyz);
+            gs.writeRegister(GS_REG_XYZ2, xyzEnd);
+            finishDrawing(gs);
 
             const uint32_t insideOff = frameOffsetBytes(1u, 1u, 1u);
             t.Equals(vram[insideOff + 0u], static_cast<uint8_t>(200u), "inside draw should write R");
@@ -1129,13 +1199,20 @@ void register_ps2_runtime_expansion_tests() {
             t.Equals(vram[insideOff + 2u], static_cast<uint8_t>(50u), "inside draw should write B");
             t.Equals(vram[insideOff + 3u], static_cast<uint8_t>(255u), "inside draw should write A");
 
+            for (const auto [x, y] : {std::pair{0u, 1u}, std::pair{2u, 1u}, std::pair{1u, 0u}, std::pair{1u, 2u}}) {
+                uint32_t neighbour = 0u;
+                std::memcpy(&neighbour, vram.data() + frameOffsetBytes(x, y, 1u), sizeof(neighbour));
+                t.Equals(neighbour, 0u, "a one-pixel sprite should leave its neighbours untouched");
+            }
+
             std::memset(vram.data(), 0, 1024u);
 
             // Move scissor so target pixel is fully outside.
             const uint64_t scissorOutside = (3ull) | (4ull << 16) | (3ull << 32) | (4ull << 48);
             gs.writeRegister(GS_REG_SCISSOR_1, scissorOutside);
             gs.writeRegister(GS_REG_XYZ2, xyz);
-            gs.writeRegister(GS_REG_XYZ2, xyz);
+            gs.writeRegister(GS_REG_XYZ2, xyzEnd);
+            finishDrawing(gs);
 
             bool anyWrite = false;
             for (size_t i = 0; i < 1024u; ++i) {
@@ -1178,9 +1255,9 @@ void register_ps2_runtime_expansion_tests() {
             gs.writeRegister(GS_REG_ALPHA_1, alpha);
             gs.writeRegister(GS_REG_RGBAQ, 0xFFC8C8C8ull); // src RGB = 200
 
-            const uint64_t xyz = (16ull) | (16ull << 16) | (0ull << 32); // pixel (1,1)
-            gs.writeRegister(GS_REG_XYZ2, xyz);
-            gs.writeRegister(GS_REG_XYZ2, xyz);
+            gs.writeRegister(GS_REG_XYZ2, (16ull) | (16ull << 16) | (0ull << 32)); // pixel (1,1): [1,2) x [1,2)
+            gs.writeRegister(GS_REG_XYZ2, (32ull) | (32ull << 16) | (0ull << 32));
+            finishDrawing(gs);
 
             // ((200 - 40) * 64 >> 7) + 40 = 120
             t.Equals(vram[pxOff + 0u], static_cast<uint8_t>(120u), "alpha blend should update R with FIX factor");

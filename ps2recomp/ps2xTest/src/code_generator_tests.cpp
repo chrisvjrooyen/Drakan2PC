@@ -70,16 +70,28 @@ static Instruction makeSw(uint32_t address, uint8_t rt, uint8_t rs, uint16_t imm
     return makeIType(address, OPCODE_SW, rs, rt, immediate);
 }
 
-static std::string readFileFromCandidates(const std::vector<std::string>& candidates) {
-    for (const auto& path : candidates) {
-        std::ifstream file(path);
-        if (file) {
-            std::ostringstream ss;
-            ss << file.rdbuf();
-            return ss.str();
-        }
+static std::string readFile(const std::filesystem::path& path) {
+    std::ifstream file(path);
+    std::ostringstream ss;
+    if (file) {
+        ss << file.rdbuf();
     }
-    return {};
+    return ss.str();
+}
+
+// The generated registration fills the function table from a constant array of {guest address, function}
+// (function_table_emitter.cpp). True when `address` is registered to exactly `name` and the initializer stores it in
+// slot (address - tableBase) / 4, the slot generated calls index.
+static bool registersFunction(const std::string& registration, uint32_t tableBase, uint32_t address,
+                              const std::string& name) {
+    std::ostringstream entry;
+    entry << "    {0x" << std::hex << address << "u, " << name << "},\n";
+    std::ostringstream store;
+    store << "g_ps2RecompiledFunctionTable[(e.address - 0x" << std::hex << tableBase << "u) >> 2] = e.fn;";
+    std::ostringstream base;
+    base << "g_ps2RecompiledFunctionTableBase = 0x" << std::hex << tableBase << "u;";
+    return registration.find(entry.str()) != std::string::npos && registration.find(store.str()) != std::string::npos &&
+           registration.find(base.str()) != std::string::npos;
 }
 
 static std::vector<uint32_t> parseEnumValues(const std::string& text, const std::string& prefix) {
@@ -237,8 +249,7 @@ void register_code_generator_tests() {
             gen.setResumeEntryTargets({{0x9100u, std::vector<uint32_t>(analysis.resumeEntryPoints.begin(),
                                                                        analysis.resumeEntryPoints.end())}});
             const std::string registration = gen.generateFunctionRegistration({func}, {});
-            t.IsTrue(registration.find("g_ps2RecompiledFunctionTable[1] = syscall_resume_entry_0x9100; // 0x9104") !=
-                         std::string::npos,
+            t.IsTrue(registersFunction(registration, 0x9100u, 0x9104u, "syscall_resume_entry_0x9100"),
                      "the syscall continuation must register to the owner wrapper");
         });
 
@@ -590,8 +601,21 @@ void register_code_generator_tests() {
             };
 
             CodeGenerator gen({}, {});
+            // The promotion is opt-in (indirect_fallback in the recompiler config). By default an unresolved JR is a
+            // tail call through the function table: nothing is promoted, but the site is reported.
+            CodeGenerator::AnalysisResult defaults = gen.collectInternalBranchTargets(func, instructions);
+            t.IsTrue(defaults.indirectFallbackEntryPoints.empty(),
+                     "without indirect_fallback an unresolved JR must not promote every instruction to an entry");
+            t.IsFalse(defaults.entryPoints.contains(0x310Cu),
+                      "without indirect_fallback an unresolved JR must not add labels to the owner");
+            t.IsTrue(defaults.unresolvedIndirectJumps == std::vector<uint32_t>{0x3104u},
+                     "without indirect_fallback the unresolved JR site must be reported");
+
+            gen.setIndirectFallback(true);
             CodeGenerator::AnalysisResult analysis = gen.collectInternalBranchTargets(func, instructions);
 
+            t.IsTrue(analysis.unresolvedIndirectJumps.empty(),
+                     "a JR covered by the fallback entries should not be reported as unresolved");
             t.IsTrue(analysis.indirectFallbackEntryPoints.contains(0x310Cu),
                      "unresolved JR should register internal labels as resumable entries for the owning function");
             t.IsTrue(analysis.entryPoints.contains(0x310Cu),
@@ -613,6 +637,16 @@ void register_code_generator_tests() {
             };
 
             CodeGenerator gen({}, {});
+            // Opt-in like the JR case. By default a JALR needs only its return point: it is an indirect call through
+            // the function table, so it is neither promoted nor reported as an unresolved jump.
+            CodeGenerator::AnalysisResult defaults = gen.collectInternalBranchTargets(func, instructions);
+            t.IsTrue(defaults.indirectFallbackEntryPoints.empty(),
+                     "without indirect_fallback a JALR must not promote every instruction to an entry");
+            t.IsTrue(defaults.resumeEntryPoints == std::unordered_set<uint32_t>{0x320Cu},
+                     "without indirect_fallback the JALR return address must be the only resume entry");
+            t.IsTrue(defaults.unresolvedIndirectJumps.empty(), "a JALR is a call, not an unresolved jump");
+
+            gen.setIndirectFallback(true);
             CodeGenerator::AnalysisResult analysis = gen.collectInternalBranchTargets(func, instructions);
 
             t.IsTrue(analysis.indirectFallbackEntryPoints.contains(0x320Cu),
@@ -690,11 +724,9 @@ void register_code_generator_tests() {
             std::string registration = gen.generateFunctionRegistration({func}, {});
             printGeneratedCode("resume entry targets register to the owner wrapper", registration);
 
-            t.IsTrue(registration.find("g_ps2RecompiledFunctionTable[2] = resume_owner_0x7000; // 0x7008") !=
-                         std::string::npos,
+            t.IsTrue(registersFunction(registration, 0x7000u, 0x7008u, "resume_owner_0x7000"),
                      "resume entry pc should register to the owner wrapper");
-            t.IsTrue(registration.find("g_ps2RecompiledFunctionTable[3] = resume_owner_0x7000; // 0x700c") !=
-                         std::string::npos,
+            t.IsTrue(registersFunction(registration, 0x7000u, 0x700Cu, "resume_owner_0x7000"),
                      "multiple resume pcs should register to the same owner wrapper");
         });
 
@@ -730,9 +762,9 @@ void register_code_generator_tests() {
                      "the owner must enter directly at the first installed handler");
             t.IsTrue(generated.find("case 0x7018u: goto label_7018;") != std::string::npos,
                      "the owner must enter directly at the second installed handler");
-            t.IsTrue(registration.find("sdk_bootstrap_owner_0x7000; // 0x7008") != std::string::npos,
+            t.IsTrue(registersFunction(registration, 0x7000u, 0x7008u, "sdk_bootstrap_owner_0x7000"),
                      "the first handler address must dispatch to its owner wrapper");
-            t.IsTrue(registration.find("sdk_bootstrap_owner_0x7000; // 0x7018") != std::string::npos,
+            t.IsTrue(registersFunction(registration, 0x7000u, 0x7018u, "sdk_bootstrap_owner_0x7000"),
                      "the second handler address must dispatch to its owner wrapper");
         });
 
@@ -775,8 +807,7 @@ void register_code_generator_tests() {
             std::string registration = gen.generateFunctionRegistration({owner}, {});
             printGeneratedCode("external mid-function entry can register to the owner wrapper", registration);
 
-            t.IsTrue(registration.find("g_ps2RecompiledFunctionTable[1] = owner_0x5000; // 0x5004") !=
-                         std::string::npos,
+            t.IsTrue(registersFunction(registration, 0x5000u, 0x5004u, "owner_0x5000"),
                      "mid-function external entry should register back to the owner wrapper");
         });
 
@@ -1228,12 +1259,9 @@ void register_code_generator_tests() {
         });
 
         tc.Run("VU0 macro mappings cover all S1/S2 enums", [](TestCase& t) {
-            const std::vector<std::string> candidates = {"ps2xRecomp/include/ps2recomp/instructions.h",
-                                                         "../ps2xRecomp/include/ps2recomp/instructions.h",
-                                                         "../../ps2xRecomp/include/ps2recomp/instructions.h"};
-
-            std::string text = readFileFromCandidates(candidates);
-            t.IsTrue(!text.empty(), "instructions.h should be readable from the test working directory");
+            // Absolute path from CMakeLists.txt, so the test does not depend on the working directory.
+            const std::string text = readFile(PS2X_INSTRUCTIONS_HEADER);
+            t.IsTrue(!text.empty(), "instructions.h should be readable at " PS2X_INSTRUCTIONS_HEADER);
 
             std::vector<uint32_t> s1 = parseEnumValues(text, "VU0_S1_");
             std::vector<uint32_t> s2 = parseEnumValues(text, "VU0_S2_");
@@ -1437,17 +1465,32 @@ void register_code_generator_tests() {
 
             // Expect:
             // SET_GPR_U32(ctx, 31, 0xA008u);
-            // ctx->pc = 0xA004u;
             // ... delay slot ...
-            // runtime->dispatchGuestBranch(..., DirectCall, "JAL")
+            // ctx->pc = 0xB000u;
+            // PS2_JAL(0xB000u, 0xA008u);   direct call through the function table (ps2_runtime.h), which checks that
+            //                              the callee came back to 0xA008 and derives the call site from it
 
             t.IsTrue(generated.find("SET_GPR_U32(ctx, 31, 0xA008u);") != std::string::npos, "JAL should set RA");
-            t.IsTrue(generated.find("runtime->dispatchGuestBranch(rdram, ctx, 0xB000u") != std::string::npos,
-                     "JAL should dispatch through the runtime branch helper");
-            t.IsTrue(generated.find("PS2Runtime::GuestBranchKind::DirectCall") != std::string::npos,
-                     "JAL should identify itself as a direct call");
-            t.IsTrue(generated.find("0xA000u, 0xA008u") != std::string::npos,
-                     "JAL should pass call-site and fallthrough PCs to the runtime helper");
+            const size_t link = generated.find("SET_GPR_U32(ctx, 31, 0xA008u);");
+            const size_t call = generated.find("PS2_JAL(0xB000u, 0xA008u);");
+            t.IsTrue(call != std::string::npos,
+                     "JAL to a known function should call it directly with its target and fallthrough PCs");
+            t.IsTrue(link < call, "JAL should set RA before the call");
+            t.IsTrue(generated.find("dispatchGuestBranch") == std::string::npos,
+                     "JAL to a known function should not also take the runtime dispatch path");
+
+            // The runtime helper remains the path for a target without a known function, and with fast calls off.
+            const std::string dispatched = "runtime->dispatchGuestBranch(rdram, ctx, 0xB000u, 0xA000u, 0xA008u, "
+                                           "PS2Runtime::GuestBranchKind::DirectCall, \"JAL\")";
+            CodeGenerator unknownTarget({}, {});
+            const std::string unknown = unknownTarget.generateFunction(func, {jal, delay}, false);
+            t.IsTrue(unknown.find(dispatched) != std::string::npos,
+                     "JAL to an unknown target should dispatch as a direct call with call-site and fallthrough PCs");
+            t.IsTrue(unknown.find("PS2_JAL(") == std::string::npos,
+                     "JAL to an unknown target must not index the function table unchecked");
+            gen.setFastCalls(false);
+            t.IsTrue(gen.generateFunction(func, {jal, delay}, false).find(dispatched) != std::string::npos,
+                     "JAL without fast calls should dispatch through the runtime branch helper");
         });
 
         tc.Run("JAL to a resolved syscall publishes fallthrough before the handler", [](TestCase& t) {
@@ -1496,10 +1539,8 @@ void register_code_generator_tests() {
 
             t.IsTrue(generated.find("SET_GPR_U32(ctx, 31, 0xA108u);") != std::string::npos,
                      "truncated trailing JAL should still set RA");
-            t.IsTrue(generated.find("runtime->dispatchGuestBranch(rdram, ctx, 0xB000u") != std::string::npos,
-                     "truncated trailing JAL should still emit the call dispatch");
-            t.IsTrue(generated.find("0xA100u, 0xA108u") != std::string::npos,
-                     "truncated trailing JAL should still pass the fallthrough to runtime dispatch");
+            t.IsTrue(generated.find("PS2_JAL(0xB000u, 0xA108u);") != std::string::npos,
+                     "truncated trailing JAL should still emit the call with its target and fallthrough");
             t.IsTrue(generated.find("// JAL 0xB000 - Handled by branch logic") == std::string::npos,
                      "truncated trailing JAL must not degrade to comment-only output");
         });
@@ -1549,7 +1590,7 @@ void register_code_generator_tests() {
                      "backward internal JAL should still set RA");
             t.IsTrue(generated.find("goto label_c100;") != std::string::npos,
                      "backward internal JAL should still re-enter the internal target directly");
-            t.IsTrue(generated.find("if (runtime->shouldPreemptGuestExecution())") == std::string::npos,
+            t.IsTrue(generated.find("runtime->cpTick(") == std::string::npos,
                      "backward internal JAL should not expose a mid-call dispatcher return");
         });
 
@@ -1574,12 +1615,17 @@ void register_code_generator_tests() {
                      "JALR should read target from RS");
             t.IsTrue(generated.find("SET_GPR_U32(ctx, 31, 0xD008u);") != std::string::npos,
                      "JALR should set link register");
-            t.IsTrue(generated.find("runtime->dispatchGuestBranch(rdram, ctx, jumpTarget") != std::string::npos,
-                     "JALR should dispatch through runtime branch helper");
-            t.IsTrue(generated.find("PS2Runtime::GuestBranchKind::IndirectCall") != std::string::npos,
-                     "JALR should identify itself as an indirect call");
-            t.IsTrue(generated.find("0xD000u, 0xD008u") != std::string::npos,
-                     "JALR should pass call-site and fallthrough PCs to the runtime helper");
+            const size_t publish = generated.find("ctx->pc = jumpTarget;");
+            const size_t call = generated.find("PS2_JALR(jumpTarget, 0xD008u, 0xD000u);");
+            t.IsTrue(call != std::string::npos,
+                     "JALR should emit the indirect call with its target, fallthrough and call-site PCs");
+            t.IsTrue(publish < call, "JALR should publish the target in ctx->pc before the call");
+
+            gen.setFastCalls(false);
+            t.IsTrue(gen.generateFunction(func, {jalr, delay}, false)
+                             .find("runtime->dispatchGuestBranch(rdram, ctx, jumpTarget, 0xD000u, 0xD008u, "
+                                   "PS2Runtime::GuestBranchKind::IndirectCall, \"JALR\")") != std::string::npos,
+                     "JALR without fast calls should dispatch through the runtime branch helper as an indirect call");
             t.IsFalse(generated.find("jumpTarget == 0u") != std::string::npos,
                       "JALR must not silently turn target 0 into a successful call return");
         });
@@ -1622,8 +1668,13 @@ void register_code_generator_tests() {
                      "mid-function backward loop head should be re-enterable after returning to the dispatcher");
             t.IsTrue(generated.find("ctx->pc = 0x1104u;") != std::string::npos,
                      "backward internal branch should preserve the loop target in ctx->pc");
-            t.IsTrue(generated.find("if (runtime->eeCheckpointDue()) {") != std::string::npos,
+            const size_t checkpoint = generated.find("if (runtime->cpTick(32u)) {");
+            t.IsTrue(checkpoint != std::string::npos,
                      "backward internal branch should consult the EE event checkpoint before re-entering the loop");
+            t.IsTrue(generated.find("ctx->pc = 0x1104u;") < checkpoint,
+                     "the loop target must be published before the checkpoint can return to the dispatcher");
+            t.IsTrue(generated.find("goto label_1104;", checkpoint) != std::string::npos,
+                     "the loop must be re-entered only after the checkpoint");
             t.IsTrue(generated.find("return;") != std::string::npos,
                      "backward internal branch should return to the dispatcher when the runtime preemption policy "
                      "requests it");
@@ -1755,6 +1806,7 @@ void register_code_generator_tests() {
             Instruction i3 = makeNop(0x140c);
 
             CodeGenerator gen({}, {});
+            gen.setIndirectFallback(true); // the dispatcher resume entries are opt-in (indirect_fallback)
             CodeGenerator::AnalysisResult analysis = gen.collectInternalBranchTargets(func, {i0, jr, delay, i3});
             gen.setResumeEntryTargets(
                 {{func.start, std::vector<uint32_t>(analysis.indirectFallbackEntryPoints.begin(),
@@ -1883,12 +1935,8 @@ void register_code_generator_tests() {
 
             t.IsFalse(generated.find("switch (jumpTarget)") != std::string::npos,
                       "unresolved JALR should not emit a broad local switch over every internal label");
-            t.IsTrue(generated.find("runtime->dispatchGuestBranch(rdram, ctx, jumpTarget") != std::string::npos,
-                     "unresolved JALR should dispatch through the runtime branch helper");
-            t.IsTrue(generated.find("PS2Runtime::GuestBranchKind::IndirectCall") != std::string::npos,
-                     "JALR should retain indirect-call dispatch kind");
-            t.IsTrue(generated.find("0x1514u, 0x151Cu") != std::string::npos,
-                     "JALR should pass call-site and fallthrough PCs to runtime dispatch");
+            t.IsTrue(generated.find("PS2_JALR(jumpTarget, 0x151Cu, 0x1514u);") != std::string::npos,
+                     "unresolved JALR should emit the indirect call with its fallthrough and call-site PCs");
         });
 
         tc.Run("JALR fallback should not expose epilogue tail-jump labels", [](TestCase& t) {

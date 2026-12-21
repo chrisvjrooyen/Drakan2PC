@@ -43,6 +43,10 @@ target_include_directories(ps2_test_lib PRIVATE
     ${DRAKAN_PS2RECOMP_DIR}/ps2xRuntime/src/lib
 )
 
+# The VU0 mapping test reads the opcode enums from the header text, whatever the working directory is.
+set_source_files_properties(src/code_generator_tests.cpp PROPERTIES COMPILE_DEFINITIONS
+    "PS2X_INSTRUCTIONS_HEADER=\"${DRAKAN_PS2RECOMP_DIR}/ps2xRecomp/include/ps2recomp/instructions.h\"")
+
 target_link_libraries(ps2_test_lib PRIVATE
     ps2_recomp_lib
     ps2_runtime
