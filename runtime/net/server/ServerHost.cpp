@@ -952,15 +952,25 @@ bool ServerHost::changeSettings(const std::vector<std::pair<std::string, std::st
 void ServerHost::applyLiveSettings() {
     if (!server_)
         return;
-    ServerSettings view = settings_;
+    ServerSettings view = appliedSettings_;
     std::string error;
     for (const SettingInfo& s : serverSettings())
-        if (s.apply == SettingApply::NextMatch)
-            view.set(s.key, appliedSettings_.get(s.key), error);
+        if (s.apply == SettingApply::Now)
+            view.set(s.key, settings_.get(s.key), error);
+    // A live rotation may remove the original starting map. The running arena is already fixed by applyLive.
+    if (server_->config().mode != MatchMode::Coop && !view.get("map-rotation").empty())
+        view.set("level", "", error);
     DedicatedServerConfig cfg;
-    if (!buildConfig(view, cfg, nullptr, error) && !buildConfig(settings_, cfg, nullptr, error)) {
-        fail("not applied: " + error);
-        return;
+    if (!buildConfig(view, cfg, nullptr, error)) {
+        // A new group or pack may have no maps in common with the current match. Keep its rules until restart.
+        for (const char* key : {"level", "map-rotation", "mods-folder", "max-players"})
+            view.set(key, appliedSettings_.get(key), error);
+        if (!buildConfig(view, cfg, nullptr, error)) {
+            fail("not applied: " + error);
+            return;
+        }
+        cfg.options.rotation = server_->options().rotation;
+        cfg.options.playerLimit = server_->options().playerLimit;
     }
     if (!server_->applyLive(cfg.options)) {
         fail("the change could not be applied to the running match");

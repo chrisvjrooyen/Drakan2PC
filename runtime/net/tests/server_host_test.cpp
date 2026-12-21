@@ -290,6 +290,21 @@ void immediateRestarts() {
     rig.run(1200);
     CHECK(rig.host.matchServer()->options().arena.id == "surdana-meadow");
     CHECK(rig.host.matchServer()->config().maxPlayers == 8);
+
+    // The live rotation can drop the original starting map. Do not import the pending mode's rules early.
+    const auto delay = rig.host.matchServer()->config().respawnDelayMs;
+    rig.host.postSettings({{"level", "inquisitor-depths"},
+                           {"map-rotation", "inquisitor-depths"},
+                           {"game-mode", "instagib-lite"},
+                           {"name", "Updated again"}});
+    rig.run(50);
+    CHECK(rig.host.matchServer()->config().serverName == "Updated again");
+    CHECK(rig.host.matchServer()->options().rotation.size() == 1);
+    CHECK(rig.host.matchServer()->config().respawnDelayMs == delay);
+    rig.host.post("restart");
+    rig.run(100);
+    CHECK(rig.host.matchServer()->config().respawnDelayMs == 1000);
+    CHECK(rig.host.matchServer()->options().arena.id == "inquisitor-depths");
 }
 
 void dedicatedResults() {
