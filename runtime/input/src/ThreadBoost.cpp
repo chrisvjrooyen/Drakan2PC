@@ -53,7 +53,7 @@ void boostThread(ThreadRole role) {
     // MMCSS class "Games" through avrt.dll, loaded on demand (no import library); joined for the thread's life.
     using Fn = HANDLE(WINAPI*)(LPCWSTR, LPDWORD);
     static const Fn join = [] {
-        HMODULE m = LoadLibraryW(L"avrt.dll");
+        HMODULE m = LoadLibraryExW(L"avrt.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         return m ? reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(m, "AvSetMmThreadCharacteristicsW")))
                  : nullptr;
     }();

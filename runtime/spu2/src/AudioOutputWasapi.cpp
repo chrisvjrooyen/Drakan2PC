@@ -33,7 +33,7 @@ public:
         const char* e = std::getenv("DRAKAN_THREAD_BOOST");
         if (e && e[0] == '0')
             return;
-        avrt_ = LoadLibraryW(L"avrt.dll");
+        avrt_ = LoadLibraryExW(L"avrt.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!avrt_)
             return;
         using Join = HANDLE(WINAPI*)(LPCWSTR, LPDWORD);

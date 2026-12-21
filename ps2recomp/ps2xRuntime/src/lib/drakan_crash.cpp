@@ -33,7 +33,7 @@ void writeDump(EXCEPTION_POINTERS* ep) {
     const char* off = std::getenv("DRAKAN_CRASH_DUMP");
     if (off && off[0] == '0')
         return;
-    HMODULE dh = LoadLibraryA("dbghelp.dll");
+    HMODULE dh = LoadLibraryExA("dbghelp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dh)
         return;
     auto fn = reinterpret_cast<MiniDumpWriteDumpFn>(GetProcAddress(dh, "MiniDumpWriteDump"));
