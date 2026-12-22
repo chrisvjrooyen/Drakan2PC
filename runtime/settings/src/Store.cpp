@@ -588,8 +588,8 @@ const std::vector<Field>& fields() {
                  s.video.frameGeneration = "2x";
          },
          "frame generation: off | 2x | 3x | 4x images shown for each frame of the game. Movement looks smoother; the "
-         "game does not run faster and does not react sooner. Needs renderer = d3d11; 3x and 4x need a GeForce RTX "
-         "50 card"},
+         "game does not run faster and does not react sooner. Pauses while the game alone makes as many frames per "
+         "second as the screen can show. Needs renderer = d3d11; 3x and 4x need a GeForce RTX 50 card"},
         {"video", "frame_generator", false, GETS(video.frameGenerator),
          [](Settings& s, const std::string& v) {
              std::string u = lower(trim(v));

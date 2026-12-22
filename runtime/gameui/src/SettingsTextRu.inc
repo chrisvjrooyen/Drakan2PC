@@ -243,7 +243,7 @@ static const RussianText kSettingsRu[] = {
     {"Needs DLSS SR (not Off).", "Нужен DLSS SR (не Выкл)."},
     {"DLSS sharpness", "Резкость DLSS"},
     {"Frame generation", "Генерация кадров"},
-    {"The graphics card adds images between the frames of the game, so movement looks smoother. The game itself does not run faster and does not react sooner. 3x and 4x need a GeForce RTX 50 card.", "Видеокарта добавляет изображения между кадрами игры, и движение выглядит плавнее. Сама игра не работает быстрее и не реагирует раньше. Для 3x и 4x нужна карта GeForce RTX 50."},
+    {"The graphics card adds images between the frames of the game, so movement looks smoother. The game itself does not run faster and does not react sooner. It only helps while your screen can show more frames per second than the game makes, and pauses by itself otherwise. 3x and 4x need a GeForce RTX 50 card.", "Видеокарта добавляет изображения между кадрами игры, и движение выглядит плавнее. Сама игра не работает быстрее и не реагирует раньше. Помогает, только пока экран может показать больше кадров в секунду, чем выдаёт игра, иначе приостанавливается сама. Для 3x и 4x нужна карта GeForce RTX 50."},
     {"Needs the Direct3D 11 renderer.", "Нужен рендерер Direct3D 11."},
     {"Frame generator", "Генератор кадров"},
     {"What makes the extra images. Automatic takes DLSS on a GeForce RTX 40 or 50 card and AMD FSR on others.", "Что создаёт дополнительные изображения. Автоматически: DLSS на картах GeForce RTX 40 и 50, AMD FSR на остальных."},

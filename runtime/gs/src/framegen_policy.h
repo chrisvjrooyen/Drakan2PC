@@ -129,6 +129,7 @@ enum class Pause : uint32_t {
     NoWorld,     // menu, movie, loading screen: the image shows no 3D world
     FrozenWorld, // the world under the pause menu stands still
     Repeat,      // the same game frame is shown again
+    ScreenFull,  // the game alone already makes as many frames as the screen can show (ScreenGate)
     NoInputs,    // no depth / motion for this world
     Resized,     // the inputs were made for another window size
 };
@@ -142,6 +143,8 @@ constexpr const char* pauseName(Pause pause) {
             return "paused world";
         case Pause::Repeat:
             return "repeated image";
+        case Pause::ScreenFull:
+            return "screen full";
         case Pause::NoInputs:
             return "no depth or motion";
         case Pause::Resized:
@@ -157,6 +160,7 @@ struct PresentFacts {
     uint64_t presentedEpoch = 0; // of the last image handed to the presenter, 0 = none
     bool haveInputs = false;     // depth, motion and HUD-less image of worldEpoch exist
     bool sameWindow = false;     // and were made for this window and viewport
+    bool screenFull = false;     // the screen has no room for generated images (ScreenGate)
 };
 constexpr Pause pauseFor(const PresentFacts& f) {
     if (!f.gameWorld || !f.worldEpoch)
@@ -165,12 +169,65 @@ constexpr Pause pauseFor(const PresentFacts& f) {
         return Pause::FrozenWorld;
     if (f.worldEpoch == f.presentedEpoch)
         return Pause::Repeat;
+    if (f.screenFull) // before the inputs: they are not made meanwhile
+        return Pause::ScreenFull;
     if (!f.haveInputs)
         return Pause::NoInputs;
     if (!f.sameWindow)
         return Pause::Resized;
     return Pause::None;
 }
+
+// A screen shows no more images than its refresh rate. When the frames of the game fill it alone, generated ones are
+// never seen and only take time from the game; with vsync they would even push every second game frame out. So the game
+// is measured without generated images first, and again whenever its own rate is hidden: with vsync the generator holds
+// the game at a fraction of the refresh rate, which looks the same as a slow game.
+class ScreenGate {
+public:
+    static constexpr double kFull = 0.97, kFree = 0.85; // of the refresh rate; apart, so that it does not flap
+    static constexpr double kWindow = 1.0;              // seconds
+    static constexpr double kGap = 0.25;                // a longer one is a menu or a loading screen
+
+    // A new frame of the game world at `now` (seconds). True: generated images can be seen. `refreshHz` 0 = unknown.
+    bool frame(double now, double refreshHz, bool vsync) {
+        if (vsync != vsync_ || refreshHz != refreshHz_) {
+            vsync_ = vsync;
+            refreshHz_ = refreshHz;
+            state_ = State::Measuring;
+            frames_ = 0;
+        }
+        if (!(refreshHz > 0))
+            return true;
+        if (!frames_ || now - last_ > kGap || now < last_) {
+            if (frames_ && vsync)
+                state_ = State::Measuring;
+            start_ = last_ = now;
+            frames_ = 1;
+            return state_ == State::Free;
+        }
+        last_ = now;
+        ++frames_;
+        if (now - start_ >= kWindow) {
+            rate_ = (frames_ - 1) / (now - start_);
+            if (rate_ >= kFull * refreshHz)
+                state_ = State::Full;
+            else if (state_ == State::Measuring || rate_ < kFree * refreshHz)
+                state_ = State::Free;
+            start_ = now;
+            frames_ = 1;
+        }
+        return state_ == State::Free;
+    }
+    bool full() const { return state_ == State::Full; }
+    double refreshHz() const { return refreshHz_; }
+
+private:
+    enum class State : uint32_t { Measuring, Free, Full };
+    State state_ = State::Measuring;
+    bool vsync_ = false;
+    double refreshHz_ = 0, start_ = 0, last_ = 0, rate_ = 0;
+    uint32_t frames_ = 0;
+};
 
 // The motion of a world leads to the world drawn before it. When that one was not the image shown last (the first frame
 // after a pause, a dropped image), the generator must not blend across the gap.
@@ -243,6 +300,11 @@ inline std::string runningText(Generator generator, uint32_t multiplier, uint32_
     if (requested > multiplier)
         text += " (this graphics card allows no more than " + std::to_string(multiplier) + "x)";
     return text;
+}
+inline std::string screenFullText(Generator generator, double refreshHz) {
+    return std::string(generatorName(generator)) +
+           " is paused: the game already makes as many frames as this screen can show (" +
+           std::to_string(uint32_t(refreshHz + 0.5)) + " Hz)";
 }
 inline std::string unavailableText(const std::string& reason) {
     return "Frame generation is not available: " + (reason.empty() ? std::string("unknown reason") : reason);

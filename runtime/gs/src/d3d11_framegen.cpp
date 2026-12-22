@@ -35,6 +35,18 @@ bool frameGenLog() {
     return on;
 }
 
+// Rounded down on "59.94 Hz" screens, which the gate's margins allow for. 0 = unknown.
+double monitorRefresh(HWND window) {
+    MONITORINFOEXW monitor{};
+    monitor.cbSize = sizeof monitor;
+    DEVMODEW mode{};
+    mode.dmSize = sizeof mode;
+    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor) ||
+        !EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode) || mode.dmDisplayFrequency < 20)
+        return 0; // 0 and 1 stand for "the hardware's default"
+    return mode.dmDisplayFrequency;
+}
+
 framegen::Host& hostOf(D3D11Backend::Impl& s) {
     if (!s.frameGen) {
         s.frameGen = std::make_unique<framegen::Host>();
@@ -59,10 +71,11 @@ framegen::Host::~Host() {
 void D3D11Backend::Impl::frameGenLatched() {
     auto& f = *frameGen;
     f.latchedNumber = latency::lastRendered();
-    if (f.guides == frameGenShows())
+    const bool wanted = frameGenShows() && f.visible;
+    if (f.guides == wanted)
         return;
     const bool readable = readableWorldDepth();
-    f.guides = !f.guides;
+    f.guides = wanted;
     f.guideEpoch = 0;
     if (!readable && f.guides) { // the next world's depth must be a texture the guides can read
         discardTemporalWorlds();
@@ -315,6 +328,16 @@ int D3D11Backend::Impl::presentFrameGen() {
     facts.frozenWorld = hud::frozenWorld(sceneCamera.guiScreen, nativeMenu, nativeMenuScreen);
     facts.worldEpoch = latchedWorldEpoch;
     facts.presentedEpoch = f.presentedEpoch;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - f.refreshAt >= std::chrono::seconds(1)) {
+        f.refreshAt = now;
+        f.refreshHz = monitorRefresh((HWND)cfg.hwnd);
+    }
+    static const bool always = std::getenv("GSR_FRAMEGEN_ALWAYS") != nullptr; // test: measure beyond the refresh rate
+    if (facts.gameWorld && !facts.frozenWorld && facts.worldEpoch && facts.worldEpoch != facts.presentedEpoch)
+        f.visible = always ||
+                    f.screen.frame(std::chrono::duration<double>(now.time_since_epoch()).count(), f.refreshHz, vsyncOn);
+    facts.screenFull = !f.visible;
     facts.haveInputs = world != nullptr;
     facts.sameWindow = world && world->view == framegen::Rect{uint32_t(vpX), uint32_t(vpY), vpW, vpH};
     f.pause = framegen::pauseFor(facts);
@@ -328,7 +351,6 @@ int D3D11Backend::Impl::presentFrameGen() {
     frame.multiplier = f.multiplier;
     if (frame.generate)
         frame.reset = framegen::needsReset(world->reset, world->previousEpoch, f.presentedEpoch, f.generating);
-    const auto now = std::chrono::steady_clock::now();
     frame.frameMs = std::clamp(std::chrono::duration<float, std::milli>(now - f.presentedAt).count(), 1.0f, 100.0f);
     f.presentedAt = now;
     f.lastNumber = frame.number.value;
@@ -365,6 +387,8 @@ std::string D3D11Backend::Impl::frameGenStatus() const {
         return "Frame generation is off";
     const auto& f = *frameGen;
     if (f.presenter) {
+        if (f.screen.full() && !f.visible)
+            return framegen::screenFullText(f.active, f.screen.refreshHz());
         std::string text = framegen::runningText(f.active, f.multiplier, f.request.multiplier);
         if (const std::string more = f.presenter->generator().diagnosis(); !more.empty())
             text += ", " + more;
