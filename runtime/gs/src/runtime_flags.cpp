@@ -89,6 +89,7 @@ RuntimeFlags parse() {
     f.rayWorldCache = firstCharNotZeroDefaultOn("GSR_RAY_WORLD_CACHE");
     f.rayPackedTextures = firstCharNotZeroDefaultOn("GSR_RAY_PACKED_TEXTURES");
     f.rayStableUpload = firstCharNotZeroDefaultOn("GSR_RAY_STABLE_UPLOAD");
+    f.rayParallelPack = setAndNotZero("GSR_RAY_PARALLEL_PACK");
     f.rayAttributeReuse = firstCharNotZeroDefaultOn("GSR_RAY_ATTRIBUTE_REUSE");
     if (const char* e = env("GSR_WATER_COVERAGE_DEBUG"))
         f.waterCoverageDebug = uint32_t(std::atoi(e));
@@ -394,7 +395,7 @@ bool dlssCpuToggledOff() {
     return phase % 2 == 1;
 }
 
-bool dlssGpuToggledOff() {
+bool dlssGpuToggledOff(bool packing) {
     static const double period = [] {
         const char* v = env("GSR_DLSS_GPU_TOGGLE");
         return v ? std::max(0.0, std::atof(v)) : 0.0;
@@ -409,7 +410,8 @@ bool dlssGpuToggledOff() {
     if (seen != phase && logged.compare_exchange_strong(seen, phase))
         std::fprintf(stderr, "[dlss-gpu] now %s at %lld us\n", phase % 2 ? "old" : "new",
                      (long long)std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
-    return phase % 2 == 1;
+    static const bool packingOnly = setAndNotZero("GSR_DLSS_GPU_TOGGLE_PACK");
+    return phase % 2 == 1 && (packing || !packingOnly);
 }
 
 bool terrainBatchingToggledOff() {
