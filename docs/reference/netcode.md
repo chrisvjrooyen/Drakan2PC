@@ -143,6 +143,7 @@ says setup was never run). `profile-hash` takes `pal` / `usa` / `any` as well as
 | --- | --- | --- |
 | `port` | 47800 (`DRAKAN_MP_PORT`) | UDP port. The LAN list probes 47800..47809 |
 | `bind` | every interface | listen on one IPv4 address (`UdpTransport::setBindAddress`). Some systems then miss LAN broadcasts; Add Server still works |
+| `theme` | `retro` | Windows server window style. Choose `retro` (Order of the Flame) or `pages` (the Drakan PC site). Both are valid on headless hosts. |
 | `name`, `password`, `max-players` | | server list name, join password (plaintext, v5), 1..16 |
 | `mode` | `dm` (the shipped ini: `coop`) | `coop`, `dm`, `tdm` |
 | `teams` | 2 | Standard team deathmatch supports 2, 3 or 4 teams. Each needs a player slot on the server and the map. Custom modes supply their own team count. |
@@ -265,7 +266,7 @@ there is no network admin port.
 ImGui `drakan::imgui_dx11`, the Gelasio faces from `third_party/fonts`, Consolas for the log, the game's icon through
 `DrakanServer.rc`). The host runs on its own thread; the window only posts commands and reads snapshots. Header: state,
 phase, mode, level, players, uptime, Start / Stop, and the join addresses (`localAddresses()`: this PC's IPv4 addresses,
-private ranges first, or `bind`) with Copy. Tabs: **Players** (table, Kick with a confirmation and reason, message to
+private ranges first, or `bind`) in one selector with Copy. Tabs: **Players** (table, Kick with a confirmation and reason, message to
 everyone), **Match** (the picture of the running map, start (also with nobody), end, restart, next map, rematch, back to
 lobby, next match game type, campaign or arena group, and compatible level or map). **Apply** submits those choices
 together through `ServerHost::postSettings` so the operator can change several interdependent settings at once.
@@ -274,14 +275,26 @@ together through `ServerHost::postSettings` so the operator can change several i
 allow|deny|all`, the server's co-op saves with `saves launch|fresh|rename|delete|import`), **Mods** (the packs of
 `mods-folder` with `mods require|optional`, `mods rescan`, Browse for the folder), **Settings** (every
 `serverSettings()` entry with help and a now / next match / restart badge; Apply posts `set`, Save posts `save`; file
-and folder settings have a Browse button, the toolbar Save as / Load from).
+and folder settings have a Browse button, File offers Reload file / Save as / Load from).
+
+**Appearance.** In **Settings**, select **Retro (Order of the Flame)** or **GitHub Pages** for an immediate
+preview. **Undo changes** cancels the preview. **Apply changes** uses the theme for this session and **Save to file**
+keeps it for the next launch. The console equivalents are `set theme pages` or `set theme retro`, then `save`.
+The setting stays with the server configuration. It does not enter a match packet or change the players' menus.
+`ServerTheme.cpp` loads both font sets into one atlas, including the retro metal texture. The site theme uses
+Segoe UI and Palatino when available. Both Windows executables embed the site SVGs in `DrakanServer.rc` and
+rasterize them once with Direct2D. Older systems without SVG support keep text and controls.
+
+The Settings filter matches a label, section or ini key and keeps edits across searches. The Match tab shows a
+second preview when the selected map changes. Otherwise it links directly to the rules, rotation or co-op saves.
+**Collapse** reduces the log to its latest line without stopping collection. **Expand** restores command entry.
 
 Map pictures: CMake writes `MapPictures.rc` (one `RCDATA` resource per `scripts/buildtool/kit/art/maps/*.png`, named after
 the file in capitals, every other character `_`) into `drakan_server_window` only; the window looks a map's name up the
 same way ("Hill of Fire (ground)" -> `HILL_OF_FIRE__GROUND_`), decodes it with WIC (`IWICImagingFactory`, scaled to 640
 wide) into a Direct3D texture on first use. Campaign levels (their pictures come from the disc, which the server does not
-have) and maps without a picture get a drawn card with the level code and name. The console program's window has no
-pictures. Browse runs `IFileOpenDialog` / `IFileSaveDialog` (`FOS_PICKFOLDERS` for folders) on a thread of its own with
+have) and maps without a picture get a card with the level code and name over the site's skyline. The console
+program's window uses these cards for all maps. Browse runs `IFileOpenDialog` / `IFileSaveDialog` (`FOS_PICKFOLDERS` for folders) on a thread of its own with
 COM, so the window keeps drawing; the chosen path (relative when inside the server's folder) goes out as the normal
 `set` / `save` / `load` / `saves import` line. The **Server log** panel shows `logSince()` and takes
 commands (Tab completes, Up / Down history). Closing with players connected asks first; then the host stops the listener

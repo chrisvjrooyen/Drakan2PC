@@ -75,6 +75,9 @@ void addComment(std::string& out, const std::string& text) {
 
 const std::vector<SettingInfo>& serverSettings() {
     static const std::vector<SettingInfo> kSettings = {
+        {"theme", "Window theme", "Appearance", K::Theme, A::Now, "retro",
+         "Retro uses Order of the Flame styling. GitHub Pages follows the Drakan PC site. This only affects the "
+         "server window."},
         {"game-folder", "Game folder", "Game", K::Folder, A::Now, "",
          "The folder of the Drakan PC game (the one with drakan.exe). Setup takes the disc image, the mods folder and "
          "the player's map pack (mp_maps.ini) from it. The server never runs or reads the game itself."},
