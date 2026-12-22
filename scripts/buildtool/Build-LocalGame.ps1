@@ -837,7 +837,13 @@ if (-not $NoDist) {
             if (Test-Path -LiteralPath $neuralRuntime -PathType Leaf) {
                 $neuralDest = Join-Path $DistDirectory 'nr'
                 New-Item -ItemType Directory -Force -Path $neuralDest | Out-Null
-                Copy-Item -LiteralPath $neuralRuntime -Destination $neuralDest -Force
+                # nr/ is kept across builds, and a running game has this file open: leave the same file alone.
+                $wanted = Get-Item -LiteralPath $neuralRuntime
+                $present = Get-Item -LiteralPath (Join-Path $neuralDest $wanted.Name) -ErrorAction SilentlyContinue
+                if (-not $present -or $present.Length -ne $wanted.Length -or
+                    $present.LastWriteTimeUtc -ne $wanted.LastWriteTimeUtc) {
+                    Copy-Item -LiteralPath $neuralRuntime -Destination $neuralDest -Force
+                }
             }
         }
         # NVIDIA's signed Streamline runtime for DLSS Frame Generation, unmodified, with its licence texts.
