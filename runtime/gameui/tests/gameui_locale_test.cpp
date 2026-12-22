@@ -304,6 +304,10 @@ int main() {
     assert(menuLanguage() == MenuLanguage::Russian);
     assert(std::string(menuText("Play")) == "Играть");
     assert(std::string(menuText("Tap a campaign to preview it, then tap Play.")) != "[Missing menu text]");
+    // The renderer's own words (runtime/gs/src/fsr_upscaler.cpp); a text without a translation comes back unchanged.
+    for (const char* text : {"FSR stopped because the graphics device was reset. Restart the game to use FSR again.",
+                             "FSR stopped after an error. Turn upscaling off and on to start it again."})
+        assert(settingsText(text) != text);
     assert(std::string(menuText("Overwrite")) == "Перезаписать");
     assert(std::string(menuText("Load Game")) == "Загрузить игру");
     { // Continue shows a translated location, never the English level name from the save file
