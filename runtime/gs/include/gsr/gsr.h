@@ -441,6 +441,7 @@ public:
     void setFrameGeneration(uint32_t multiplier, uint32_t generator, uint32_t reflex);
     bool frameGenerationRequested() const;
     std::string frameGenerationStatus() const; // one sentence for the settings page
+    bool frameGenerationOffersDlss() const;    // false: DLSS is not among the player's choices
     bool neuralRenderingAvailable(std::string& status) const;
     std::string neuralRenderingStatus() const;
 

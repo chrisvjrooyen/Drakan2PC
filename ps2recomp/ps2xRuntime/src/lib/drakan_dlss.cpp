@@ -472,6 +472,10 @@ void setFrameGeneration(const std::string& amount, const std::string& generator,
     if (lease.gs)
         lease.gs->setFrameGeneration(f.multiplier, f.generator, f.reflex);
 }
+bool frameGenerationOffersDlss() {
+    Lease lease;
+    return lease.gs && lease.gs->frameGenerationOffersDlss();
+}
 std::string frameGenerationStatus() {
     Lease lease;
     return lease.gs ? lease.gs->frameGenerationStatus() : "";

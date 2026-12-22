@@ -589,15 +589,14 @@ const std::vector<Field>& fields() {
          },
          "frame generation: off | 2x | 3x | 4x images shown for each frame of the game. Movement looks smoother; the "
          "game does not run faster and does not react sooner. Pauses while the game alone makes as many frames per "
-         "second as the screen can show. Needs renderer = d3d11; 3x and 4x need a GeForce RTX 50 card"},
+         "second as the screen can show. Needs renderer = d3d11; AMD FSR makes 2x"},
         {"video", "frame_generator", false, GETS(video.frameGenerator),
          [](Settings& s, const std::string& v) {
              std::string u = lower(trim(v));
              if (u == "auto" || u == "dlss" || u == "fsr")
                  s.video.frameGenerator = u;
          },
-         "what makes the extra images: auto (DLSS where the card has it, else FSR) | dlss (GeForce RTX 40 or 50) | fsr "
-         "(any recent card, 2x)"},
+         "what makes the extra images: auto (AMD FSR for now) | fsr (any recent card, 2x) | dlss (not offered yet)"},
         {"video", "reflex", false, GETS(video.reflex),
          [](Settings& s, const std::string& v) {
              std::string u = lower(trim(v));

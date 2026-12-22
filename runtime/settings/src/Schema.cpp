@@ -632,29 +632,47 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
 
     pg.sections.push_back({"Frame generation", {}});
     b.sec = &pg.sections.back();
-    b.choice(
-         "video.frame_generation", "Frame generation",
-         "The graphics card adds images between the frames of the game, so movement looks smoother. The game itself "
-         "does not run faster and does not react sooner. It only helps while your screen can show more frames per "
-         "second than the game makes, and pauses by itself otherwise. 3x and 4x need a GeForce RTX 50 card.",
-         {{"off", "Off"}, {"2x", "2x"}, {"3x", "3x"}, {"4x", "4x"}}, false,
-         caps.frameGeneration || v.frameGeneration != "off")
-        .needs = "Needs the Direct3D 11 renderer.";
+    // A value that is not offered stays visible while it is the chosen one, so that the player can leave it.
+    const bool dlssImages = caps.frameGenerationDlss || v.frameGenerator == "dlss";
+    {
+        SettingRow& r = b.row(
+            "video.frame_generation", SettingKind::Choice, "Frame generation",
+            dlssImages
+                ? "The graphics card adds images between the frames of the game, so movement looks smoother. The game "
+                  "itself does not run faster and does not react sooner. It only helps while your screen can show more "
+                  "frames per second than the game makes, and pauses by itself otherwise. 3x and 4x need NVIDIA DLSS "
+                  "on a GeForce RTX 50 card."
+                : "AMD FSR adds an image between every two frames of the game, so movement looks smoother. The game "
+                  "itself does not run faster and does not react sooner. It only helps while your screen can show more "
+                  "frames per second than the game makes, and pauses by itself otherwise. Runs on any recent graphics "
+                  "card.",
+            false, caps.frameGeneration || v.frameGeneration != "off");
+        for (const char* amount : {"off", "2x", "3x", "4x"}) {
+            const std::string id = amount;
+            if (dlssImages || id == "off" || id == "2x" || id == v.frameGeneration)
+                r.choices.push_back({id, id == "off" ? "Off" : id, true});
+        }
+        r.needs = "Needs the Direct3D 11 renderer.";
+        Builder::select(r);
+    }
     const bool generating = caps.frameGeneration && v.frameGeneration != "off";
     if (generating && !caps.frameGenerationStatus.empty()) {
         SettingRow& r = b.row("video.frame_generation_status", SettingKind::Info, "Status", caps.frameGenerationStatus,
                               false, true);
         r.text = caps.frameGenerationStatus;
     }
-    b.choice("video.frame_generator", "Frame generator",
-             "What makes the extra images. Automatic takes DLSS on a GeForce RTX 40 or 50 card and AMD FSR on others.",
-             {{"auto", "Automatic"}, {"dlss", "NVIDIA DLSS"}, {"fsr", "AMD FSR"}}, false, generating)
-        .needs = "Needs frame generation.";
-    b.choice("video.reflex", "NVIDIA Reflex",
-             "Keeps the delay between your input and the picture short while DLSS makes the extra images. DLSS cannot "
-             "make them without it, so Off acts as On. Boost also keeps the card's clock high.",
-             {{"off", "Off"}, {"on", "On"}, {"boost", "Boost"}}, false, generating && v.frameGenerator != "fsr")
-        .needs = "Needs frame generation with NVIDIA DLSS.";
+    if (dlssImages) {
+        b.choice("video.frame_generator", "Frame generator",
+                 "What makes the extra images. NVIDIA DLSS needs a GeForce RTX 40 or 50 card and VSync. Automatic "
+                 "takes DLSS where both are there and AMD FSR otherwise.",
+                 {{"auto", "Automatic"}, {"dlss", "NVIDIA DLSS"}, {"fsr", "AMD FSR"}}, false, generating)
+            .needs = "Needs frame generation.";
+        b.choice("video.reflex", "NVIDIA Reflex",
+                 "Keeps the delay between your input and the picture short while DLSS makes the extra images. DLSS "
+                 "cannot make them without it, so Off acts as On. Boost also keeps the card's clock high.",
+                 {{"off", "Off"}, {"on", "On"}, {"boost", "Boost"}}, false, generating && v.frameGenerator != "fsr")
+            .needs = "Needs frame generation with NVIDIA DLSS.";
+    }
 }
 
 void audioPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& env) {

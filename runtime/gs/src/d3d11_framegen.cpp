@@ -30,6 +30,10 @@ void main(float4 pos : SV_Position, out float depth : SV_Target0, out float2 mot
 }
 )";
 
+framegen::DlssUse dlssUse() {
+    static const bool test = std::getenv("GSR_FRAMEGEN_DLSS") != nullptr;
+    return test ? framegen::DlssUse::Always : framegen::kDlssUse;
+}
 bool frameGenLog() {
     static const bool on = std::getenv("GSR_FRAMEGEN_LOG") != nullptr;
     return on;
@@ -100,7 +104,7 @@ void D3D11Backend::Impl::setFrameGeneration(const framegen::Request& wanted) {
 }
 
 // Loads the next library the setting needs to know about. Streamline takes seconds to start.
-static void loadNext(D3D11Backend::Impl& s, framegen::Host& f) {
+static void loadNext(D3D11Backend::Impl& s, framegen::Host& f, bool dlssAllowed) {
     if (f.loading.load(std::memory_order_acquire))
         return;
     if (f.loader.joinable())
@@ -110,7 +114,7 @@ static void loadNext(D3D11Backend::Impl& s, framegen::Host& f) {
     DXGI_ADAPTER_DESC desc{};
     if (FAILED(s.dev.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&desc)))
         return;
-    const bool dlssNext = f.request.generator != framegen::Generator::Fsr && !f.dlss->support().known;
+    const bool dlssNext = dlssAllowed && f.request.generator != framegen::Generator::Fsr && !f.dlss->support().known;
     framegen::Library* library = dlssNext ? f.dlss.get() : f.fsr.get();
     f.loading.store(true, std::memory_order_release);
     f.loader = std::thread([&f, library, luid = desc.AdapterLuid] {
@@ -156,6 +160,7 @@ bool D3D11Backend::Impl::startFrameGen(framegen::Generator which) {
     framegen::Generator12* generator = (which == framegen::Generator::Dlss ? f.dlss : f.fsr)->generator(status);
     if (!generator) {
         f.failure = status;
+        std::fprintf(stderr, "[framegen] %s: %s\n", framegen::generatorName(which), status.c_str());
         return false;
     }
     const auto begin = std::chrono::steady_clock::now();
@@ -201,13 +206,14 @@ void D3D11Backend::Impl::updateFrameGen() {
             if (gone())
                 return;
         }
+    const std::string barrier = framegen::dlssBarrier(dlssUse(), vsyncOn);
     framegen::Choice choice;
     if (f.failure.empty())
-        choice = framegen::choose(f.request, f.dlss->support(), f.fsr->support());
+        choice = framegen::choose(f.request, f.dlss->support(), f.fsr->support(), barrier);
     f.reason = choice.reason;
     f.multiplier = choice.multiplier;
     if (choice.pending)
-        loadNext(*this, f);
+        loadNext(*this, f, barrier.empty());
     if (f.presenter && (!choice.ok || choice.generator != f.active))
         stopFrameGen();
     if (!f.presenter && choice.ok && cfg.hwnd && !gone())
@@ -397,6 +403,10 @@ int D3D11Backend::Impl::presentFrameGen() {
         }
     }
     return shown ? 1 : 0;
+}
+
+bool D3D11Backend::frameGenerationOffersDlss() const {
+    return framegen::dlssOffered(dlssUse());
 }
 
 std::string D3D11Backend::Impl::frameGenStatus() const {
