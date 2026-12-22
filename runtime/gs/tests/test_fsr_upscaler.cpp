@@ -403,10 +403,13 @@ bool loseDevice(Gpu& gpu, Loss when, int delayUs = 0) {
     }
     if (remover.joinable())
         remover.join();
-    device.Reset();
     require(more < 100, "a lost device must end FSR");
     require(up->failure() && !up->evaluate(blank.in), "FSR must say that it has ended, and stay so");
     up.reset();
+    // `device` still holds the lost one, as ray-traced water does in the game.
+    up = gsr::createFsrUpscaler(gpu.dev.Get(), gpu.ctx.Get(), describe(480, 270, 720, 405), status);
+    require(!up && status.find("Restart the game") != std::string::npos, "FSR must ask for a restart of the game");
+    device.Reset();
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     require(ms < 3000, "a lost device must not hold up the renderer");
     require(SUCCEEDED(gpu.dev->GetDeviceRemovedReason()), "the renderer's own device must live on");
