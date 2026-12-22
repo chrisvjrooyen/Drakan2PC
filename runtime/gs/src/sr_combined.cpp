@@ -386,8 +386,16 @@ bool Pipeline::configure(const Config& config) {
         reset();
         return s.fail("invalid SR dimensions or quality mode");
     }
-    if (s.configured && s.up && same(config, s.config))
-        return true;
+    if (s.configured && s.up && same(config, s.config)) {
+        if (!s.up->failure())
+            return true;
+        // No second attempt here: the caller draws at full size until the player sets the mode again.
+        const std::string failure = s.up->failure();
+        s.configured = false;
+        reset();
+        s.up.reset();
+        return s.fail(failure.c_str());
+    }
     s.hasOutput = false;
     s.forceReset = true;
     s.haveFrame = false;

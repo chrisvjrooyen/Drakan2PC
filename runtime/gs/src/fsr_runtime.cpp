@@ -83,6 +83,32 @@ bool loadLoader(State& s, const std::wstring& folder) {
     s.api = api;
     return true;
 }
+
+// The runtime reports a lost device in the middle of a call by throwing through its C interface. Nobody above expects
+// that: here it becomes an error code.
+template <class Call>
+ffxReturnCode_t contained(Call call) {
+    try {
+        return call(state().api);
+    } catch (...) {
+        return FFX_API_RETURN_ERROR_RUNTIME_ERROR;
+    }
+}
+const Api kContained = {
+    [](ffxContext* c, ffxCreateContextDescHeader* d, const ffxAllocationCallbacks* m) {
+        return contained([&](const Api& api) { return api.create(c, d, m); });
+    },
+    [](ffxContext* c, const ffxAllocationCallbacks* m) {
+        return contained([&](const Api& api) { return api.destroy(c, m); });
+    },
+    [](ffxContext* c, const ffxConfigureDescHeader* d) {
+        return contained([&](const Api& api) { return api.configure(c, d); });
+    },
+    [](ffxContext* c, ffxQueryDescHeader* d) { return contained([&](const Api& api) { return api.query(c, d); }); },
+    [](ffxContext* c, const ffxDispatchDescHeader* d) {
+        return contained([&](const Api& api) { return api.dispatch(c, d); });
+    },
+};
 } // namespace
 
 bool present(Effect effect, std::string& status) {
@@ -116,7 +142,7 @@ const Api* load(Effect effect, std::string& status) {
         status = s.effectStatus[index];
         return nullptr;
     }
-    return &s.api;
+    return &kContained;
 }
 
 std::vector<Version> versions(const Api& api, uint64_t createDescType, ID3D12Device* device) {

@@ -12,7 +12,8 @@ struct ID3D12Device;
 namespace gsr::fsr {
 enum class Effect { Upscaler, FrameGeneration };
 
-// The loader's five entry points (function pointers; nothing of AMD's is linked).
+// The loader's five entry points (function pointers; nothing of AMD's is linked). They never throw: AMD's DLLs do when
+// the Direct3D 12 device is lost during a call, which arrives here as FFX_API_RETURN_ERROR_RUNTIME_ERROR.
 struct Api {
     PfnFfxCreateContext create = nullptr;
     PfnFfxDestroyContext destroy = nullptr;

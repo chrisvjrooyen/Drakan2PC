@@ -129,7 +129,7 @@ public:
     bool evaluate(const Inputs& in) override {
         const auto start = Clock::now();
         m_pendingReset |= in.reset;
-        if (m_failed || !in.color || !in.depth || !in.mv || !in.out)
+        if (!m_failure.empty() || !in.color || !in.depth || !in.mv || !in.out)
             return false;
         Job job;
         job.color = acquire(in.color, false);
@@ -174,6 +174,7 @@ public:
     std::string name() const override { return m_name; }
     bool wantsSharedTextures() const override { return true; }
     UpscalerVendor vendor() const override { return UpscalerVendor::Fsr; }
+    const char* failure() const override { return m_failure.empty() ? nullptr : m_failure.c_str(); }
 
 private:
     struct Shared {
@@ -195,11 +196,14 @@ private:
         bool timed = false;
     };
 
+    // Final: after a failure the state of AMD's runtime and of the queue is unknown, so nothing is evaluated any more.
     bool fail(const char* what, HRESULT hr) {
-        if (m_warned++ < 5)
-            std::fprintf(stderr, "[fsr] %s\n", hresultText(what, hr).c_str());
-        if (FAILED(m_dev12->GetDeviceRemovedReason()))
-            m_failed = true;
+        if (const HRESULT lost = m_dev12->GetDeviceRemovedReason(); FAILED(lost)) {
+            what = "the Direct3D 12 device was removed";
+            hr = lost;
+        }
+        m_failure = "FSR stopped: " + hresultText(what, hr) + ". Turn upscaling off and on to start it again.";
+        std::fprintf(stderr, "[fsr] %s\n", m_failure.c_str());
         return false;
     }
 
@@ -348,6 +352,9 @@ private:
         Slot& slot = m_slots[index];
         if (!waitFor(slot.value))
             return fail("the GPU did not finish an earlier frame", E_FAIL);
+        // Recording and submitting go on without an error after the device is gone, so it has to be asked.
+        if (const HRESULT lost = m_dev12->GetDeviceRemovedReason(); FAILED(lost))
+            return fail("the Direct3D 12 device was removed", lost);
         readTimer(index);
         HRESULT hr = slot.allocator->Reset();
         if (SUCCEEDED(hr))
@@ -438,7 +445,7 @@ private:
         return done;
     }
     void waitIdle() {
-        if (!m_consumed || m_failed)
+        if (!m_consumed)
             return;
         m_ctx11->Flush(); // the D3D12 queue may still wait for a signal that sits in the D3D11 context
         waitFor(m_consumed);
@@ -502,9 +509,9 @@ private:
     uint32_t m_next = 0;
     std::vector<Shared> m_shared;
     ComPtr<ID3D11Texture2D> m_outputCopy; // set while an evaluation writes the twin of a texture that is not shared
-    bool m_pendingReset = true, m_failed = false, m_haveTime = false;
+    bool m_pendingReset = true, m_haveTime = false;
     Clock::time_point m_lastTime;
-    unsigned m_warned = 0;
+    std::string m_failure; // empty while it works
     bool m_timing = false;
     ComPtr<ID3D12QueryHeap> m_queries;
     ComPtr<ID3D12Resource> m_readback;
