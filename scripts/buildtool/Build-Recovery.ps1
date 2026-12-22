@@ -135,3 +135,53 @@ function Publish-BuildPlayUpdate($Update, [IO.FileStream]$Guard) {
     try { Restore-BuildPlayUpdate $Update }
     catch { Write-Warning "The game was updated. The previous files are still at $($Update.Previous)." }
 }
+
+# Copy-Item keeps the time of a file, so an unchanged runtime from an earlier build has the same size and time.
+function Test-BuildFileInPlace([string]$Source, [string]$Target) {
+    $wanted = Get-Item -LiteralPath $Source
+    $present = Get-Item -LiteralPath $Target -Force -ErrorAction SilentlyContinue
+    $present -is [IO.FileInfo] -and $present.Length -eq $wanted.Length -and
+        $present.LastWriteTimeUtc -eq $wanted.LastWriteTimeUtc
+}
+
+# The files another program has open, out of those a build deletes or replaces in the play folder: everything outside
+# $Keep, and $Replace (paths inside the kept folders, with wildcards). Nothing is changed. A virus scanner or the search
+# index opens a file for a moment, so a file counts only when it stays open for $Seconds.
+function Get-BuildPlayFilesInUse([string]$Play, [string[]]$Keep, [string[]]$Replace, [double]$Seconds = 3) {
+    if (-not [OperatingSystem]::IsWindows() -or -not (Test-Path -LiteralPath $Play -PathType Container)) { return }
+    $files = @(foreach ($item in Get-ChildItem -LiteralPath $Play -Force) {
+        $name = $item.Name
+        if ($Keep | Where-Object { $name -like $_ }) { continue }
+        if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force; continue }
+        # The clean leaves these where they are when they are open: a running game's own log, and the files an earlier
+        # build set aside for a game that still runs.
+        if ($name -like '*.in-use-*' -or $name -like '*.log' -or $name -eq 'renderer_session.txt') { continue }
+        $item
+    })
+    $folder = [Management.Automation.WildcardPattern]::Escape($Play)
+    foreach ($path in $Replace) {
+        $files += @(Get-ChildItem -Path (Join-Path $folder $path) -File -Force -ErrorAction SilentlyContinue)
+    }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        $files = @(foreach ($file in $files) {
+            # Alone, as deleting needs it. A read-only file is opened for reading, the clean can still delete it.
+            $access = if ($file.IsReadOnly) { [IO.FileAccess]::Read } else { [IO.FileAccess]::ReadWrite }
+            try { [IO.File]::Open($file.FullName, [IO.FileMode]::Open, $access, [IO.FileShare]::None).Dispose() }
+            catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { }
+            catch { $file }
+        })
+        if (-not $files -or $clock.Elapsed.TotalSeconds -ge $Seconds) { break }
+        Start-Sleep -Milliseconds 300
+    }
+    $files | ForEach-Object { [IO.Path]::GetRelativePath($Play, $_.FullName) }
+}
+
+# Before the play folder is cleaned: stopping half way would leave a game that does not start.
+function Assert-BuildPlayFolderFree([string]$Play, [string[]]$Keep, [string[]]$Replace, [double]$Seconds = 3) {
+    $open = @(Get-BuildPlayFilesInUse $Play $Keep $Replace $Seconds)
+    if (-not $open) { return }
+    $names = ($open | Select-Object -First 3) -join ', '
+    if ($open.Count -gt 3) { $names += ', ...' }
+    throw (Get-BuildText 'play_folder_in_use' @($Play, $names))
+}

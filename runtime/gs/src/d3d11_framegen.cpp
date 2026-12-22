@@ -131,8 +131,9 @@ void D3D11Backend::Impl::stopFrameGen() {
     f.generating = false;
     f.pause = framegen::Pause::NoWorld;
     if (!gone())
-        createSwapchain();
-    std::fprintf(stderr, "[framegen] off, Direct3D 11 swap chain %s\n", swapRtv ? "restored" : "FAILED");
+        createSwapchain(swapW, swapH); // the window may have another size than at the start
+    std::fprintf(stderr, "[framegen] off, Direct3D 11 swap chain %s: %ux%u\n", swapRtv ? "restored" : "FAILED", swapW,
+                 swapH);
 }
 
 bool D3D11Backend::Impl::startFrameGen(framegen::Generator which) {
@@ -160,7 +161,7 @@ bool D3D11Backend::Impl::startFrameGen(framegen::Generator which) {
     f.presenter = framegen::Presenter12::create(desc, *generator, status);
     if (!f.presenter) {
         f.failure = status;
-        createSwapchain();
+        createSwapchain(swapW, swapH);
         std::fprintf(stderr, "[framegen] %s: %s\n", framegen::generatorName(which), status.c_str());
         return false;
     }

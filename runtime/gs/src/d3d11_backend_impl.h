@@ -939,7 +939,7 @@ struct D3D11Backend::Impl {
     bool compile(const char* entry, const char* target, const char* defines, ComPtr<ID3DBlob>& out,
                  bool material = false, bool terrainRepeatFilter = false);
     bool init();
-    void createSwapchain();
+    void createSwapchain(uint32_t width = 0, uint32_t height = 0); // 0: the configured size
     std::wstring neuralDirectory() const;
     bool neuralAvailable(std::string& status) const;
     std::string neuralStatus() const;
