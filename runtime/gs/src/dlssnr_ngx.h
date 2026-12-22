@@ -25,7 +25,7 @@ struct Frame {
 
 struct Timing {
     double gpuMs = 0;         // the runtime's own work, of the last finished evaluation
-    double cpuUs = 0;         // the hand-over on the calling thread, of the last evaluation
+    double cpuUs = 0;         // the hand-over on the calling thread, with its waits, of the last evaluation
     double createMs = 0;      // the last time a feature was made
     uint64_t videoMemory = 0; // growth of the process' video memory when the feature was made
     uint64_t evaluations = 0;

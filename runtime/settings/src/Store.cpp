@@ -588,8 +588,8 @@ const std::vector<Field>& fields() {
                  s.video.frameGeneration = "2x";
          },
          "frame generation: off | 2x | 3x | 4x images shown for each frame of the game. Movement looks smoother; the "
-         "game does not run faster and does not react sooner. Needs renderer = d3d11; 3x and 4x need a GeForce RTX "
-         "50 card"},
+         "game does not run faster and does not react sooner. Pauses while the game alone makes as many frames per "
+         "second as the screen can show. Needs renderer = d3d11; 3x and 4x need a GeForce RTX 50 card"},
         {"video", "frame_generator", false, GETS(video.frameGenerator),
          [](Settings& s, const std::string& v) {
              std::string u = lower(trim(v));
@@ -663,13 +663,15 @@ const std::vector<Field>& fields() {
         {"video", "dlss_neural_strength", false, GETF(video.dlssNeuralStrength, "%.2f"),
          SETF(video.dlssNeuralStrength),
          "how much of the DLSS 5 picture is shown over the game's own, 0.1 .. 1; costs the same at any value"},
+        {"video", "dlss_neural_keep_colors", false, GETB(video.dlssNeuralKeepColors), SETB(video.dlssNeuralKeepColors),
+         "1 = DLSS 5 changes only light and contrast and the colours stay the game's, 0 = its own colours too"},
         {"video", "dlss_neural_style", false, GETS(video.dlssNeuralStyle),
          [](Settings& s, const std::string& v) {
              const std::string u = lower(trim(v));
              if (u == "natural" || u == "standard" || u == "cinematic")
                  s.video.dlssNeuralStyle = u;
          },
-         "how DLSS 5 treats light and contrast: natural (keeps the game's tones) | standard | cinematic"},
+         "how DLSS 5 treats light and contrast: natural (changes the most) | standard | cinematic (the least)"},
         {"subtitles", "narration", false, GETB(subtitles.narration), SETB(subtitles.narration),
          "1 = show subtitles for the intro / outro narration (text files in the subtitles folder)"},
         {"subtitles", "size", false,

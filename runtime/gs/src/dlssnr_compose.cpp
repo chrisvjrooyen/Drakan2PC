@@ -1,4 +1,4 @@
-#include "dlssnr_half.h"
+#include "dlssnr_compose.h"
 #include "dlssnr_policy.h"
 #include "shader_compile_d3d.h"
 
@@ -24,15 +24,36 @@ SamplerState Smooth : register(s0);
         return;
     Result[p.xy] = Picture.SampleLevel(Smooth, (p.xy + 0.5) / float2(w, h), 0); // the centre of 2x2 pixels
 }
+float3 Change(uint2 p, uint2 size) { // the model's picture minus what it was given
+    uint w, h;
+    Enhanced.GetDimensions(w, h);
+    if (w == size.x && h == size.y)
+        return Enhanced[p].rgb - Picture[p].rgb;
+    const float2 uv = (p + 0.5) / float2(size);
+    return Enhanced.SampleLevel(Smooth, uv, 0).rgb - Reduced.SampleLevel(Smooth, uv, 0).rgb;
+}
 [numthreads(8, 8, 1)] void CSCombine(uint3 p : SV_DispatchThreadID) {
     uint w, h;
     Result.GetDimensions(w, h);
     if (p.x >= w || p.y >= h)
         return;
-    const float2 uv = (p.xy + 0.5) / float2(w, h);
     const float4 own = Picture[p.xy];
-    const float3 change = Enhanced.SampleLevel(Smooth, uv, 0).rgb - Reduced.SampleLevel(Smooth, uv, 0).rgb;
-    Result[p.xy] = float4(max(own.rgb + change, 0), own.a);
+    Result[p.xy] = float4(max(own.rgb + Change(p.xy, uint2(w, h)), 0), own.a);
+}
+[numthreads(8, 8, 1)] void CSKeepColors(uint3 p : SV_DispatchThreadID) {
+    uint w, h;
+    Result.GetDimensions(w, h);
+    if (p.x >= w || p.y >= h)
+        return;
+    const float3 weight = float3(0.2126, 0.7152, 0.0722);
+    const float dark = 1.0 / 256; // holds back near black, where one step of 8 bits is already a large factor
+    const float4 own = Picture[p.xy];
+    const float light = dot(own.rgb, weight);
+    const float wanted = max(light + dot(Change(p.xy, uint2(w, h)), weight), 0);
+    const float brightest = max(own.r, max(own.g, own.b));
+    // No channel is pushed past white: that would change the hue after all.
+    const float factor = min((wanted + dark) / (light + dark), max(1 / max(brightest, 1e-4), 1));
+    Result[p.xy] = float4(own.rgb * factor, own.a);
 }
 )";
 
@@ -61,14 +82,15 @@ private:
 };
 } // namespace
 
-struct HalfPass::Impl {
+struct ComposePass::Impl {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext1> context;
     ComPtr<ID3DDeviceContextState> state;
-    ComPtr<ID3D11ComputeShader> reduceShader, combineShader;
+    ComPtr<ID3D11ComputeShader> reduceShader, combineShader, keepShader;
     ComPtr<ID3D11SamplerState> smooth;
     Target reduced, enhanced, full;
-    Size size; // of the full picture
+    Size size;         // of the full picture
+    bool half = false; // the model works on `reduced`
     // The view of the last picture; holds a reference, so the pointer cannot be reused by another texture.
     ComPtr<ID3D11Texture2D> viewed;
     ComPtr<ID3D11ShaderResourceView> view;
@@ -88,14 +110,14 @@ struct HalfPass::Impl {
     }
     bool shader(const char* entry, ComPtr<ID3D11ComputeShader>& out) const {
         ComPtr<ID3DBlob> code;
-        return SUCCEEDED(shader_compile::compile(kShader, std::strlen(kShader), "dlssnr_half", nullptr, entry, "cs_5_0",
-                                                 0, &code, nullptr)) &&
+        return SUCCEEDED(shader_compile::compile(kShader, std::strlen(kShader), "dlssnr_compose", nullptr, entry,
+                                                 "cs_5_0", 0, &code, nullptr)) &&
                SUCCEEDED(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &out));
     }
-    bool prepare(ID3D11Texture2D* picture) {
+    bool prepare(ID3D11Texture2D* picture, bool atHalf) {
         D3D11_TEXTURE2D_DESC d{};
         picture->GetDesc(&d);
-        if (!combineShader) {
+        if (!keepShader) {
             ComPtr<ID3D11Device1> device1;
             const D3D_FEATURE_LEVEL level = device->GetFeatureLevel();
             D3D11_SAMPLER_DESC sd{};
@@ -106,18 +128,20 @@ struct HalfPass::Impl {
                 FAILED(device1->CreateDeviceContextState(0, &level, 1, D3D11_SDK_VERSION, __uuidof(ID3D11Device),
                                                          nullptr, &state)) ||
                 FAILED(device->CreateSamplerState(&sd, &smooth)) || !shader("CSReduce", reduceShader) ||
-                !shader("CSCombine", combineShader)) {
-                combineShader.Reset();
+                !shader("CSCombine", combineShader) || !shader("CSKeepColors", keepShader)) {
+                keepShader.Reset();
                 return false;
             }
         }
         const Size wanted{d.Width, d.Height};
-        if (wanted != size || !full.uav) {
+        if (wanted != size || atHalf != half || !full.uav) {
             size = {};
-            const Size half = halfSize(wanted);
-            if (!make(reduced, half) || !make(enhanced, half) || !make(full, wanted))
+            reduced = enhanced = {};
+            const Size model = atHalf ? halfSize(wanted) : wanted;
+            if ((atHalf && !make(reduced, model)) || !make(enhanced, model) || !make(full, wanted))
                 return false;
             size = wanted;
+            half = atHalf;
         }
         if (viewed.Get() != picture) {
             view.Reset();
@@ -130,43 +154,45 @@ struct HalfPass::Impl {
     }
 };
 
-HalfPass::HalfPass(ID3D11Device* device, ID3D11DeviceContext* context) : impl(new Impl) {
+ComposePass::ComposePass(ID3D11Device* device, ID3D11DeviceContext* context) : impl(new Impl) {
     impl->device = device;
     if (context)
         context->QueryInterface(IID_PPV_ARGS(&impl->context));
 }
-HalfPass::~HalfPass() = default;
+ComposePass::~ComposePass() = default;
 
-ID3D11Texture2D* HalfPass::enhanced() const {
+ID3D11Texture2D* ComposePass::enhanced() const {
     return impl->enhanced.texture.Get();
 }
 
-ID3D11Texture2D* HalfPass::reduce(ID3D11Texture2D* picture, std::string& status) {
+ID3D11Texture2D* ComposePass::begin(ID3D11Texture2D* picture, bool half, std::string& status) {
     Impl& s = *impl;
-    if (!picture || !s.context || !s.prepare(picture)) {
-        status = "DLSS 5 at half size: the passes could not be created";
+    if (!picture || !s.context || !s.prepare(picture, half)) {
+        status = "DLSS 5: the passes that blend its picture could not be created";
         return nullptr;
     }
-    const Size half = halfSize(s.size);
+    if (!half)
+        return picture;
+    const Size model = halfSize(s.size);
     const Scope scope(s.context.Get(), s.state.Get());
     s.context->CSSetShader(s.reduceShader.Get(), nullptr, 0);
     s.context->CSSetSamplers(0, 1, s.smooth.GetAddressOf());
     s.context->CSSetShaderResources(0, 1, s.view.GetAddressOf());
     s.context->CSSetUnorderedAccessViews(0, 1, s.reduced.uav.GetAddressOf(), nullptr);
-    s.context->Dispatch((half.width + 7) / 8, (half.height + 7) / 8, 1);
+    s.context->Dispatch((model.width + 7) / 8, (model.height + 7) / 8, 1);
     return s.reduced.texture.Get();
 }
 
-bool HalfPass::combine(ID3D11Texture2D* picture, ID3D11Texture2D* output, std::string& status) {
+bool ComposePass::combine(ID3D11Texture2D* picture, ID3D11Texture2D* output, bool keepColors, std::string& status) {
     Impl& s = *impl;
     if (!output || picture != s.viewed.Get()) {
-        status = "DLSS 5 at half size: the picture changed in between";
+        status = "DLSS 5: the picture changed in between";
         return false;
     }
     {
         const Scope scope(s.context.Get(), s.state.Get());
         ID3D11ShaderResourceView* const views[] = {s.view.Get(), s.reduced.srv.Get(), s.enhanced.srv.Get()};
-        s.context->CSSetShader(s.combineShader.Get(), nullptr, 0);
+        s.context->CSSetShader(keepColors ? s.keepShader.Get() : s.combineShader.Get(), nullptr, 0);
         s.context->CSSetSamplers(0, 1, s.smooth.GetAddressOf());
         s.context->CSSetShaderResources(0, 3, views);
         s.context->CSSetUnorderedAccessViews(0, 1, s.full.uav.GetAddressOf(), nullptr);

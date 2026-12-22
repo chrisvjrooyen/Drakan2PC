@@ -1,6 +1,8 @@
 #include "ps2_perf.h"
 #include "runtime/ps2_memory.h"
 #include "runtime/ps2_vu1_async.h"
+#include "runtime/byte_log.h"
+#include "runtime/ps2_bus_cuts.h"
 #include "runtime/ps2_chain_buffers.h"
 #include "drakan_object_motion.h"
 #include "ps2_vu1_batch_capture.h"
@@ -386,6 +388,19 @@ void rdramWatchStart(uint8_t*) {}
 } // namespace
 #endif
 
+namespace {
+// The short way to the scratchpad (runtime/ps2_bus_cuts.h) for `block`, or none when the general way must see every
+// access.
+void setScratchDirect(uint8_t* block) {
+    static const bool allowed = [] {
+        const char* stats = std::getenv("DRAKAN_SLOW_MEM_STATS");
+        const char* fast = std::getenv("PS2X_TERRAIN_BUS_FAST");
+        return !(stats && stats[0] == '1') && !(fast && std::strcmp(fast, "0") == 0);
+    }();
+    g_ps2ScratchDirect = allowed && block && !ps2x_bus_cuts::off() ? block : nullptr;
+}
+} // namespace
+
 PS2Memory::PS2Memory()
     : m_rdram(nullptr), m_scratchpad(nullptr), iop_ram(nullptr), m_seenGifCopy(false), m_gsVRAM(nullptr) {
     ps2SetScratchpadHostPtr(nullptr);
@@ -410,6 +425,7 @@ PS2Memory::~PS2Memory() {
 
     if (m_scratchpad) {
         ps2SetScratchpadHostPtr(nullptr);
+        g_ps2ScratchDirect = nullptr;
         delete[] m_scratchpad;
         m_scratchpad = nullptr;
     }
@@ -455,6 +471,7 @@ bool PS2Memory::initialize(size_t ramSize) {
         m_rdram = nullptr;
         m_scratchpad = nullptr;
         ps2SetScratchpadHostPtr(nullptr);
+        g_ps2ScratchDirect = nullptr;
         iop_ram = nullptr;
         m_gsVRAM = nullptr;
         m_vu0Code = nullptr;
@@ -495,6 +512,7 @@ bool PS2Memory::initialize(size_t ramSize) {
         m_scratchpad = new uint8_t[PS2_SCRATCHPAD_SIZE];
         std::memset(m_scratchpad, 0, PS2_SCRATCHPAD_SIZE);
         ps2SetScratchpadHostPtr(m_scratchpad);
+        setScratchDirect(m_scratchpad);
 
         // Initialize EE TLB entries (R5900 has 48 entries).
         m_tlbEntries.assign(48, TLBEntry{0, 0, 0, false});
@@ -1616,17 +1634,34 @@ void PS2Memory::gatherDmaChain(uint32_t channelBase, uint32_t chcr) {
     const bool chainScratch = ps2x_chain_buffers::enabled();
     std::vector<uint8_t>& chainBuf = chainScratch ? t_chainScratch : chainOwn;
     chainBuf.clear();
+    // The short way: pieces go into a block without the bookkeeping of a vector, and an address that names main RAM
+    // directly (nearly all do) is not translated by the general function. The gathered bytes are the same.
+    static thread_local ps2x::ByteLog t_gather;
+    const bool cutsOff = ps2x_bus_cuts::off(), shortWay = chainScratch && !cutsOff;
+    if (ps2x_bus_cuts::togglePeriod() > 0 && cutsOff != (g_ps2ScratchDirect == nullptr))
+        setScratchDirect(m_scratchpad);
+    t_gather.clear();
+    static thread_local std::vector<uint8_t> t_check; // PS2X_BUS_CUTS_VERIFY: the same chain gathered the former way
+    const bool verify = shortWay && ps2x_bus_cuts::verify();
+    bool tagsDiffer = false;
+    t_check.clear();
+    const auto gatheredSize = [&] { return shortWay ? t_gather.size() : chainBuf.size(); };
     auto objectChain = drakan_object_motion::beginChain(isVif1);
 
     uint32_t lastTagUpper = (chcr >> kChcrTagShift) & 0xFFFFu;
     for (int tagsProcessed = 0; tagsProcessed < kMaxChainTags; ++tagsProcessed) {
         const uint32_t currentTagAddr = cursor.tagAddr;
-        const bool tagInSpr = isScratchpad(currentTagAddr);
-        uint32_t physTag = 0;
-        try {
-            physTag = translateAddress(currentTagAddr);
-        } catch (...) {
-            break; // TLB miss
+        uint32_t physTag = shortWay ? Ps2DirectRamOffset(currentTagAddr, 16u) : kPs2NotDirectRam;
+        bool tagInSpr = false;
+        if (physTag == kPs2NotDirectRam) {
+            tagInSpr = isScratchpad(currentTagAddr);
+            try {
+                physTag = translateAddress(currentTagAddr);
+            } catch (...) {
+                break; // TLB miss
+            }
+        } else if (verify) {
+            tagsDiffer |= isScratchpad(currentTagAddr) || translateAddress(currentTagAddr) != physTag;
         }
         const uint8_t* const tagBase = tagInSpr ? m_scratchpad : m_rdram;
         const uint32_t tagLimit = tagInSpr ? PS2_SCRATCHPAD_SIZE : PS2_RAM_SIZE;
@@ -1653,15 +1688,32 @@ void PS2Memory::gatherDmaChain(uint32_t channelBase, uint32_t chcr) {
                     std::memcpy(&ref, tagHost + 4u, 4);
                     std::memcpy(&vif, tagHost + 12u, 4);
                 }
-                objectChain.tag(physTag, static_cast<uint32_t>(chainBuf.size()), ref & 0x1fffffffu, vif);
+                objectChain.tag(physTag, static_cast<uint32_t>(gatheredSize()), ref & 0x1fffffffu, vif);
             }
-            chainBuf.insert(chainBuf.end(), tagHost + 8u, tagHost + 16u);
+            if (shortWay)
+                t_gather.append(tagHost + 8u, 8u);
+            else
+                chainBuf.insert(chainBuf.end(), tagHost + 8u, tagHost + 16u);
+            if (verify)
+                t_check.insert(t_check.end(), tagHost + 8u, tagHost + 16u);
         }
 
         if (tag.qwc > 0) {
             if (channelBase == kDmaGif)
                 debugTraceGifPayload(m_rdram, currentTagAddr, tagInSpr, tag.id, dataAddr, tag.qwc, chcr, m_debugRaFn);
-            appendDmaPayload(chainBuf, dataAddr, tag.qwc);
+            const uint32_t payload = static_cast<uint32_t>(tag.qwc) * 16u;
+            if (const uint32_t at = shortWay ? Ps2DirectRamOffset(dataAddr, payload) : kPs2NotDirectRam;
+                at != kPs2NotDirectRam) {
+                t_gather.append(m_rdram + at, payload);
+            } else if (shortWay) {
+                chainBuf.clear();
+                appendDmaPayload(chainBuf, dataAddr, tag.qwc);
+                t_gather.append(chainBuf.data(), chainBuf.size());
+            } else {
+                appendDmaPayload(chainBuf, dataAddr, tag.qwc);
+            }
+            if (verify)
+                appendDmaPayload(t_check, dataAddr, tag.qwc);
         }
         if (tag.irq && tieEnabled)
             endChain = true;
@@ -1676,10 +1728,20 @@ void PS2Memory::gatherDmaChain(uint32_t channelBase, uint32_t chcr) {
     chcr = (chcr & 0x0000FFFFu) | (lastTagUpper << kChcrTagShift);
     m_ioRegisters[channelBase + kDmaChcr] = chcr;
 
-    if (chainBuf.empty())
+    if (verify) {
+        static uint64_t chains = 0, differ = 0;
+        differ += tagsDiffer || t_check.size() != t_gather.size() ||
+                  std::memcmp(t_check.data(), t_gather.data(), t_check.size()) != 0;
+        if (++chains % 100000 == 0)
+            std::fprintf(stderr, "[bus-cuts-verify] %llu chains, %llu differ\n",
+                         static_cast<unsigned long long>(chains), static_cast<unsigned long long>(differ));
+    }
+    if (gatheredSize() == 0)
         return;
     PendingTransfer pt;
-    if (chainScratch) {
+    if (shortWay) {
+        pt.chainData = ps2x_chain_buffers::copyOf(t_gather.data(), t_gather.size());
+    } else if (chainScratch) {
         pt.chainData = ps2x_chain_buffers::copyOf(chainBuf.data(), chainBuf.size());
     } else {
         ps2x_chain_buffers::noteChain(chainBuf.size());

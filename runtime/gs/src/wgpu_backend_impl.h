@@ -420,8 +420,9 @@ struct WgpuBackend::Impl {
     std::unordered_map<TexKey, TexEntry, TexKeyHash> texCache;
     uint64_t texBytes = 0;
     uint64_t frame = 0;
-    bool cpuCutsOld = false; // GSR_CPU_OFFLOAD_TOGGLE: this frame runs the CPU cuts of 17 Nov 2026 as before
-    struct CpuCutStats {     // GSR_CPU_OFFLOAD_VERIFY: shortcuts taken and how many the old way disagreed with
+    bool streamCutsOld = false; // GSR_STREAM_CUTS: this frame takes a draw's bounds as before (packed_strips.h)
+    bool cpuCutsOld = false;    // GSR_CPU_OFFLOAD_TOGGLE: this frame runs the CPU cuts of 17 Nov 2026 as before
+    struct CpuCutStats {        // GSR_CPU_OFFLOAD_VERIFY: shortcuts taken and how many the old way disagreed with
         uint64_t syncSkipped = 0, syncDiffer = 0, flushSkipped = 0, flushDiffer = 0, clutHashes = 0, clutCollide = 0;
         std::unordered_map<uint64_t, uint64_t> clutOld; // new palette hash -> old one
     } cpuCuts;
@@ -590,6 +591,7 @@ struct WgpuBackend::Impl {
     RT* aliasedTarget(uint32_t psm, uint32_t mxl, const std::vector<std::pair<uint32_t, uint32_t>>& spans);
     void copyAliasedBlocks(RT& rt, GpuTexture& texture, uint32_t tbp, uint32_t tbw, uint32_t w, uint32_t h);
     bool touchesUpload(const RT& rt) const;
+    rt_sync::Rows claimedRows(const RT& rt) const;
     bool uploadRows(const RT& rt, uint32_t& y0, uint32_t& y1) const;
     std::vector<uint64_t> uploadBlocks;
     uint32_t uploadLo = 0, uploadHi = 0;
@@ -711,6 +713,7 @@ struct WgpuBackend::Impl {
     uint32_t joinCount = 0;
     bool joinRefused = false;
     std::vector<uint8_t> joinKept;
+    std::vector<float> joinAlpha; // the smallest vertex alpha of each segment (surface::DrawInput::vertexAlpha)
     std::vector<TexBind> joinTextures;
     std::vector<JoinDraw<GpuView>> joinDraws;
     bool terrainLayersActive() const; // behind kCaps.terrainDetail: declared, never called

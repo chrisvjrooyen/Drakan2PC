@@ -34,6 +34,7 @@ struct DrawPlan {
     uint32_t fbmsk = 0;                           // FRAME.FBMSK: a set bit keeps the target's bit
     int sx0 = 0, sy0 = 0, sx1 = 0, sy1 = 0;       // SCISSOR, inclusive, native pixels
     float minx = 0, miny = 0, maxx = 0, maxy = 0; // bounding box of the vertices
+    float minFog = 255.0f, minAlpha = 255.0f;     // smallest fog and alpha of the vertices
     Target* rt = nullptr;
     int cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0; // the pixels the draw can write: scissor and target clipped bounds
     uint32_t joinKeptCount = 0;             // a joined draw: the segments not clipped away

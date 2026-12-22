@@ -87,6 +87,19 @@ ModelOut VSModel(ModelIn i){
     ModelOut o;o.position=i.current;o.previous=i.previous;o.uv=i.uv;o.textureIndex=i.textureIndex;
     o.position.xy+=jitter.xy/float2(dims.xy)*float2(2,-2)*o.position.w;return o;
 }
+// VSModel's projection on the GPU: positions in the world, projected relative to the camera's position. The matrices
+// carry the large translation (moved there in 64 bits, detail::modelProjection), so 32 bits suffice for the product.
+cbuffer ModelParams : register(b1) {
+    row_major float4x4 modelToClip, modelToPrevious;
+    float4 modelOrigin;
+};
+struct ModelWorldIn {float3 current : POSITION;float3 previous : TEXCOORD0;float2 uv : TEXCOORD1;uint textureIndex : TEXCOORD2;};
+ModelOut VSModelWorld(ModelWorldIn i){
+    precise float3 now=i.current-modelOrigin.xyz,before=i.previous-modelOrigin.xyz;
+    ModelOut o;o.position=mul(float4(now,1),modelToClip);o.previous=mul(float4(before,1),modelToPrevious);
+    o.uv=i.uv;o.textureIndex=i.textureIndex;
+    o.position.xy+=jitter.xy/float2(dims.xy)*float2(2,-2)*o.position.w;return o;
+}
 float2 PSModel(ModelOut i) : SV_Target {
     float z=Color.Load(int3(int2(i.position.xy),0)).x;
     // Pose geometry must agree with the actually displayed opaque surface.
@@ -153,6 +166,9 @@ struct alignas(16) Params {
     float zmap[4], jitter[4];
 };
 static_assert(sizeof(Params) == 128);
+struct alignas(16) ModelParams { // cbuffer ModelParams (VSModelWorld)
+    float modelToClip[16], modelToPrevious[16], origin[4];
+};
 // An isolated context-state object prevents source RTV/DSV conflicts and
 // preserves ALL caller bindings, including shader class instances/predication.
 struct Scope {
@@ -191,7 +207,8 @@ bool compileShaders(Shaders& out, std::string& status) {
     };
     if (!compile("CSPrepare", "cs_5_0", shaders.prepare) || !compile("VSCompose", "vs_5_0", shaders.vertex) ||
         !compile("PSCompose", "ps_5_0", shaders.compose) || !compile("VSModel", "vs_5_0", shaders.modelVertex) ||
-        !compile("PSModel", "ps_5_0", shaders.modelPixel))
+        !compile("PSModel", "ps_5_0", shaders.modelPixel) ||
+        !compile("VSModelWorld", "vs_5_0", shaders.modelWorldVertex))
         return false;
     out = std::move(shaders);
     status = "all three shaders compiled offline";
@@ -211,6 +228,8 @@ void prewarm(ID3D11Device* device) {
     device->CreateVertexShader(shaders.vertex.data(), shaders.vertex.size(), nullptr, &vs);
     device->CreatePixelShader(shaders.compose.data(), shaders.compose.size(), nullptr, &ps);
     device->CreateVertexShader(shaders.modelVertex.data(), shaders.modelVertex.size(), nullptr, &modelVs);
+    device->CreateVertexShader(shaders.modelWorldVertex.data(), shaders.modelWorldVertex.size(), nullptr,
+                               modelVs.ReleaseAndGetAddressOf());
     device->CreatePixelShader(shaders.modelPixel.data(), shaders.modelPixel.size(), nullptr, &modelPs);
 }
 
@@ -224,6 +243,12 @@ struct Guides::Impl {
     ComPtr<ID3D11VertexShader> modelVs;
     ComPtr<ID3D11PixelShader> modelPs;
     ComPtr<ID3D11InputLayout> modelLayout;
+    ComPtr<ID3D11VertexShader> modelWorldVs; // null: shaders were provided without it, the CPU projects
+    ComPtr<ID3D11InputLayout> modelWorldLayout;
+    ComPtr<ID3D11Buffer> modelCb;
+    bool modelProjectOnGpu = true;
+    float modelOrigin[3]{}; // the camera of the prepared world, once frameConstants derived it
+    bool modelOriginKnown = false;
     ComPtr<ID3D11Buffer> modelVertices;
     std::vector<detail::ModelGpuVertex> modelUploadVertices;
     ComPtr<ID3D11RenderTargetView> modelRtv;
@@ -387,7 +412,24 @@ Guides::Guides(ID3D11Device* device, ID3D11DeviceContext* context, const Shaders
         FAILED(device->CreateSamplerState(&sampler, &s.modelSampler))) {
         s.initialized = false;
         s.fail("native model motion shader allocation failed");
+        return;
     }
+    const D3D11_INPUT_ELEMENT_DESC worldLayout[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(ModelMotionVertex, current),
+         D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(ModelMotionVertex, previous),
+         D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(ModelMotionVertex, uv), D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 2, DXGI_FORMAT_R32_UINT, 0, offsetof(ModelMotionVertex, alphaTexture), D3D11_INPUT_PER_VERTEX_DATA,
+         0}};
+    bd.ByteWidth = sizeof(ModelParams);
+    if (provided->modelWorldVertex.empty() ||
+        FAILED(device->CreateVertexShader(provided->modelWorldVertex.data(), provided->modelWorldVertex.size(), nullptr,
+                                          &s.modelWorldVs)) ||
+        FAILED(device->CreateInputLayout(worldLayout, 4, provided->modelWorldVertex.data(),
+                                         provided->modelWorldVertex.size(), &s.modelWorldLayout)) ||
+        FAILED(device->CreateBuffer(&bd, nullptr, &s.modelCb)))
+        s.modelWorldVs.Reset(); // optional: modelMotion projects on the CPU
 }
 Guides::~Guides() = default;
 bool Guides::ready() const {
@@ -418,6 +460,7 @@ void Guides::reset() {
 bool Guides::prepare(const Frame& f) {
     Impl& s = *impl;
     s.prepared = false;
+    s.modelOriginKnown = false;
     auto reject = [&](const char* error) {
         s.forceReset = true;
         s.historyReset = true;
@@ -618,8 +661,28 @@ const char* projectModelVerticesReference(std::span<const ModelMotionVertex> ver
     }
     return nullptr;
 }
+bool modelProjection(const float* origin, const double* cur, const double* prev, float* current, float* previous,
+                     float* originOut) {
+    if (!finite(origin, 3))
+        return false;
+    std::copy(origin, origin + 3, originOut);
+    originOut[3] = 0;
+    for (const auto& [m, out] : {std::pair{cur, current}, std::pair{prev, previous}})
+        for (unsigned c = 0; c < 4; ++c) {
+            double moved = m[12 + c];
+            for (unsigned r = 0; r < 3; ++r) {
+                out[r * 4 + c] = float(m[r * 4 + c]);
+                moved += double(origin[r]) * m[r * 4 + c];
+            }
+            out[12 + c] = float(moved);
+        }
+    return finite(current, 16) && finite(previous, 16);
+}
 } // namespace detail
 
+void Guides::projectModelsOnGpu(bool on) {
+    impl->modelProjectOnGpu = on;
+}
 uint64_t Guides::modelAlphaAllocations() const {
     return impl->modelAlphaAllocationCount;
 }
@@ -635,8 +698,19 @@ bool Guides::modelMotion(std::span<const ModelMotionVertex> vertices, std::span<
         const char* value = std::getenv("GSR_MODEL_MOTION_UPLOAD");
         return !value || value[0] != '0';
     }();
+    // The world positions go to the GPU as they are and VSModelWorld projects them; otherwise (no such shader, or
+    // GSR_MODEL_MOTION_GPU=0) projectModelVertices does it here.
+    ModelParams world{};
+    const bool onGpu = s.modelProjectOnGpu && s.modelWorldVs && queuedUpload &&
+                       detail::modelProjection(s.modelOriginKnown ? s.modelOrigin : vertices.front().current, s.cur,
+                                               s.prev, world.modelToClip, world.modelToPrevious, world.origin);
+    if (onGpu)
+        for (const auto& t : textures)
+            if (t.pixels.size() != 128 * 128)
+                return s.fail("model motion vertices/material invalid");
     using Vertex = detail::ModelGpuVertex;
-    const auto bytes = UINT(vertices.size() * sizeof(Vertex));
+    const UINT stride = onGpu ? sizeof(ModelMotionVertex) : sizeof(Vertex);
+    const auto bytes = UINT(vertices.size() * stride);
     // Keep several frames in one buffer so consecutive draws normally update disjoint ranges.
     if (bytes > s.modelCapacity / 4) {
         D3D11_BUFFER_DESC d{};
@@ -683,8 +757,10 @@ bool Guides::modelMotion(std::span<const ModelMotionVertex> vertices, std::span<
     }
     const bool wrap = bytes > s.modelCapacity - s.modelOffset;
     const UINT offset = wrap ? 0 : s.modelOffset;
-    Vertex* destination;
-    if (queuedUpload) {
+    Vertex* destination = nullptr;
+    if (onGpu)
+        ;
+    else if (queuedUpload) {
         if (s.modelUploadVertices.size() < vertices.size())
             s.modelUploadVertices.resize(vertices.size());
         destination = s.modelUploadVertices.data();
@@ -695,7 +771,8 @@ bool Guides::modelMotion(std::span<const ModelMotionVertex> vertices, std::span<
             return s.fail("model motion vertex upload failed");
         destination = reinterpret_cast<Vertex*>(static_cast<uint8_t*>(map.pData) + offset);
     }
-    const char* invalid = detail::projectModelVertices(vertices, textures, s.cur, s.prev, destination);
+    const char* invalid =
+        onGpu ? nullptr : detail::projectModelVertices(vertices, textures, s.cur, s.prev, destination);
     if (!queuedUpload)
         s.context->Unmap(s.modelVertices.Get(), 0);
     if (invalid)
@@ -705,7 +782,16 @@ bool Guides::modelMotion(std::span<const ModelMotionVertex> vertices, std::span<
         // The immediate context orders this range update after earlier draws even on wrap. Mapping
         // a dynamic buffer with DISCARD here can block presentation behind earlier GPU work.
         D3D11_BOX region{offset, 0, 0, offset + bytes, 1, 1};
-        s.context->UpdateSubresource(s.modelVertices.Get(), 0, &region, destination, 0, 0);
+        const void* const data =
+            onGpu ? static_cast<const void*>(vertices.data()) : static_cast<const void*>(destination);
+        s.context->UpdateSubresource(s.modelVertices.Get(), 0, &region, data, 0, 0);
+    }
+    if (onGpu) {
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if (FAILED(s.context->Map(s.modelCb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &map)))
+            return s.fail("model motion constants upload failed");
+        std::memcpy(map.pData, &world, sizeof(world));
+        s.context->Unmap(s.modelCb.Get(), 0);
     }
     Scope scope(s.context.Get(), s.state.Get());
     std::vector<uint8_t> alpha;
@@ -731,13 +817,14 @@ bool Guides::modelMotion(std::span<const ModelMotionVertex> vertices, std::span<
         s.context->UpdateSubresource(s.modelAlpha.Get(), UINT(i), nullptr, alpha.data(), 128, 0);
         s.modelTextureIds[i] = identity;
     }
-    const UINT stride = sizeof(Vertex);
-    s.context->IASetInputLayout(s.modelLayout.Get());
+    s.context->IASetInputLayout(onGpu ? s.modelWorldLayout.Get() : s.modelLayout.Get());
     s.context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     s.context->IASetVertexBuffers(0, 1, s.modelVertices.GetAddressOf(), &stride, &offset);
-    s.context->VSSetShader(s.modelVs.Get(), nullptr, 0);
+    s.context->VSSetShader(onGpu ? s.modelWorldVs.Get() : s.modelVs.Get(), nullptr, 0);
     s.context->PSSetShader(s.modelPs.Get(), nullptr, 0);
     s.context->VSSetConstantBuffers(0, 1, s.cb.GetAddressOf());
+    if (onGpu)
+        s.context->VSSetConstantBuffers(1, 1, s.modelCb.GetAddressOf());
     s.context->PSSetConstantBuffers(0, 1, s.cb.GetAddressOf());
     s.context->PSSetShaderResources(0, 1, s.depth.srv.GetAddressOf());
     s.context->PSSetShaderResources(3, 1, s.modelAlphaSrv.GetAddressOf());
@@ -832,6 +919,8 @@ bool Guides::frameConstants(const float worldToView[16], FrameConstants& out) {
     if (!finite(c.cameraPosition, 3) || !std::isfinite(c.verticalFov) || c.verticalFov <= 0 ||
         !std::isfinite(c.aspectRatio) || c.aspectRatio <= 0)
         return s.fail("invalid camera metadata");
+    std::copy(c.cameraPosition, c.cameraPosition + 3, s.modelOrigin);
+    s.modelOriginKnown = true;
     out = c;
     return true;
 }

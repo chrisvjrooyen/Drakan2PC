@@ -152,6 +152,7 @@ struct Config {
     NeuralResolution neuralResolution = NeuralResolution::Output; // the picture it works on
     uint32_t neuralStyle = 1;     // how neural rendering treats light and contrast: 0 standard, 1 natural, 2 cinematic
     float neuralStrength = 1.0f;  // 0 .. 1: how much of its picture is shown over the game's own
+    bool neuralKeepColors = true; // take only the brightness from it: the hues stay the game's
     std::string neuralRuntimeDir; // folder of the signed nvngx_dlssnr.dll; empty: nr in the executable's folder, then
                                   // that folder
     uint32_t upscalePreset =
@@ -284,6 +285,19 @@ public:
     uint64_t submitGifPacket(GifPath path, const uint8_t* data, uint32_t sizeBytes);
     void processGIFPacket(const uint8_t* data, uint32_t sizeBytes) { submitGifPacket(GifPath::Path3, data, sizeBytes); }
 
+    // Holds the renderer's lock while a caller submits several short packets in a row (about 20,000 a frame in the
+    // larger levels); the calls inside only count the lock. Keep it short: other threads wait for it.
+    class PacketRun {
+    public:
+        explicit PacketRun(Renderer& r);
+        ~PacketRun();
+        PacketRun(const PacketRun&) = delete;
+        PacketRun& operator=(const PacketRun&) = delete;
+
+    private:
+        Renderer& m_renderer;
+    };
+
     // Write one GS general register (the A+D / PS2Recomp GS::writeRegister path). regAddr = 0x00..0x62.
     void writeRegister(uint8_t regAddr, uint64_t value);
 
@@ -406,8 +420,9 @@ public:
     void setNeuralRendering(bool on);
     // The picture DLSS 5 works on. Resets its history and the upscaler's.
     void setNeuralResolution(NeuralResolution resolution);
-    // Style (0 standard, 1 natural, 2 cinematic) and strength (0 .. 1) of neural rendering; applies to the next frame.
-    void setNeuralLook(uint32_t style, float strength);
+    // Style (0 standard, 1 natural, 2 cinematic) and strength (0 .. 1) of neural rendering, and whether the game keeps
+    // its own hues; applies to the next frame.
+    void setNeuralLook(uint32_t style, float strength, bool keepColors);
     void setWaterRendering(bool modernWater, bool rayReflections, bool rayShadows = false,
                            bool rayGlobalIllumination = false);
     void setAmbientOcclusion(AmbientOcclusion mode);
@@ -535,12 +550,20 @@ bool dlssPathToggledOff();
 // GSR_DLSS_CANYON_TOGGLE=<s> (test only): the same for the changes of 17 November 2026 (the renderer's fused motion
 // tracking, the EE's posed-character capture in one pass); logs "[dlss-canyon] now old|new at <us>".
 bool dlssCanyonToggledOff();
+// The same for the CPU cost of the temporal upscaler, December 2026 (GSR_DLSS_CPU_TOGGLE=<s>, "[dlss-cpu] now old|new"
+// lines): object motion from the model snapshots, the motion target made on demand, the model motion prepared off the
+// GS worker (docs/journal/2026-12-22/dlss-cpu.md).
+bool dlssCpuToggledOff();
 // GSR_DLSS_GPU_TOGGLE=<s> (test only): the same for the GPU pass changes of 22 December 2026 (the composition's water
 // map, the ray work under an upscaler, the upscaler's target passes); logs "[dlss-gpu] now old|new at <us>".
 bool dlssGpuToggledOff();
 // GSR_CPU_OFFLOAD_TOGGLE=<s> (test only): the same for the CPU cuts of 17 November 2026 (the renderer's texture
 // resolve and target refresh shortcuts); logs "[cpu-offload] now old|new at <us>".
 bool cpuOffloadToggledOff();
+
+// The GIF stream shortcuts (GSR_STREAM_CUTS) are off: by GSR_STREAM_CUTS=0, or in this phase of
+// GSR_STREAM_CUTS_TOGGLE=<s> (A/B in one run). Each user asks at a frame boundary.
+bool streamCutsOff();
 // GSR_TERRAIN_BATCHING_TOGGLE=<s> (test only): [video] terrain_batching is on in the first and off in every second
 // period of s seconds (latched at the vblank), so it is measured in one run; logs "[terrain-batching] now old|new".
 bool terrainBatchingToggledOff();

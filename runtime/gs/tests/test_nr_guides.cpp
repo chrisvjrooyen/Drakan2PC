@@ -37,11 +37,12 @@ struct Fixture {
     Frame frame{};
     explicit Fixture(D3D_DRIVER_TYPE driver) {
         D3D_FEATURE_LEVEL got{};
-        D3D_FEATURE_LEVEL wanted[] = {D3D_FEATURE_LEVEL_11_0};
-        HRESULT hr = D3D11CreateDevice(nullptr, driver, nullptr, D3D11_CREATE_DEVICE_DEBUG, wanted, 1,
+        // As the renderer asks for them.
+        D3D_FEATURE_LEVEL wanted[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+        HRESULT hr = D3D11CreateDevice(nullptr, driver, nullptr, D3D11_CREATE_DEVICE_DEBUG, wanted, 2,
                                        D3D11_SDK_VERSION, &device, &got, &context);
         if (FAILED(hr))
-            hr = D3D11CreateDevice(nullptr, driver, nullptr, 0, wanted, 1, D3D11_SDK_VERSION, &device, &got, &context);
+            hr = D3D11CreateDevice(nullptr, driver, nullptr, 0, wanted, 2, D3D11_SDK_VERSION, &device, &got, &context);
         require(SUCCEEDED(hr), "D3D11 synthetic test device");
         device.As(&debug);
         frame.colorTexture = {11, 9};
@@ -141,10 +142,12 @@ struct Fixture {
         std::cout << "D3D11 debug: no warnings/errors\n";
     }
 };
-void run(const Shaders& shaders, D3D_DRIVER_TYPE driver) {
+void run(const Shaders& shaders, D3D_DRIVER_TYPE driver, bool modelsOnGpu) {
     Fixture f(driver);
     Guides g(f.device.Get(), f.context.Get(), &shaders);
     require(g.ready(), g.status());
+    g.projectModelsOnGpu(modelsOnGpu);
+    std::cout << "model motion projected on the " << (modelsOnGpu ? "GPU" : "CPU") << '\n';
     std::cout << (driver == D3D_DRIVER_TYPE_WARP ? "WARP" : "hardware") << " offscreen synthetic device\n";
     // Caller state deliberately aliases an input RTV. Isolation must restore it.
     ComPtr<ID3D11RenderTargetView> sentinel;
@@ -663,6 +666,90 @@ void modelProjectionMatchesReference() {
     std::cout << "PASS SIMD model projection equals the scalar reference (" << accepted << " accepted, " << rejected
               << " rejected inputs)\n";
 }
+// VSModelWorld multiplies in 32 bits, with the camera's position taken out of both the positions and the matrices:
+// at the far corners of a level the motion must stay what the 64-bit projection gives, to a small part of a pixel.
+void modelProjectionKeepsPrecision() {
+    uint32_t seed = 77;
+    auto random = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return double(seed >> 8) / double(1u << 24);
+    };
+    double worst = 0, worstDepth = 0;
+    unsigned compared = 0;
+    for (unsigned round = 0; round < 300; ++round) {
+        // A yawed perspective camera with reverse Z, row vectors, and its previous one a step and a turn away.
+        const double eye[3] = {(random() - .5) * 400000, (random() - .5) * 400000, (random() - .5) * 60000};
+        const double yaw = random() * 6.28;
+        const auto camera = [](const double* at, double angle, double* m) {
+            const double c = std::cos(angle), s = std::sin(angle), nearZ = 16;
+            // right = (c, s, 0), up = (0, 0, 1), forward = (-s, c, 0)
+            const double axes[3][3] = {{c, s, 0}, {0, 0, 1}, {-s, c, 0}};
+            double view[3];
+            for (unsigned a = 0; a < 3; ++a)
+                view[a] = -(axes[a][0] * at[0] + axes[a][1] * at[1] + axes[a][2] * at[2]);
+            for (unsigned r = 0; r < 4; ++r) {
+                const auto axis = [&](unsigned a) { return r < 3 ? axes[a][r] : view[a]; };
+                m[r * 4 + 0] = axis(0) * 1.3;
+                m[r * 4 + 1] = axis(1) * 2.1;
+                m[r * 4 + 2] = r < 3 ? 0 : nearZ;
+                m[r * 4 + 3] = axis(2);
+            }
+        };
+        double cur[16], prev[16];
+        camera(eye, yaw, cur);
+        const double before[3] = {eye[0] + 40 * (random() - .5), eye[1] + 40 * (random() - .5), eye[2] + random()};
+        camera(before, yaw + .05 * (random() - .5), prev);
+        std::vector<ModelMotionVertex> vertices(60);
+        for (auto& v : vertices) {
+            v = {};
+            v.alphaTexture = ~0u;
+            const double distance = 60 + 8000 * random(), side = (random() - .5) * distance;
+            const double at[3] = {eye[0] - std::sin(yaw) * distance + std::cos(yaw) * side,
+                                  eye[1] + std::cos(yaw) * distance + std::sin(yaw) * side,
+                                  eye[2] + (random() - .5) * distance * .6};
+            for (unsigned c = 0; c < 3; ++c) {
+                v.current[c] = float(at[c]);
+                v.previous[c] = float(at[c] + (random() - .5) * 20);
+            }
+        }
+        std::vector<detail::ModelGpuVertex> want(vertices.size());
+        require(!detail::projectModelVerticesReference(vertices, {}, cur, prev, want.data()), "reference projection");
+        const float origin[3] = {float(eye[0]), float(eye[1]), float(eye[2])};
+        float m[2][16], moved[4];
+        require(detail::modelProjection(origin, cur, prev, m[0], m[1], moved), "projection matrices");
+        for (size_t n = 0; n < vertices.size(); ++n)
+            for (unsigned which = 0; which < 2; ++which) {
+                const float* p = which ? vertices[n].previous : vertices[n].current;
+                const float* reference = which ? want[n].previous : want[n].current;
+                float local[3], clip[4];
+                for (unsigned c = 0; c < 3; ++c)
+                    local[c] = p[c] - moved[c];
+                for (unsigned c = 0; c < 4; ++c)
+                    clip[c] = local[0] * m[which][c] + local[1] * m[which][4 + c] + local[2] * m[which][8 + c] +
+                              m[which][12 + c];
+                if (reference[3] < 16)
+                    continue;
+                for (unsigned c = 0; c < 2; ++c)
+                    worst = std::max(worst, std::abs(double(clip[c]) / clip[3] - double(reference[c]) / reference[3]) *
+                                                (c ? 720 : 1280));
+                const double z = double(reference[2]) / reference[3];
+                worstDepth = std::max(worstDepth, std::abs(double(clip[2]) / clip[3] - z) / z);
+                ++compared;
+            }
+    }
+    std::cout << "GPU-style model projection: " << compared << " points, worst " << worst << " pixels of 2560x1440, "
+              << worstDepth << " of the depth\n";
+    // PSModel accepts a depth within 0.2 percent; upscaler motion is a half float (1/16 pixel at 64 pixels).
+    require(compared > 20000 && worst < .01 && worstDepth < 2e-5, "GPU model projection precision");
+    const float bad[3] = {0, std::numeric_limits<float>::quiet_NaN(), 0};
+    double one[16]{};
+    float a[16], b[16], c[4];
+    require(!detail::modelProjection(bad, one, one, a, b, c), "non-finite origin refused");
+    one[5] = 1e300;
+    const float zero[3]{};
+    require(!detail::modelProjection(zero, one, one, a, b, c), "matrix beyond 32 bits refused");
+    std::cout << "PASS model projection relative to the camera keeps the 64-bit motion\n";
+}
 } // namespace
 int main(int argc, char** argv) {
     try {
@@ -681,10 +768,14 @@ int main(int argc, char** argv) {
         }
         std::ofstream(path / "nr_guides.hlsl") << shaderSource();
         modelProjectionMatchesReference();
+        modelProjectionKeepsPrecision();
         std::cout << "PASS offline cs_5_0/vs_5_0/ps_5_0 compilation, warnings as errors\n";
         if (argc < 2 || std::strcmp(argv[1], "--compile-only") != 0)
-            run(shaders, argc > 1 && std::strcmp(argv[1], "--test-hardware") == 0 ? D3D_DRIVER_TYPE_HARDWARE
-                                                                                  : D3D_DRIVER_TYPE_WARP);
+            for (const bool modelsOnGpu : {true, false})
+                run(shaders,
+                    argc > 1 && std::strcmp(argv[1], "--test-hardware") == 0 ? D3D_DRIVER_TYPE_HARDWARE
+                                                                             : D3D_DRIVER_TYPE_WARP,
+                    modelsOnGpu);
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n';

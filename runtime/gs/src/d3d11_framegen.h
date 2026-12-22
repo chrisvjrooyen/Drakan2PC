@@ -32,10 +32,14 @@ struct Host {
     uint64_t presentedEpoch = 0; // world of the image presented last
     bool generating = false;
     Pause pause = Pause::NoWorld;
+    ScreenGate screen;
+    bool visible = false; // the screen has room for generated images (ScreenGate)
+    double refreshHz = 0; // of the window's monitor, asked for once a second
+    std::chrono::steady_clock::time_point refreshAt{};
     std::chrono::steady_clock::time_point presentedAt{};
     // GSR_FRAMEGEN_LOG: counts since the last line
     std::chrono::steady_clock::time_point loggedAt{};
-    uint32_t presents = 0, generated = 0, pauses[8]{};
+    uint32_t presents = 0, generated = 0, pauses[uint32_t(Pause::Resized) + 1]{};
     uint64_t shownBefore = 0;
 
     Microsoft::WRL::ComPtr<ID3D11PixelShader> guideShader;

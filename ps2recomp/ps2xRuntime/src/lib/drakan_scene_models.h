@@ -54,6 +54,14 @@ inline void destroyed(uint32_t p) {
     generations.erase(p);
     ++liveEpoch;
 }
+// The objects the latest snapshot describes, by address (sorted): its instances, and in a motion-only snapshot those
+// left out because they stand still, both without those that are see-through. The renderer takes their motion from the
+// snapshots (model_motion.h) or, standing still, from the camera, so their draws need not be tracked vertex by vertex
+// as well (drakan_object_motion.cpp).
+inline std::vector<uint32_t> described;
+inline bool describes(uint32_t object) {
+    return enabled && std::binary_search(described.begin(), described.end(), object & 0x1fffffffu);
+}
 // DRAKAN_SCENE_CAPTURE_FAST=0 keeps the per-capture work of the first implementation (every source array hashed in
 // full, the live set walked as a tree, untextured triangles recounted) for comparisons; see Capture::fast.
 inline bool captureFastDefault() {
@@ -528,6 +536,7 @@ class Capture {
         Corners corners;
         uint64_t source = 0;
         uint32_t untextured = 0;
+        std::shared_ptr<const gsr::SceneModelTemplate> shared; // for poses alone, made by the first one
     };
     struct StaticMesh {
         std::shared_ptr<const gsr::SceneModelMesh> mesh;
@@ -624,12 +633,14 @@ class Capture {
     uint64_t liveListEpoch = ~0ull;
     std::unordered_map<uint64_t, SourceCheck> sourceChecks;
     uint32_t captures = 0;
+    uint64_t captured = 0; // snapshots ever made (SceneModels::poses); reset() keeps it
     BackdropTracker backdrops;
     LightSelection lights;
     uint64_t level = ~0ull;
     unsigned ticks = 0;
     bool refreshing = false;
-    uint32_t refreshCursor = 0;
+    uint32_t refreshCursor = 0, refreshPasses = 0;
+    std::unordered_map<uint32_t, uint64_t> textureStamps; // by texture id
     std::vector<std::shared_ptr<const gsr::SceneModelTexture>> refreshNext;
     std::map<uint32_t, uint32_t> refreshIndices;
     std::vector<std::shared_ptr<const gsr::SceneModelTexture>> textures;
@@ -692,21 +703,61 @@ class Capture {
             drakan_object_motion::captureHashWide(14695981039346656037ull, t->pixels.data(), t->pixels.size() * 4);
         return t;
     }
+    // What a motion-only capture looks at instead of sampling a resident texture again: where and what it is, its
+    // palette and 64 texel words spread over the image. Object motion only reads the alpha of cut-out materials. Every
+    // kFullTexturePass-th refresh pass samples all of them. 0: not readable.
+    static constexpr uint32_t kFullTexturePass = 8;
+    static uint64_t textureStamp(const Reader& r, uint32_t p) {
+        const auto height = r.u(p + 0x28), stride = r.u(p + 0x34), bits = r.u(p + 0x38), source = r.u(p + 0x50),
+                   palette = r.u(p + 0x3c);
+        const uint64_t size = uint64_t(stride) * height;
+        if (height > 2048 || size < 4 || !r.span(source, size))
+            return 0;
+        uint64_t hash = hashBytes(14695981039346656037ull, &p, sizeof(p));
+        hash = hashBytes(hash, r.ram + p + 0x20, 0x34);
+        if (bits == 8) {
+            if (!r.span(palette, 16))
+                return 0;
+            const uint32_t colors = r.u(palette + 4), entries = r.u(palette + 8);
+            const uint32_t bytes = colors * (r.u(palette) == 1 ? 4 : 2);
+            if (colors > 256 || !r.span(entries, bytes))
+                return 0;
+            hash = hashBytes(hash, r.ram + palette, 16);
+            hash = hashBytes(hash, r.ram + entries, bytes);
+        }
+        uint32_t texels[64];
+        for (unsigned i = 0; i < 64; ++i)
+            std::memcpy(&texels[i], r.ram + source + ((size - 4) * i / 63 & ~3ull), 4);
+        hash = hashBytes(hash, texels, sizeof(texels));
+        return hash ? hash : 1;
+    }
     // Resumable texture refresh (see capture()). Builds refreshNext / refreshIndices from the resident resources in
     // id order, at most refreshBudget per call when `sliced`; the finished set replaces `textures` atomically.
     void refreshTextures(const Reader& r, bool sliced) {
         const auto begin = std::chrono::steady_clock::now();
         const auto resources = r.resources(r.layout.textureResources, r.layout.textureVtable);
         unsigned done = 0;
+        if (!refreshCursor)
+            ++refreshPasses;
+        const bool stamped = motionOnly && fast && poseOnly && refreshPasses % kFullTexturePass != 0;
         for (auto it = resources.lower_bound(refreshCursor); it != resources.end(); ++it, ++done) {
             if (sliced && done && std::chrono::steady_clock::now() - begin > refreshBudget) {
                 refreshCursor = it->first;
                 return;
             }
             const auto& [id, p] = *it;
-            if (auto t = texture(r, id, p)) {
+            auto previous = textureIndices.find(id);
+            const bool known = previous != textureIndices.end() && previous->second < textures.size();
+            std::shared_ptr<const gsr::SceneModelTexture> t;
+            if (stamped) {
+                const uint64_t stamp = textureStamp(r, p);
+                auto& last = textureStamps[id];
+                if (known && stamp && stamp == last)
+                    t = textures[previous->second];
+                last = stamp;
+            }
+            if (t || (t = texture(r, id, p))) {
                 refreshIndices[id] = uint32_t(refreshNext.size());
-                auto previous = textureIndices.find(id);
                 if (previous != textureIndices.end() && previous->second < textures.size() &&
                     textures[previous->second]->identity == t->identity &&
                     textures[previous->second]->nativeId == t->nativeId &&
@@ -962,10 +1013,15 @@ class Capture {
     // dropped) takes the full build, so the result is always what mesh() would produce.
     std::shared_ptr<const gsr::SceneModelMesh> posedMesh(const Reader& r, uint32_t m, uint32_t id, uint32_t positions,
                                                          uint32_t slot, uint64_t templateKey, uint64_t source,
-                                                         uint32_t& untextured) {
+                                                         uint64_t poseKey, uint32_t& untextured) {
         if (auto found = templates.find(templateKey); found != templates.end() && found->second.source == source) {
-            const auto& t = found->second;
+            auto& t = found->second;
             if (r.span(positions, uint64_t(t.corners.vertices) * 12)) {
+                if (motionOnly && fast && poseOnly)
+                    if (auto alone = poseAlone(r, t, positions, id, poseKey)) {
+                        untextured = t.untextured;
+                        return alone;
+                    }
                 auto out = std::make_shared<gsr::SceneModelMesh>();
                 out->nativeId = t.base->nativeId;
                 out->topology = t.base->topology;
@@ -997,9 +1053,50 @@ class Capture {
         auto out = mesh(r, m, id, positions, slot, &corners);
         untextured = out ? countUntextured(*out) : 0;
         if (out && !corners.positionRejected && out->triangles.size() == corners.indices.size())
-            templates[templateKey] = PosedTemplate{out, std::move(corners), source, untextured};
+            templates[templateKey] = PosedTemplate{out, std::move(corners), source, untextured, {}};
         else
             templates.erase(templateKey);
+        return out;
+    }
+    // A pose for object motion only: the vertices as they are in guest memory, without gathering them into triangles
+    // (the renderer's thread that prepares the motion does that). Null when a position is out of range: posePositions
+    // then decides, which looks at the vertices that triangles use. The identity is the caller's hash of the source
+    // and the same vertices; within one level it is only compared with that of the object's previous pose.
+    std::shared_ptr<const gsr::SceneModelMesh> poseAlone(const Reader& r, PosedTemplate& t, uint32_t positions,
+                                                         uint32_t id, uint64_t poseKey) {
+        if (!t.shared) {
+            auto shared = std::make_shared<gsr::SceneModelTemplate>();
+            shared->mesh = t.base;
+            shared->corners = t.corners.indices;
+            t.shared = std::move(shared);
+        }
+        auto out = std::make_shared<gsr::SceneModelMesh>();
+        const size_t values = size_t(t.corners.vertices) * 3;
+        const auto* const from = reinterpret_cast<const float*>(r.ram + positions);
+        out->pose.assign(from, from + values);
+        uint32_t inRange = 1;
+        for (const float v : out->pose)
+            inRange &= uint32_t(std::abs(v) <= 1e7f);
+        if (!inRange)
+            return {};
+        out->nativeId = t.base->nativeId;
+        out->topology = t.base->topology;
+        out->identity = poseKey;
+        out->posed = t.shared;
+        if (posedVerify) {
+            gsr::SceneModelMesh reference;
+            reference.triangles = t.base->triangles;
+            ++posedVerifyChecked;
+            bool same = posePositionsReference(r, t, positions, id, reference) &&
+                        reference.triangles.size() == out->triangleCount();
+            for (size_t n = 0; same && n < reference.triangles.size(); ++n) {
+                gsr::SceneModelTriangle put = out->surface(n);
+                for (unsigned c = 0; c < 3; ++c)
+                    std::memcpy(put.position[c], out->position(n, c), 12);
+                same = !std::memcmp(&put, &reference.triangles[n], sizeof(put));
+            }
+            posedVerifyDiffer += !same;
+        }
         return out;
     }
     // The first implementation of a pose from its template: corner by corner, leaving at the first position out of
@@ -1076,6 +1173,16 @@ public:
     // A posed character's positions from its template in one pass (posePositions; DRAKAN_SCENE_POSED_FUSED=0 = the
     // first implementation). The caller may switch it before each capture (GSR_DLSS_CANYON_TOGGLE).
     bool posedFused = posedFusedDefault();
+    // In motion-only snapshots a character is its vertices and a reference to its triangles (poseAlone;
+    // DRAKAN_SCENE_POSE_ONLY=0 = always the triangles). The caller may switch it before each capture.
+    bool poseOnly = poseOnlyDefault();
+    static bool poseOnlyDefault() {
+        static const bool on = [] {
+            const char* value = std::getenv("DRAKAN_SCENE_POSE_ONLY");
+            return !(value && value[0] == '0');
+        }();
+        return on;
+    }
     // DRAKAN_SCENE_POSED_VERIFY=1: every fused pose is built the first way too and its triangles, identity and
     // acceptance compared; a [scene-posed] line every 256 captures.
     bool posedVerify = [] {
@@ -1103,17 +1210,21 @@ public:
         missing.clear();
         textures.clear();
         textureIndices.clear();
+        textureStamps.clear();
         refreshing = false;
         refreshNext.clear();
         refreshIndices.clear();
         live.clear();
         generations.clear();
+        described.clear();
         ++liveEpoch;
     }
     std::shared_ptr<gsr::SceneModels> capture(const uint8_t* ram, uint32_t bytes, uint64_t scene,
                                               bool includeSkyForComparison = false, bool riftCrystal = false) {
         auto out = std::make_shared<gsr::SceneModels>();
         out->level = scene;
+        out->poses = ++captured;
+        described.clear(); // refilled in the order of the live list, which is sorted by address
         Reader r{ram, bytes, layout_};
         profile.begin();
         if (!r.span(r.layout.modelResources, 0x220))
@@ -1366,6 +1477,8 @@ public:
                 state.opacity = instance.opacity;
                 if (still) {
                     ++out->unchangedInstances;
+                    if (instance.opacity >= .999f)
+                        described.push_back(object);
                     continue;
                 }
             }
@@ -1388,8 +1501,8 @@ public:
             if (positions) {
                 Profile::Inner timed{profile, posedFused ? Profile::Posed : Profile::PosedFirst};
                 ++(posedFused ? profile.posed : profile.posedFirst);
-                geometry =
-                    posedMesh(r, it->second, it->first, positions, slot, templateKey, source->second, untextured);
+                geometry = posedMesh(r, it->second, it->first, positions, slot, templateKey, source->second, cacheKey,
+                                     untextured);
             } else if (auto found = meshes.find(cacheKey); found != meshes.end()) {
                 geometry = found->second.mesh;
                 untextured = found->second.untextured;
@@ -1402,7 +1515,7 @@ public:
                 } else
                     missing.insert(cacheKey);
             }
-            if (!geometry || geometry->triangles.empty()) {
+            if (!geometry || !geometry->triangleCount()) {
                 ++out->rejectedInstances;
                 continue;
             }
@@ -1427,6 +1540,8 @@ public:
                 out->untexturedTriangles += fast ? untextured : countUntextured(*geometry);
             }
             out->instances.push_back(instance);
+            if (instance.opacity >= .999f) // the renderer takes no motion from see-through ones
+                described.push_back(object);
         }
         profile.stage(Profile::Objects); // includes signature, posed and mesh
         profile.report();

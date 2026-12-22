@@ -1,4 +1,6 @@
 #include "model_motion.h"
+#include "model_motion_worker.h"
+#include <atomic>
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -73,8 +75,51 @@ static void motionOnlyContract() {
                   !sceneModelsMotionOnly(false, false) && !sceneModelsMotionOnly(true, false));
 }
 
+// The worker runs one preparation at a time, in order, and finish() returns only after it: what it wrote is then the
+// caller's to read. Its destructor runs a task that is still waiting.
+static void workerContract() {
+    int runs = 0; // no atomic: finish() must order the accesses
+    std::atomic<bool> release{false}, begun{false};
+    std::thread::id worker;
+    {
+        motion::ModelWorker w;
+        assert(!w.finish()); // nothing submitted
+        w.submit([&] {
+            begun = true;
+            while (!release)
+                std::this_thread::yield();
+            worker = std::this_thread::get_id();
+            ++runs;
+        });
+        while (!begun) // a task the thread has begun is waited for
+            std::this_thread::yield();
+        std::thread later([&] { release = true; });
+        w.finish();
+        assert(runs == 1 && worker != std::this_thread::get_id());
+        later.join();
+        for (int n = 0; n < 2000; ++n)
+            w.submit([&runs, n] {
+                assert(runs == n + 1);
+                ++runs;
+            });
+        w.finish();
+        assert(runs == 2001 && !w.finish());
+        // One the thread has not begun runs in finish(), on this thread.
+        unsigned here = 0;
+        for (int n = 0; n < 200; ++n) {
+            w.submit([&here, self = std::this_thread::get_id()] { here += std::this_thread::get_id() == self; });
+            w.finish();
+        }
+        std::cout << "tasks taken over by finish(): " << here << " of 200\n";
+        w.submit([&runs] { ++runs; });
+    }
+    assert(runs == 2002);
+    std::cout << "PASS model worker: one task at a time, results visible after finish()\n";
+}
+
 int main() {
     motionOnlyContract();
+    workerContract();
     motion::Models history;
     auto scene = std::make_shared<SceneModels>();
     scene->level = 1;

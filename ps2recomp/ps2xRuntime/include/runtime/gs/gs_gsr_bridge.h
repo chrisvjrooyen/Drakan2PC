@@ -59,6 +59,13 @@ public:
     void snapshotDisplay(uint64_t* words) const;
     bool uncapped() const; // commitDisplay does something: every flip is a frame of its own
     void commitDisplay(const uint64_t* words);
+    // For the first of those steps: announceCommit() counts a commit that is on its way to the bridge,
+    // commitAnnounced() is commitDisplay(words) for it, and waitForCommits() blocks the calling (EE) thread until at
+    // most `atMost` commits, announced or handed over, have not retired yet. It bounds how far the game runs ahead of
+    // the picture, at the flip, where the game already takes its frame time.
+    void announceCommit();
+    void commitAnnounced(const uint64_t* words);
+    void waitForCommits(uint32_t atMost);
 
     // Vertical blank: startup/field-sensitive fallback completes a frame;
     // after a safe native commit this only signals VSINT/FIELD. Does not present.

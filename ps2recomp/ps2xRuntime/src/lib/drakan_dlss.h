@@ -55,9 +55,10 @@ void setNeural(bool on);
 // [video] dlss_neural_resolution: "output" (default; NR on the finished 3D picture) | "render" (on the reduced
 // raster before SR) | "half" (at half size, only the change is added). Anything else reads as output. Live.
 void setNeuralResolution(const std::string& value);
-// [video] dlss_neural_style: natural | standard | cinematic; dlss_neural_strength: 0.1 .. 1. Live.
+// [video] dlss_neural_style: natural | standard | cinematic; dlss_neural_strength: 0.1 .. 1; dlss_neural_keep_colors:
+// only the brightness of its picture is used. Live.
 uint32_t neuralStyleFromText(const std::string& value);
-void setNeuralLook(const std::string& style, float strength);
+void setNeuralLook(const std::string& style, float strength, bool keepColors);
 bool neuralRequested(); // host/GS presentation handoff; does not query the renderer
 bool neuralAvailable(std::string* why = nullptr);
 std::string neuralStatus();

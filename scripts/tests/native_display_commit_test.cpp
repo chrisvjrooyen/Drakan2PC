@@ -766,6 +766,13 @@ int main() {
         producer = std::async(std::launch::async, [&] { queued->commitDisplay(); });
         check(producer.wait_for(std::chrono::milliseconds(5)) == std::future_status::timeout);
         // Both transactions are now queued; neither may observe later storage.
+        for (int wait = 0; wait < 400; ++wait) { // the producer's thread may start late on a busy machine
+            std::unique_lock<std::mutex> lock(q.qmtx);
+            if (q.queuedCommits == 2)
+                break;
+            lock.unlock();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
         {
             std::lock_guard<std::mutex> lock(q.qmtx);
             check(q.queuedCommits == 2);
@@ -806,6 +813,33 @@ int main() {
         q.drain(drakan_runtime_profile::DrainShutdown);
         check(q.retiredCommits == 3 && q.queuedCommits == 3);
         queued.reset();
+    }
+    // The display queue: the game waits at a flip while more than `atMost` commits, announced or queued, are
+    // unfinished.
+    neural = false;
+    {
+        auto ahead = bridge(regs, true, true);
+        auto& q = *ahead->m_impl;
+        uint64_t words[GsrBridge::kDisplayWords];
+        ahead->snapshotDisplay(words);
+        ahead->announceCommit();
+        ahead->waitForCommits(1);
+        ahead->announceCommit();
+        auto game = std::async(std::launch::async, [&] { ahead->waitForCommits(1); });
+        check(game.wait_for(std::chrono::milliseconds(5)) == std::future_status::timeout);
+        ahead->commitAnnounced(words); // on its way to the renderer, which has not started: still unfinished
+        check(game.wait_for(std::chrono::milliseconds(5)) == std::future_status::timeout);
+        q.worker = std::thread([&] { q.workerMain(); });
+        check(game.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+        game.get();
+        {
+            std::lock_guard<std::mutex> lock(q.qmtx);
+            check(q.announcedCommits == 1 && q.queuedCommits == 1 && q.retiredCommits == 1);
+            q.stopPresentHandoff = true;
+        }
+        q.presentCv.notify_all();
+        ahead->commitAnnounced(words);
+        ahead->waitForCommits(0);
     }
     // The synchronous producer obeys the same native (non-NR) handoff.
     neural = false;
@@ -857,7 +891,9 @@ int main() {
         auto& records = t_stage.records;
         for (uint32_t bytes : {16u, 21u, 32u}) {
             const std::vector<uint8_t> packet(bytes, 0xabu);
-            records.assign(256, 0xffu);
+            const std::vector<uint8_t> dirt(256, 0xffu); // the padding must not depend on what the buffer held
+            records.clear();
+            std::memcpy(records.extend(dirt.size()), dirt.data(), dirt.size());
             records.clear();
             t_stage.depth = 1;
             gif->submitGif(2, packet.data(), bytes);
@@ -867,7 +903,7 @@ int main() {
             check(std::memcmp(records.data(), head, sizeof head) == 0);
             check(std::memcmp(records.data() + 16, packet.data(), bytes) == 0);
             for (size_t i = 16u + bytes; i < records.size(); ++i)
-                check(records[i] == 0);
+                check(records.data()[i] == 0);
         }
         records.clear();
         t_stage.owner = nullptr;

@@ -596,8 +596,12 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
             .needs = "Needs DLSS 5 neural rendering.";
     if (caps.dlssNeural) {
         b.choice("video.dlss_neural_style", "Neural rendering style",
-                 "How strongly DLSS 5 changes light and contrast. Natural stays closest to the game.",
+                 "How DLSS 5 treats light and contrast. Natural changes the most, Cinematic the least.",
                  {{"natural", "Natural"}, {"standard", "Standard"}, {"cinematic", "Cinematic"}}, false, v.dlssNeural)
+            .needs = "Needs DLSS 5 neural rendering.";
+        b.toggle("video.dlss_neural_keep_colors", "Keep the game's colours",
+                 "DLSS 5 changes only light and contrast. Off: its own colours too (cloth and skin turn cooler).",
+                 false, v.dlssNeural)
             .needs = "Needs DLSS 5 neural rendering.";
         b.slider("video.dlss_neural_strength", "Neural rendering strength",
                  "How much of the DLSS 5 picture is shown over the game's own. The cost is the same at any value.",
@@ -631,7 +635,8 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
     b.choice(
          "video.frame_generation", "Frame generation",
          "The graphics card adds images between the frames of the game, so movement looks smoother. The game itself "
-         "does not run faster and does not react sooner. 3x and 4x need a GeForce RTX 50 card.",
+         "does not run faster and does not react sooner. It only helps while your screen can show more frames per "
+         "second than the game makes, and pauses by itself otherwise. 3x and 4x need a GeForce RTX 50 card.",
          {{"off", "Off"}, {"2x", "2x"}, {"3x", "3x"}, {"4x", "4x"}}, false,
          caps.frameGeneration || v.frameGeneration != "off")
         .needs = "Needs the Direct3D 11 renderer.";

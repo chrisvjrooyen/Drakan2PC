@@ -70,6 +70,7 @@ static void pauses() {
     CHECK(with([](auto& g) { g.frozenWorld = true; }) == Pause::FrozenWorld);
     CHECK(with([](auto& g) { g.presentedEpoch = 12; }) == Pause::Repeat);
     CHECK(with([](auto& g) { g.haveInputs = false; }) == Pause::NoInputs);
+    CHECK(with([](auto& g) { g.screenFull = true, g.haveInputs = false; }) == Pause::ScreenFull);
     CHECK(with([](auto& g) { g.sameWindow = false; }) == Pause::Resized);
     // resets: a cut, the first generated frame, and a gap between the shown worlds
     CHECK(!needsReset(false, 11, 11, true));
@@ -77,6 +78,38 @@ static void pauses() {
     CHECK(needsReset(false, 11, 11, false));
     CHECK(needsReset(false, 11, 10, true));
     CHECK(needsReset(false, 0, 0, true));
+}
+
+// Feeds `seconds` of frames at a steady rate and returns what the gate said last.
+static bool play(ScreenGate& gate, double& now, double seconds, double rate, double refresh, bool vsync = false) {
+    bool visible = false;
+    for (const double end = now + seconds; now < end;)
+        visible = gate.frame(now += 1.0 / rate, refresh, vsync);
+    return visible;
+}
+static void screens() {
+    double now = 100;
+    ScreenGate fast; // 200 frames per second on a 60 Hz screen: never, not even at the start
+    CHECK(!play(fast, now, 0.5, 200, 60) && !fast.full());
+    CHECK(!play(fast, now, 3, 200, 60) && fast.full());
+    ScreenGate slow; // 40 on 60 Hz: after the first second
+    CHECK(!play(slow, now, 0.5, 40, 60));
+    CHECK(play(slow, now, 2, 40, 60));
+    ScreenGate both; // the cost of generation (62 alone, 52 with it) and small changes do not make it flap
+    CHECK(!play(both, now, 3, 62, 60) && !play(both, now, 5, 54, 60));
+    CHECK(play(both, now, 3, 48, 60) && play(both, now, 5, 57, 60));
+    CHECK(!play(both, now, 3, 60, 60));
+    ScreenGate wide; // the same 100 frames per second have room on a 144 Hz screen and none on a 60 Hz one
+    CHECK(play(wide, now, 3, 100, 144) && !play(wide, now, 3, 100, 60));
+    ScreenGate locked; // vsync: 2x would hold a fast game at 30; it is measured alone again after each menu
+    CHECK(!play(locked, now, 3, 60, 60, true) && locked.full());
+    ScreenGate held;
+    CHECK(play(held, now, 3, 45, 60, true) && play(held, now, 3, 30, 60, true));
+    now += 2; // a menu
+    CHECK(!play(held, now, 0.5, 60, 60, true) && !play(held, now, 3, 60, 60, true) && held.full());
+    ScreenGate unknown;
+    CHECK(play(unknown, now, 0.1, 500, 0));
+    CHECK(screenFullText(Generator::Dlss, 59.94).find("(60 Hz)") != std::string::npos);
 }
 
 static void sizes() {
@@ -101,6 +134,21 @@ static void rings() {
     CHECK(ring.acquire(1, 0) == Three::kNone);
     ring.clear();
     CHECK(ring.acquire(0) == 0 && ring.nextFree() == 0);
+}
+
+static void pacing() {
+    PacingMargin p;
+    CHECK(p.frame(false, 16.7f) == PacingMargin::kNormalMs);
+    CHECK(p.frame(true, 16.7f) == PacingMargin::kNormalMs); // one late frame changes nothing
+    float m = 0;
+    for (int i = 0; i < 30; ++i)
+        m = p.frame(true, 16.7f);
+    CHECK(m > 0.2f * 16.7f && m < 0.3f * 16.7f); // held for good: a quarter less every time
+    for (int i = 0; i < 10; ++i)
+        m = p.frame(false, 16.7f);
+    CHECK(m == PacingMargin::kNormalMs); // and back to the even one
+    for (int i = 0; i < 40; ++i)
+        CHECK(p.frame(i % 2 == 0, 16.7f) < 1.5f); // now and then: hardly
 }
 
 static void numbers() {
@@ -131,8 +179,10 @@ int main() {
     names();
     choices();
     pauses();
+    screens();
     sizes();
     rings();
+    pacing();
     numbers();
     text();
     if (failures)

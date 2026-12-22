@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -32,11 +33,29 @@ struct SceneModelTriangle {
     float position[3][3]{}, uv[3][2]{};
     uint32_t material = ~0u;
 };
+struct SceneModelMesh;
+// What the poses of one deforming model share: its triangles (positions of some earlier pose, to be ignored) and the
+// vertex of every corner.
+struct SceneModelTemplate {
+    std::shared_ptr<const SceneModelMesh> mesh;
+    std::vector<std::array<uint16_t, 3>> corners; // one entry per triangle of `mesh`
+};
 struct SceneModelMesh {
     uint64_t identity = 0;
     uint64_t topology = 0; // ordered native indices/materials, independent of pose
     uint32_t nativeId = 0;
     std::vector<SceneModelTriangle> triangles;
+    // Motion-only snapshots may hold a pose without its triangles: `triangles` is empty, `pose` has x, y, z of every
+    // vertex. The capture runs on the game's main thread; the triangles are put together where the motion is prepared.
+    std::shared_ptr<const SceneModelTemplate> posed;
+    std::vector<float> pose;
+
+    size_t triangleCount() const { return posed ? posed->corners.size() : triangles.size(); }
+    // Texture coordinates and material of a triangle, and the position of one of its corners.
+    const SceneModelTriangle& surface(size_t n) const { return posed ? posed->mesh->triangles[n] : triangles[n]; }
+    const float* position(size_t n, unsigned corner) const {
+        return posed ? &pose[size_t(posed->corners[n][corner]) * 3] : triangles[n].position[corner];
+    }
 };
 struct SceneModelInstance {
     uint32_t mesh = 0, object = 0;
@@ -63,6 +82,9 @@ struct SceneModels {
     // starts to move after being left out carries its previous transform itself (hasPreviousTransform).
     bool motionOnly = false;
     uint32_t unchangedInstances = 0;
+    // The capture the instances and meshes come from (0: unknown). A copy that only changes who casts native shadows
+    // keeps it, and the renderer the motion it has prepared.
+    uint64_t poses = 0;
 };
 
 // Who reads a model snapshot decides what it must hold. The ray effects (water, reflections, shadows, global
