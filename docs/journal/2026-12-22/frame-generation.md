@@ -10,9 +10,10 @@ and the previous one can be shown first.
 live, all off by default. A generator chosen by name is never replaced by the other one; the status row says why it does
 not run. FSR makes one image per frame, so 3x and 4x run as 2x there.
 
-**DLSS runs only with vsync on, and only as 2x** (`dlssTerms` in `framegen_policy.h`, reason below). With vsync off
-`auto` takes FSR and does not even load Streamline, and `dlss` by name gives "NVIDIA DLSS needs VSync". The menu shows
-off and 2x; 3x and 4x in `drakan.ini` run as 2x. `GSR_FRAMEGEN_DLSS=1` lifts both limits for tests.
+**`auto` is FSR.** DLSS runs only when it is chosen by name, only with vsync on and only as 2x (`dlssTerms` in
+`framegen_policy.h`, reason below). Without vsync the status row says "NVIDIA DLSS needs VSync". Streamline is loaded
+only for DLSS. The menu shows off and 2x; 3x and 4x in `drakan.ini` run as 2x. `GSR_FRAMEGEN_DLSS=1` lifts both limits
+for tests. FSR stays the automatic choice because it is proven with and without vsync and has many more starts behind it.
 
 ## How it works
 
@@ -162,7 +163,7 @@ PC latency with DLSS and vsync at 30 frames/s was 29 to 70 ms (Reflex' own numbe
 > frames per second than the game makes, and pauses by itself otherwise. With VSync the game itself then runs at no more
 > than half of your screen's refresh rate.
 > **Frame generator**: Automatic, NVIDIA DLSS or AMD FSR. DLSS needs a GeForce RTX 40 or 50 card, VSync and Windows'
-> "Hardware-accelerated GPU scheduling". FSR runs on any recent card. Automatic takes DLSS where it can run, else FSR.
+> "Hardware-accelerated GPU scheduling". FSR runs on any recent card. Automatic takes FSR.
 > **NVIDIA Reflex**: keeps the delay between your input and the picture short while DLSS makes images. DLSS cannot run
 > without it, so Off acts as On.
 > No extra images are made in menus, movies and loading screens, and with DLSS while another window is in front.
@@ -172,7 +173,7 @@ PC latency with DLSS and vsync at 30 frames/s was 29 to 70 ms (Reflex' own numbe
 | Variable | Setting | Default |
 | --- | --- | --- |
 | `DRAKAN_FRAME_GENERATION` | `[video] frame_generation`: off, 2x, 3x, 4x | off |
-| `DRAKAN_FRAME_GENERATOR` | `[video] frame_generator`: auto, dlss (needs vsync), fsr | auto |
+| `DRAKAN_FRAME_GENERATOR` | `[video] frame_generator`: auto (FSR), fsr, dlss (needs vsync) | auto |
 | `DRAKAN_REFLEX` | `[video] reflex`: off, on, boost | off |
 | `DRAKAN_STREAMLINE_DIR` | folder with NVIDIA's signed Streamline files | the game's folder, then `streamline` in it |
 | `GSR_FRAMEGEN_LOG` | 1: a line every 2 s with game and generated images per second and why images were left out; 2: all of Streamline's log | off |
@@ -193,7 +194,7 @@ section of 19 October is out of date):
 >   between the frames of the game. They raise smoothness, not the speed of the game, and input is not faster.
 > - AMD FSR makes one image per frame (2x) on any Direct3D 12 GPU through AMD's signed DLLs; AMD's loader picks the
 >   version, 3.1.6 on the RTX 5080. NVIDIA DLSS (GeForce RTX 40 and 50, through Streamline) runs
->   only with vsync and as 2x, where a screen recording shows its images. `auto` takes DLSS where it can run, else FSR.
+>   only with vsync and as 2x, where a screen recording shows its images, and only when it is chosen by name. `auto` is FSR.
 > - Both need a Direct3D 12 swap chain. `present12.*` makes one only while a generator runs and presents from its own
 >   thread; the Direct3D 11 swap chain comes back when it stops. A window can have one of them at a time, and every
 >   queued ray pass must be submitted before the change (`finishRayPass`), or the driver can block for good.
