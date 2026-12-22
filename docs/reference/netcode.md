@@ -981,12 +981,15 @@ loading screens around the movie opened the pause menu instead, a second tap clo
 
 ## Multiplayer menu (2026-10-31)
 
-A **Multiplayer** row on the title menu (after New Game) opens the host-drawn multiplayer pages inside the modern title
-menu (`title_menu = modern`, the default); `DRAKAN_MULTIPLAYER=0` removes the row and the whole module. Flow and layout
+The Modern title opens **Multiplayer** or **New Game > Co-op**. On the Original title (`title_menu = native`),
+click **Multiplayer** (M / R1) or **Co-op** (C / L1) below the main menu, or choose either in **PC Menu** (P / Triangle).
+`DRAKAN_MULTIPLAYER=0` removes the multiplayer entries and the module. Both styles share the same actions, lobby
+and match state. Original draws the profile, setup, browser, lobby, scoreboard and results with the PC Settings
+skin. Its co-op form omits competitive rules, and neither Original form offers the defunct master service.
+The selected title style also applies when the lobby reopens after a match. Flow and layout
 follow what is documented of Drakan: Order of the Flame (`docs/journal/2026-10-31/ootf-multiplayer-ui-spec.md`: LAN /
-Internet connection choice, host game setup, join with a server list, player setup, up to 8 players). The documents give
-no pixel layouts, so every position is in `gameui::design::mp` (`runtime/gameui/src/Multiplayer.cpp`), drawn with the
-game's own font and skin art (Paint / `GameUiRenderer`); no OotF art is used.
+Internet connection choice, host game setup, join with a server list, player setup, up to 8 players).
+`runtime/gameui/src/Multiplayer.cpp` defines the layouts. Paint and `GameUiRenderer` use the game's fonts and skin.
 
 | Page | Contents |
 | --- | --- |

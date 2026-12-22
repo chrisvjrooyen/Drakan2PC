@@ -113,7 +113,7 @@ struct Feather {
 
 } // namespace
 
-ImFont* GameUiRenderer::font(gameui::FontRole role) const {
+ImFont* GameUiRenderer::font(gameui::FontRole role, std::string_view text) const {
     int i = 0;
     switch (role) {
         case gameui::FontRole::Body:
@@ -131,6 +131,13 @@ ImFont* GameUiRenderer::font(gameui::FontRole role) const {
         case gameui::FontRole::Small:
             i = 4;
             break;
+        case gameui::FontRole::Game:
+            // Like F1, fall back for the entire label when the disc font lacks a character. Measuring and
+            // rendering must choose the same font, especially for localized and player-supplied names.
+            if (skin_ && skin_->font &&
+                std::all_of(text.begin(), text.end(), [](unsigned char c) { return c >= 0x20 && c <= 0x7e; }))
+                return skin_->font;
+            return font(gameui::FontRole::Heading);
     }
     if (fonts_.screen[i])
         return fonts_.screen[i];
@@ -141,7 +148,7 @@ ImFont* GameUiRenderer::font(gameui::FontRole role) const {
 
 gameui::TextMeasure GameUiRenderer::measure() const {
     return [this](std::string_view t, gameui::FontRole role, float px) {
-        ImFont* f = font(role);
+        ImFont* f = font(role, t);
         if (!f || t.empty())
             return 0.0f;
         return f->CalcTextSizeA(px, FLT_MAX, 0.0f, t.data(), t.data() + t.size()).x;
@@ -285,6 +292,33 @@ void GameUiRenderer::panel(ImDrawList* dl, const DrawCmd& c, double time, float 
     const float px = std::max(1.0f, ImGui::GetIO().DisplaySize.y / 1080.0f); // one design pixel
     const bool skin = skin_ && skin_->ready();
     switch (c.panel) {
+        case PanelStyle::OriginalWindow: {
+            const ImVec2 size = ImGui::GetIO().DisplaySize;
+            const float scale = std::min(size.x / 1920.0f, size.y / 1080.0f);
+            if (skin)
+                skin_->window(dl, a, b, scale, fade);
+            else {
+                dl->AddRectFilled(a, b, rgbaA(26, 18, 12, fade));
+                gildedEdge(dl, r, px, fade);
+            }
+            break;
+        }
+        case PanelStyle::Plate:
+        case PanelStyle::PlateFocus: {
+            const bool hot = c.panel == PanelStyle::PlateFocus;
+            if (skin) {
+                skin_->plate(dl, a, b, col(c.color, fade));
+                if (hot) {
+                    ImVec2 left, right;
+                    GameSkin::plateSlot(a, b, left, right);
+                    skin_->fire(dl, left, right, 0.9f * fade, time);
+                }
+            } else {
+                dl->AddRectFilled(a, b, hot ? rgbaA(114, 54, 13, fade) : rgbaA(40, 26, 15, fade));
+                dl->AddRect(a, b, col(c.color, fade));
+            }
+            break;
+        }
         case PanelStyle::Main: {
             // Dark warm stone with recessed edges in the game's own brass frame (INTERFCE.TXD 118, the message box
             // frame with its corner studs), or a procedural gilded edge without the art.
@@ -369,7 +403,7 @@ void GameUiRenderer::panel(ImDrawList* dl, const DrawCmd& c, double time, float 
 void GameUiRenderer::text(ImDrawList* dl, const DrawCmd& c, float fade) const {
     if (c.text.empty())
         return;
-    ImFont* f = font(c.font);
+    ImFont* f = font(c.font, c.text);
     if (!f)
         return;
     const float size = c.fontSize > 0 ? c.fontSize : f->FontSize;
@@ -535,6 +569,17 @@ bool GameUiRenderer::image(ImDrawList* dl, const DrawCmd& c, const GameUiCanvas&
         case ImageKind::Prompt:
             drawPrompt(dl, r, c.image.index, col(c.color), fade);
             return true;
+        case ImageKind::SkinArrow: {
+            const bool left = c.image.index == 0;
+            const ImU32 ink = col(c.color, fade);
+            if (skin_ && skin_->ready())
+                skin_->arrow(dl, v(r.cx(), r.cy()), r.h, left ? 0 : 1, ink);
+            else {
+                const float tip = left ? r.x : r.right(), base = left ? r.right() : r.x;
+                dl->AddTriangleFilled(v(tip, r.cy()), v(base, r.y), v(base, r.bottom()), ink);
+            }
+            return true;
+        }
         case ImageKind::SkinOrb:
             if (skin_ && skin_->ready())
                 skin_->orb(dl, v(r.cx(), r.cy()), std::min(r.w, r.h) * 0.5f, col(c.color, fade));
@@ -719,7 +764,9 @@ void psSymbol(ImDrawList* dl, ImVec2 c, float s, int which, ImU32 col, float thi
 } // namespace
 
 void GameUiRenderer::drawPrompt(ImDrawList* dl, const Rect& r, uint32_t prompt, ImU32 tint, float fade) const {
-    enum P { Confirm, Back, Secondary, Tertiary, PagePrev, PageNext, FilterPrev, FilterNext, Navigate, Adjust };
+    using gameui::Prompt;
+    const auto action = static_cast<Prompt>(prompt);
+    const auto keyIndex = std::min(prompt, static_cast<uint32_t>(Prompt::FilterNext));
     const float a = static_cast<float>((tint >> IM_COL32_A_SHIFT) & 0xffu) / 255.0f * fade;
     ImFont* f = font(gameui::FontRole::Small);
     const float h = std::min(r.w, r.h);
@@ -730,10 +777,10 @@ void GameUiRenderer::drawPrompt(ImDrawList* dl, const Rect& r, uint32_t prompt, 
     };
     if (touch_) {
         const ImU32 ink = rgbaA(240, 225, 190, a);
-        if (prompt == Adjust || prompt == Navigate) {
-            arrowPair(dl, c, h, prompt == Adjust, ink);
-        } else if (prompt >= PagePrev) {
-            const int direction = prompt == PagePrev || prompt == FilterPrev ? -1 : 1;
+        if (action == Prompt::Adjust || action == Prompt::Navigate) {
+            arrowPair(dl, c, h, action == Prompt::Adjust, ink);
+        } else if (action >= Prompt::PagePrev && action <= Prompt::FilterNext) {
+            const int direction = action == Prompt::PagePrev || action == Prompt::FilterPrev ? -1 : 1;
             arrowHead(dl, c, direction, 0, h * 0.24f, ink);
         } else {
             const float radius = h * 0.18f;
@@ -742,8 +789,8 @@ void GameUiRenderer::drawPrompt(ImDrawList* dl, const Rect& r, uint32_t prompt, 
         }
         return;
     }
-    if (prompt == Navigate || prompt == Adjust) {
-        const bool horizontal = prompt == Adjust;
+    if (action == Prompt::Navigate || action == Prompt::Adjust) {
+        const bool horizontal = action == Prompt::Adjust;
         const ImU32 ink = rgbaA(240, 225, 190, a);
         if (gamepad_) {
             // The D-pad: a dark cross, the two arms in use lit with their arrowheads.
@@ -779,8 +826,8 @@ void GameUiRenderer::drawPrompt(ImDrawList* dl, const Rect& r, uint32_t prompt, 
         static constexpr PadIconSlot slots[] = {kIconBottom, kIconRight, kIconTop, kIconLeft,
                                                 kIconL1,     kIconR1,    kIconL2,  kIconR2};
         const auto icons = padIconsFor(toIni(activePromptStyle())); // the pad in use, unless a set was chosen
-        const PadIcon& icon = (*icons)[slots[std::min<uint32_t>(prompt, FilterNext)]];
-        if (prompt <= Tertiary && (icon.symbol != PadSymbol::None || icon.cap.size() == 1)) {
+        const PadIcon& icon = (*icons)[action == Prompt::Campaigns ? kIconSelect : slots[keyIndex]];
+        if (action <= Prompt::Tertiary && (icon.symbol != PadSymbol::None || icon.cap.size() == 1)) {
             const float rad = h * 0.42f;
             dl->AddCircleFilled(c, rad, rgbaA(18, 15, 12, 0.92f * a), 28);
             // Lighter than on the game's own badges, where the disc and not the letter has the colour.
@@ -807,7 +854,7 @@ void GameUiRenderer::drawPrompt(ImDrawList* dl, const Rect& r, uint32_t prompt, 
         return;
     }
     static const char* keys[] = {"Enter", "Esc", "X", "F", "Q", "E", "Z", "C"};
-    const char* s = keys[std::min<uint32_t>(prompt, FilterNext)];
+    const char* s = action == Prompt::Campaigns ? "G" : keys[keyIndex];
     float size = h * 0.46f;
     float tw = f->CalcTextSizeA(size, FLT_MAX, 0.0f, s).x;
     // Long names ("Enter", "Esc") shrink to fit the glyph box rather than run into the label beside it.

@@ -14,7 +14,7 @@ namespace gameui::mp {
 
 namespace {
 
-Rect hostCard(int i); // defined with the page drawing below
+Rect hostCard(int i, int count); // defined with the page drawing below
 
 constexpr float kPanelH = 840, kPanelY = 150, kPad = 28;
 constexpr float kRowH = 46, kRowStep = 52;
@@ -513,37 +513,44 @@ void MultiplayerScreen::buildRows(const MpState& st) {
             add(RowId::HostName, RowKind::Text, tr("Server Name"), host_.serverName);
             add(RowId::HostPassword, RowKind::Text, tr("Password"),
                 host_.password.empty() ? tr("open") : std::string(host_.password.size(), '*'));
+            // The Original campaign form only has session settings. Keep its focus order the same as its drawn rows.
+            const bool campaignForm = cfg_.screen.original && scope_ == MpScope::Coop;
+            if (campaignForm)
+                add(RowId::HostMax, RowKind::Number, tr("Maximum Number of Players"), std::to_string(host_.maxPlayers));
             add(RowId::HostGroup, RowKind::Choice, tr("Level Group"), group);
             add(RowId::HostLevel, RowKind::Choice, tr(arenas ? "Map" : "Starting Level"),
                 lvl + (!levels.empty() && levels[static_cast<size_t>(host_.level)].custom ? tr("  (custom)") : ""));
-            add(RowId::HostType, RowKind::Choice, tr("Game Type"),
-                host_.coop ? tr("Co-op") : tr(team ? "Team Deathmatch" : "Deathmatch"), scope_ == MpScope::Any);
-            add(RowId::HostMode, RowKind::Choice, tr("Game Mode"),
-                host_.coop                      ? std::string("-")
-                : mode                          ? mode->name
-                : levelRules != LevelGroup::All ? levelGroupName(levelRules, true)
-                : fits.empty()                  ? tr("Standard  (no modes for this map)")
-                                                : tr("Standard"),
-                !host_.coop && !fits.empty());
-            add(RowId::HostMax, RowKind::Number, tr("Maximum Number of Players"), std::to_string(host_.maxPlayers));
-            // Co-op has no kills, time or teams: the rows stay (the form keeps its shape) but are greyed. A custom mode
-            // fixes them as well (shown with the mode's values; the limit counts the mode's points).
             const bool coop = host_.coop;
-            const bool fixed = coop || mode;
-            add(RowId::HostFrag, RowKind::Number, tr(mode ? "Score Limit" : "Kills Limit"),
-                coop ? std::string("-") : limitText(host_.fragLimit, ""), !fixed);
-            add(RowId::HostTime, RowKind::Number, tr("Time Limit"),
-                coop ? std::string("-") : limitText(host_.timeLimitMin, " minutes"), !fixed);
-            add(RowId::HostTeams, RowKind::Number, tr("Number of Teams"),
-                coop               ? std::string("-")
-                : host_.teams == 0 ? tr("No Teams")
-                                   : std::to_string(host_.teams),
-                !fixed);
-            const bool friendlyFire = mode ? mode->friendlyFire : host_.friendlyFire;
-            add(RowId::HostFriendly, RowKind::Toggle, tr("Friendly Fire?"),
-                !coop && team && friendlyFire ? tr("Yes") : tr("No"), !fixed && team);
-            add(RowId::HostRegister, RowKind::Toggle, tr("Register With Master Servers?"), tr("No  (servers are gone)"),
-                false);
+            if (!campaignForm) {
+                add(RowId::HostType, RowKind::Choice, tr("Game Type"),
+                    host_.coop ? tr("Co-op") : tr(team ? "Team Deathmatch" : "Deathmatch"), scope_ == MpScope::Any);
+                add(RowId::HostMode, RowKind::Choice, tr("Game Mode"),
+                    host_.coop                      ? std::string("-")
+                    : mode                          ? mode->name
+                    : levelRules != LevelGroup::All ? levelGroupName(levelRules, true)
+                    : fits.empty()                  ? tr("Standard  (no modes for this map)")
+                                                    : tr("Standard"),
+                    !host_.coop && !fits.empty());
+                add(RowId::HostMax, RowKind::Number, tr("Maximum Number of Players"), std::to_string(host_.maxPlayers));
+                // Co-op has no kills, time or teams: the rows stay (the form keeps its shape) but are greyed. A custom
+                // mode fixes them as well (shown with the mode's values; the limit counts the mode's points).
+                const bool fixed = coop || mode;
+                add(RowId::HostFrag, RowKind::Number, tr(mode ? "Score Limit" : "Kills Limit"),
+                    coop ? std::string("-") : limitText(host_.fragLimit, ""), !fixed);
+                add(RowId::HostTime, RowKind::Number, tr("Time Limit"),
+                    coop ? std::string("-") : limitText(host_.timeLimitMin, " minutes"), !fixed);
+                add(RowId::HostTeams, RowKind::Number, tr("Number of Teams"),
+                    coop               ? std::string("-")
+                    : host_.teams == 0 ? tr("No Teams")
+                                       : std::to_string(host_.teams),
+                    !fixed);
+                const bool friendlyFire = mode ? mode->friendlyFire : host_.friendlyFire;
+                add(RowId::HostFriendly, RowKind::Toggle, tr("Friendly Fire?"),
+                    !coop && team && friendlyFire ? tr("Yes") : tr("No"), !fixed && team);
+                if (!cfg_.screen.original)
+                    add(RowId::HostRegister, RowKind::Toggle, tr("Register With Master Servers?"),
+                        tr("No  (servers are gone)"), false);
+            }
             const LevelEntry* selected = levels.empty() ? nullptr : &levels[static_cast<size_t>(host_.level)];
             const int slots = selected && selected->maxPlayers > 0 ? std::min(host_.maxPlayers, selected->maxPlayers)
                                                                    : host_.maxPlayers;
@@ -649,6 +656,53 @@ void MultiplayerScreen::layoutRows(const MpState& st) {
     for (const auto& pl : st.roster)
         ++counts[column(pl)];
     for (Row& r : rows_) {
+        if (cfg_.screen.original && page_ == MpPage::Menu) {
+            switch (r.id) {
+                case RowId::MenuHost:
+                    r.rect = {322, 606, 620, 76};
+                    break;
+                case RowId::MenuJoin:
+                    r.rect = {322, 702, 620, 76};
+                    break;
+                case RowId::MenuBack:
+                    r.rect = {266, 882, 340, 66};
+                    break;
+                default:
+                    r.rect = {290,
+                              254 + static_cast<float>(static_cast<int>(r.id) - static_cast<int>(RowId::MenuName)) * 76,
+                              686, 64};
+                    break;
+            }
+            continue;
+        }
+        if (cfg_.screen.original && page_ == MpPage::Host && scope_ == MpScope::Coop) {
+            switch (r.id) {
+                case RowId::HostName:
+                    r.rect = {102, 158, 790, 60};
+                    break;
+                case RowId::HostPassword:
+                    r.rect = {102, 224, 790, 60};
+                    break;
+                case RowId::HostMax:
+                    r.rect = {102, 290, 790, 60};
+                    break;
+                case RowId::HostGroup:
+                    r.rect = {102, 356, 790, 60};
+                    break;
+                case RowId::HostLevel:
+                    r.rect = {102, 444, 790, 522};
+                    break;
+                case RowId::HostStart:
+                    r.rect = {956, 892, 484, 76};
+                    break;
+                case RowId::HostBack:
+                    r.rect = {1464, 892, 352, 76};
+                    break;
+                default:
+                    break;
+            }
+            continue;
+        }
         switch (r.id) {
             case RowId::MenuName:
             case RowId::MenuColour:
@@ -761,6 +815,42 @@ void MultiplayerScreen::layoutRows(const MpState& st) {
         }
     }
 }
+
+Rect MultiplayerScreen::fieldControl(const Row& row) const {
+    const Rect r = row.rect;
+    const bool original = cfg_.screen.original;
+    float label = 0;
+    switch (page_) {
+        case MpPage::Menu:
+            label = original ? 252.0f : 330.0f;
+            break;
+        case MpPage::Host:
+            label = original && scope_ == MpScope::Coop ? 320.0f : r.x < 600 ? 190.0f : 330.0f;
+            break;
+        case MpPage::Join:
+            label = 150.0f;
+            break;
+        case MpPage::Lobby:
+            label = row.id == RowId::LobbyKick ? 270.0f : 170.0f;
+            break;
+    }
+    if (original) {
+        label = std::min(label, r.w * 0.51f);
+        return {r.x + label, r.y + 3, r.w - label, r.h - 6};
+    }
+    return {r.x + 22 + label, r.y, r.w - 44 - label, r.h};
+}
+
+namespace {
+bool selector(const Row& row) {
+    return row.id != RowId::HostLevel &&
+           (row.kind == RowKind::Choice || row.kind == RowKind::Number || row.kind == RowKind::Toggle);
+}
+
+Rect kickButton(const Rect& row, const Rect& control) {
+    return {row.x, row.y, control.x - row.x - 12, row.h};
+}
+} // namespace
 
 MpAction MultiplayerScreen::baseAction(MpActionKind k, const MpState& st) const {
     MpAction a;
@@ -1162,8 +1252,8 @@ MpFrameOutput MultiplayerScreen::frame(const MpState& st, const UiInput& in, con
     ptrY_ = in.pointerY;
     bool consumed = false;
     if (in.pointerValid && in.leftClick && page_ == MpPage::Host && !editing_) {
-        for (int m = 0; m < static_cast<int>(GameMode::Count) && !consumed; ++m)
-            if (lf_.map(hostCard(m)).contains(in.pointerX, in.pointerY)) {
+        for (int m = 0; m < modeCards() && !consumed; ++m)
+            if (lf_.map(hostCard(m, modeCards())).contains(in.pointerX, in.pointerY)) {
                 consumed = true;
                 if (selectMode(static_cast<GameMode>(m), st))
                     out.sound = UiSound::Slider;
@@ -1200,7 +1290,17 @@ MpFrameOutput MultiplayerScreen::frame(const MpState& st, const UiInput& in, con
             if (editing_ && hover_ != focus_)
                 editing_ = false;
             focus_ = hover_;
-            activate(hover_, st, out);
+            // Only an explicit click on Kick may remove a player. The name and arrows select the target.
+            const Row& row = rows_[static_cast<size_t>(hover_)];
+            if ((cfg_.screen.original || row.id == RowId::LobbyKick) && selector(row)) {
+                const Rect control = fieldControl(row);
+                const Rect hit = lf_.map(control);
+                if (row.id == RowId::LobbyKick && lf_.map(kickButton(row.rect, control)).contains(ptrX_, ptrY_))
+                    activate(hover_, st, out);
+                else if (hit.contains(ptrX_, ptrY_))
+                    adjust(hover_, ptrX_ < hit.x + std::min(hit.w * 0.35f, hit.h * 1.5f) ? -1 : 1, st, out);
+            } else
+                activate(hover_, st, out);
         } else if (editing_)
             editing_ = false;
     }
@@ -1295,12 +1395,9 @@ constexpr float kHostY0 = 288;                // Host: first field row
 constexpr float kJoinRowY = 196, kJoinRowStep = 62, kJoinRowH = 56;
 constexpr float kListPad = 8, kListItemH = 62;
 
-Rect hostCard(int i) {
-    const float gap = 14, w = (kDesignW - 2 * kM - 4 * gap) / 5.0f;
+Rect hostCard(int i, int count) {
+    const float gap = 14, w = (kDesignW - 2 * kM + gap) / static_cast<float>(count) - gap;
     return {kM + static_cast<float>(i) * (w + gap), kCardTop, w, kCardH};
-}
-Rect hostList() {
-    return {kM, kHostY0 + 180, 540, kBottom - (kHostY0 + 180)};
 }
 Rect menuPreview() {
     return {1020, kTop, 820, kBottom - kTop};
@@ -1434,52 +1531,108 @@ void drawCharacter(DrawList& d, const detail::Paint& p, const Rect& r, const Cha
 
 } // namespace
 
+int MultiplayerScreen::modeCards() const {
+    if (cfg_.screen.original && scope_ != MpScope::Any)
+        return scope_ == MpScope::Coop ? 0 : static_cast<int>(GameMode::Coop);
+    return static_cast<int>(GameMode::Count);
+}
+
 void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<Hint>& hints) const {
     const ScreenConfig& sc = cfg_.screen;
     const detail::Paint p(lf_, sc);
     const Theme& th = sc.theme;
+    const bool original = sc.original;
+    const bool campaign = original && scope_ == MpScope::Coop;
+    const bool profile = original && page_ == MpPage::Menu;
+    const FontRole heading = original ? FontRole::Game : FontRole::Title;
+    const PanelStyle pane = original ? PanelStyle::Inset : PanelStyle::Main;
     const Rect view{lf_.view.x, lf_.view.y, lf_.view.w, lf_.view.h};
     d.rect(view, withAlpha(th.backdropEdge, 215));
-    d.gradient(view, withAlpha(th.panelRaised, 70), withAlpha(rgba(60, 14, 8), 90));
+    if (original) {
+        d.panel(p.map(profile ? Rect{222, 74, 1476, 920} : Rect{34, 12, 1852, 1056}), PanelStyle::OriginalWindow);
+    } else
+        d.gradient(view, withAlpha(th.panelRaised, 70), withAlpha(rgba(60, 14, 8), 90));
 
     // Header: page title, the status / error line, the gilded rule with the crest.
-    const std::string title = page_ == MpPage::Menu   ? tr("Multiplayer")
+    const std::string scope = tr(campaign ? "Co-op" : "Multiplayer");
+    const std::string title = page_ == MpPage::Menu   ? scope
                               : page_ == MpPage::Host ? tr("Host Game")
                               : page_ == MpPage::Join ? tr("Join Game")
                                                       : tr("Lobby");
-    p.text(d, {kM, 30, 900, 84}, title, FontRole::Title, th.heading, TextAlign::Left, 64);
+    if (original) {
+        p.plateButton(d, profile ? Rect{262, 112, 620, 76} : Rect{kM, 42, 690, 68},
+                      profile ? title : scope + "  /  " + title);
+        p.rule(d, profile ? 262.0f : kM, profile ? 202.0f : 120.0f, profile ? 1396.0f : 1760.0f);
+    } else
+        p.text(d, {kM, 30, 900, 84}, title, FontRole::Title, th.heading, TextAlign::Left, 64);
     {
         const std::string msg =
             !st.available
                 ? (st.unavailableWhy.empty() ? tr("Networking is not available in this build.") : st.unavailableWhy)
                 : (page_ != MpPage::Lobby ? st.message : std::string());
+        const Rect status = profile ? Rect{914, 114, 728, 72} : Rect{980, 50, kDesignW - kM - 980, 44};
         if (!msg.empty())
-            p.text(d, {980, 50, kDesignW - kM - 980, 44}, msg, FontRole::Body, th.bad, TextAlign::Right, 26);
+            p.text(d, status, msg, FontRole::Body, th.bad, TextAlign::Right, 26);
+        else if (profile)
+            p.fittedText(
+                d, status,
+                tr(campaign ? "Fight through the campaign together." : "Host or join a match over the network."),
+                FontRole::Body, th.textMuted, TextAlign::Right, 25);
     }
-    p.ornateRule(d, p.map({kM, 0, 0, 0}).x, p.map({kDesignW - kM, 0, 0, 0}).x, p.map({0, 122, 0, 0}).y, true);
+    if (!original)
+        p.ornateRule(d, p.map({kM, 0, 0, 0}).x, p.map({kDesignW - kM, 0, 0, 0}).x, p.map({0, 122, 0, 0}).y, true);
 
     // ---- shared row painters ----
-    const auto field = [&](int i, float labelW, float size) {
+    const auto field = [&](int i, float size) {
         const Row& r = rows_[static_cast<size_t>(i)];
         const bool foc = i == focus_, hov = i == hover_ && r.enabled;
-        d.panel(p.map(r.rect), PanelStyle::Card,
-                !r.enabled ? withAlpha(th.panel, 120) : (hov ? th.panelRaised : th.panel));
-        if (foc)
-            p.focus(d, p.map(r.rect));
+        const bool kick = r.id == RowId::LobbyKick;
+        const Rect control = fieldControl(r);
+        if (!original) {
+            d.panel(p.map(kick ? control : r.rect), PanelStyle::Card,
+                    !r.enabled ? withAlpha(th.panel, 120) : (hov ? th.panelRaised : th.panel));
+            if (foc)
+                p.focus(d, p.map(kick ? control : r.rect));
+        }
         const Color lc = !r.enabled ? th.textDisabled : (foc ? th.heading : th.text);
-        p.text(d, {r.rect.x + 22, r.rect.y, labelW, r.rect.h}, r.label, FontRole::Body, lc, TextAlign::Left, size);
+        if (kick) {
+            const Rect action = kickButton(r.rect, control);
+            const bool hot = hov && p.map(action).contains(ptrX_, ptrY_);
+            p.button(d, action, r.label, foc && (!hov || hot), hot, r.enabled, TextAlign::Center);
+        } else if (original) {
+            p.fittedText(d, {r.rect.x, r.rect.y, control.x - r.rect.x - 6, r.rect.h}, r.label, FontRole::Body, lc,
+                         TextAlign::Left, size);
+        } else
+            p.text(d, {r.rect.x + 22, r.rect.y, control.x - r.rect.x - 22, r.rect.h}, r.label, FontRole::Body, lc,
+                   TextAlign::Left, size);
         std::string v = r.value;
         if (r.kind == RowKind::Text && foc && editing_)
             v += (static_cast<long long>(st.now * 2) & 1) ? "_" : " ";
-        const bool arrows = foc && !editing_ && r.enabled && r.kind != RowKind::Text;
-        if (arrows)
+        if (!original && !kick && foc && !editing_ && r.enabled && r.kind != RowKind::Text)
             v = "<  " + v + "  >";
-        Rect vr{r.rect.x + 22 + labelW, r.rect.y, r.rect.w - 44 - labelW, r.rect.h};
+        const bool selecting = foc && (!kick || (hov && p.map(control).contains(ptrX_, ptrY_)));
+        Rect vr = original ? p.plate(d, control, selecting, r.enabled) : control;
+        if ((original || kick) && r.enabled && selector(r)) {
+            const float side = control.h * 0.51f;
+            for (uint32_t k : {0u, 1u}) {
+                const float x = k == 0 ? control.x + control.h * 0.75f : control.right() - control.h * 0.75f;
+                const Rect arrow{x - side * 0.5f, control.cy() - side * 0.5f, side, side};
+                d.image(p.map(arrow), {ImageKind::SkinArrow, k}, rgba(255, 222, 145));
+            }
+            if (!original)
+                vr = {control.x + control.h, control.y, control.w - 2 * control.h, control.h};
+        }
         if (r.id == RowId::MenuColour) {
-            const Rect sw{vr.right() - 56, r.rect.y + 10, 56, r.rect.h - 20};
+            const Rect sw = original ? Rect{vr.right() - 44, vr.cy() - 12, 40, 24}
+                                     : Rect{vr.right() - 56, r.rect.y + 10, 56, r.rect.h - 20};
             d.rect(p.map(sw), colourRgba(setup_.colour), 6);
             d.outline(p.map(sw), th.gilt, 2.0f, 6);
-            vr.w -= 74;
+            vr.w -= original ? 54 : 74;
+        }
+        if (original || kick) {
+            const Color ink = r.enabled ? (foc || hov ? rgba(255, 244, 190) : th.text) : th.textMuted;
+            p.text(d, vr, v, FontRole::Body, ink, TextAlign::Center, size);
+            return;
         }
         const bool placeholder = r.value.find("coming") != std::string::npos ||
                                  r.value.find("gone") != std::string::npos ||
@@ -1494,6 +1647,8 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
     const auto button = [&](int i, float size) {
         const Row& r = rows_[static_cast<size_t>(i)];
         const bool foc = i == focus_, hov = i == hover_ && r.enabled;
+        if (original)
+            return p.plateButton(d, r.rect, r.label, foc, r.enabled, size);
         d.panel(p.map(r.rect), PanelStyle::Card,
                 !r.enabled ? withAlpha(th.panel, 120) : (hov ? th.panelRaised : th.panel));
         if (foc)
@@ -1543,22 +1698,36 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
     switch (page_) {
         case MpPage::Menu: {
             // Left: the form and the buttons; right: the character preview.
+            if (original) {
+                d.panel(p.map({262, 220, 740, 634}), pane, rgba(23, 17, 12));
+                p.rule(d, 294, 570, 676);
+                p.rule(d, 262, 872, 1396);
+            }
             for (int i = 0; i < rowCount(); ++i) {
                 const Row& r = rows_[static_cast<size_t>(i)];
                 if (r.id == RowId::MenuHost || r.id == RowId::MenuJoin || r.id == RowId::MenuBack)
                     button(i, 34);
                 else
-                    field(i, 330, 26);
+                    field(i, 26);
             }
-            const Rect pv = menuPreview();
-            d.panel(p.map(pv), PanelStyle::Main, withAlpha(th.panel, 226));
-            const Rect stage{pv.x + 40, pv.y + 70, pv.w - 80, pv.h - 250};
+            const Rect pv = original ? Rect{1022, 220, 636, 634} : menuPreview();
+            d.panel(p.map(pv), pane, withAlpha(th.panel, 226));
+            const Rect stage = original ? Rect{pv.x + 24, pv.y + 64, pv.w - 48, pv.h - 196}
+                                        : Rect{pv.x + 40, pv.y + 70, pv.w - 80, pv.h - 250};
             d.gradient(p.map(stage), mix(colourRgba(setup_.colour), rgba(0, 0, 0), 0.72f), rgba(10, 6, 4));
             d.outline(p.map(stage), th.brassDim, 2.0f);
             const CharacterEntry ch = selectedCharacter(st);
             drawCharacter(d, p, stage.inset(12), ch, st.now);
             p.label(d, {pv.x + 40, pv.y + 22, pv.w - 80, 34}, tr("YOUR CHARACTER"), th.brass, TextAlign::Left, 18);
             const std::string nm = setup_.name.empty() ? tr("Rynn") : setup_.name;
+            if (original) {
+                p.text(d, {pv.x + 24, stage.bottom() + 8, pv.w - 48, 64}, nm, heading, th.heading, TextAlign::Center,
+                       44);
+                p.text(d, {pv.x + 24, stage.bottom() + 72, pv.w - 48, 36},
+                       tr(ch.name) + "   /   " + tr(colourNames()[static_cast<size_t>(wrapIdx(setup_.colour, 8))]),
+                       FontRole::Body, th.textMuted, TextAlign::Center, 24);
+                break;
+            }
             p.text(d, {pv.x + 40, pv.bottom() - 170, pv.w - 280, 64}, nm, FontRole::Title, th.heading, TextAlign::Left,
                    54);
             p.text(d, {pv.x + 40, pv.bottom() - 104, pv.w - 280, 40},
@@ -1577,16 +1746,23 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
             static const char* const kDesc[] = {"Free for all. Most kills wins.", "The team with the most kills wins.",
                                                 "Fight on dragonback.", "Claim the Soul Crystal to ride the dragon.",
                                                 "Fight through the campaign together."};
-            for (int m = 0; m < static_cast<int>(GameMode::Count); ++m) {
+            for (int m = 0; m < modeCards(); ++m) {
                 const GameMode gm = static_cast<GameMode>(m);
                 if (scope_ == MpScope::Versus && gm == GameMode::Coop)
                     continue; // co-op is played from New Game, not from the Multiplayer menu
-                const Rect c = hostCard(m);
+                const Rect c = hostCard(m, modeCards());
                 const LevelGroup group = dragonGroup(gm);
                 const bool sel = group != LevelGroup::All ? group == host_.levelGroup
                                                           : gm == hostMode() && !*dragonModeName(host_.levelGroup);
                 const bool ok = canSelectMode(gm, st, scope_);
                 const bool hov = ptrValid_ && p.map(c).contains(ptrX_, ptrY_);
+                if (original) {
+                    p.plateButton(d, {c.x, c.y, c.w, 62}, tr(modeName(gm)), sel || hov, ok, 28);
+                    const std::string desc = ok ? tr(kDesc[m]) : tr("No compatible maps");
+                    p.fittedText(d, {c.x + 8, c.y + 64, c.w - 16, 44}, desc, FontRole::Body,
+                                 ok ? th.textMuted : th.textDisabled, TextAlign::Center, 21);
+                    continue;
+                }
                 d.panel(p.map(c), PanelStyle::Card,
                         !ok ? withAlpha(th.panel, 120) : (sel || hov ? th.panelRaised : th.panel));
                 if (sel)
@@ -1626,6 +1802,16 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                            FontRole::Small, th.textDisabled, TextAlign::Left, 20);
             }
             // Fields.
+            if (original) {
+                if (campaign) {
+                    d.panel(p.map({80, 144, 836, 844}), pane, rgba(23, 17, 12));
+                    d.panel(p.map({936, 144, 904, 844}), pane, rgba(23, 17, 12));
+                    p.rule(d, 102, 430, 790);
+                } else {
+                    p.rule(d, kM, 260, 1760);
+                    d.panel(p.map({630, 278, 580, 552}), pane, rgba(23, 17, 12));
+                }
+            }
             for (int i = 0; i < rowCount(); ++i) {
                 const Row& r = rows_[static_cast<size_t>(i)];
                 if (r.id == RowId::HostLevel)
@@ -1633,13 +1819,13 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                 if (r.id == RowId::HostStart || r.id == RowId::HostBack)
                     button(i, 30);
                 else
-                    field(i, r.rect.x < 600 ? 190.0f : 330.0f, 22);
+                    field(i, campaign ? 25.0f : 22.0f);
             }
             // Map list.
             const std::vector<LevelEntry> lv = groupLevels(st);
             const int n = static_cast<int>(lv.size());
-            const Rect lr = hostList();
             const int hi = rowOf(RowId::HostLevel);
+            const Rect lr = rows_[static_cast<size_t>(hi)].rect;
             const bool lfoc = hi >= 0 && hi == focus_;
             d.panel(p.map(lr), PanelStyle::Inset, withAlpha(th.inset, 215));
             if (lfoc)
@@ -1658,8 +1844,14 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                 if (sel)
                     d.outline(p.map(ir), lfoc ? th.select : th.gilt, 2.0f, 4);
                 const bool supp = e.supports(hostMode(), host_.modeId);
-                p.text(d, {ir.x + 16, ir.y, ir.w - (e.game.empty() ? 140 : 270), ir.h}, e.title, FontRole::Body,
-                       !supp ? th.textDisabled : (sel ? th.heading : th.text), TextAlign::Left, 24);
+                // The adjacent preview already gives the map's capacity and author. Leave room for longer titles.
+                p.text(d, {ir.x + 16, ir.y, ir.w - (original || e.game.empty() ? 140 : 270), ir.h}, e.title,
+                       FontRole::Body, !supp ? th.textDisabled : (sel ? th.heading : th.text), TextAlign::Left,
+                       campaign ? 26.0f : 24.0f);
+                if (original && !e.game.empty()) {
+                    p.label(d, {ir.right() - 126, ir.y, 114, ir.h}, e.game, th.brass, TextAlign::Right, 18);
+                    continue;
+                }
                 if (!e.game.empty()) // which game the map comes from
                     p.label(d, {ir.right() - 250, ir.y, 110, ir.h}, e.game, th.brass, TextAlign::Right, 14);
                 if (e.custom)
@@ -1696,15 +1888,28 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                             (host_.timeLimitMin > 0 ? tr(" or ") + std::to_string(host_.timeLimitMin) + tr(" minutes")
                                                     : std::string()) +
                             (host_.teams >= 2 ? ", " + std::to_string(host_.teams) + tr(" teams.") : ".");
-                lineWrapped({640, 774, 560, 28}, rules, FontRole::Body, chosen ? 20.0f : 22.0f, th.textMuted,
-                            chosen ? 4 : 2, chosen ? 25.0f : 30.0f); // below the last row (ends 760)
+                if (campaign)
+                    p.text(d, {956, 830, 860, 42}, rules, FontRole::Body, th.brass, TextAlign::Left, 25);
+                else
+                    lineWrapped(original ? Rect{652, 726, 536, 28} : Rect{640, 774, 560, 28}, rules, FontRole::Body,
+                                chosen ? 20.0f : 22.0f, th.textMuted, chosen ? 4 : 2, chosen ? 25.0f : 30.0f);
             }
             // Preview pane.
             const LevelEntry me = hostMap(st);
-            const Rect pv = hostPreview();
-            drawMapCard(d, p, {pv.x, pv.y, pv.w, 349}, me, st.now);
+            const Rect pv = campaign ? Rect{956, 164, 860, 484} : hostPreview();
+            drawMapCard(d, p, {pv.x, pv.y, pv.w, campaign ? pv.h : 349}, me, st.now);
+            if (campaign) {
+                p.text(d, {pv.x, pv.bottom() + 10, pv.w, 58}, me.title, heading, th.heading, TextAlign::Left, 40);
+                lineWrapped({pv.x, pv.bottom() + 74, pv.w, 32},
+                            me.description.empty() ? tr("A campaign level, played together.") : me.description,
+                            FontRole::Body, 24, th.text, 3, 32);
+                if (!me.name.empty() && !me.supports(hostMode(), host_.modeId))
+                    p.text(d, {pv.x, 830, pv.w, 42}, tr("This map does not support ") + tr(modeName(hostMode())) + ".",
+                           FontRole::Body, th.bad, TextAlign::Right, 22);
+                break;
+            }
             if (!me.name.empty()) {
-                p.text(d, {pv.x, pv.y + 362, pv.w, 50}, me.title, FontRole::Title, th.heading, TextAlign::Left, 38);
+                p.text(d, {pv.x, pv.y + 362, pv.w, 50}, me.title, heading, th.heading, TextAlign::Left, 38);
                 const std::string desc = !me.description.empty() ? me.description
                                          : host_.coop            ? tr("A campaign level, played together.")
                                          : me.arena              ? tr("A multiplayer arena.")
@@ -1737,7 +1942,7 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
             break;
         }
         case MpPage::Join: {
-            d.panel(p.map({kM - 10, kTop - 6, 1180, 560}), PanelStyle::Main, withAlpha(th.panel, 226));
+            d.panel(p.map({kM - 10, kTop - 6, 1180, 560}), pane, withAlpha(th.panel, 226));
             for (int i = 0; i < rowCount(); ++i) {
                 const Row& r = rows_[static_cast<size_t>(i)];
                 const bool foc = i == focus_, hov = i == hover_ && r.enabled;
@@ -1779,7 +1984,7 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                 } else if (r.kind == RowKind::Action) {
                     button(i, r.id == RowId::JoinConnect ? 32.0f : 26.0f);
                 } else {
-                    field(i, 150, 22);
+                    field(i, 22);
                 }
             }
             p.text(d, {kM, 944, 800, 32}, tr("Available Servers: ") + std::to_string(entries_.size()), FontRole::Small,
@@ -1790,7 +1995,7 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                     std::clamp(selectedServer_, 0, static_cast<int>(entries_.size()) - 1))];
                 const LevelEntry me = findMap(e.known ? e.level : std::string());
                 drawMapCard(d, p, {pv.x, pv.y, pv.w, 315}, me, st.now);
-                p.text(d, {pv.x, pv.y + 326, pv.w, 46}, e.name, FontRole::Title, th.heading, TextAlign::Left, 34);
+                p.text(d, {pv.x, pv.y + 326, pv.w, 46}, e.name, heading, th.heading, TextAlign::Left, 34);
                 const float y = pv.y + 380;
                 statLine(pv.x, y, pv.w, tr("ADDRESS"), e.address, th.text);
                 statLine(pv.x, y + 36, pv.w, tr("MAP"),
@@ -1814,6 +2019,8 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
         }
         case MpPage::Lobby: {
             const bool team = st.mode == GameMode::TeamDeathmatch;
+            if (original)
+                d.panel(p.map({68, 214, 1044, 456}), pane, rgba(23, 17, 12));
             int infoOrd = 0;
             for (int i = 0; i < rowCount(); ++i) {
                 const Row& r = rows_[static_cast<size_t>(i)];
@@ -1840,7 +2047,8 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                             d.rect(p.map({r.rect.x + 6, r.rect.y + 4, 5, r.rect.h - 8}), sw, 2);
                             p.text(d, {r.rect.x + 18, r.rect.y, r.rect.w - (stacked ? 24 : 112), nameH},
                                    pl.name + (pl.self ? tr("  (you)") : "") + (pl.host ? tr("  host") : ""),
-                                   FontRole::Body, pl.self ? th.heading : th.text, TextAlign::Left, stacked ? 21 : 17);
+                                   FontRole::Body, pl.self ? th.heading : th.text, TextAlign::Left,
+                                   stacked ? 21.0f : 17.0f);
                             if (stacked)
                                 p.text(d, {r.rect.x + 18, r.rect.y + nameH, r.rect.w - 112, r.rect.h - nameH},
                                        pl.characterName, FontRole::Small, th.textMuted, TextAlign::Left, 16);
@@ -1851,11 +2059,12 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                             break;
                         }
                         d.rect(p.map({r.rect.x + 12, r.rect.y + 9, 14, r.rect.h - 18}), sw, 3);
-                        p.text(d, {r.rect.x + 40, r.rect.y, r.rect.w - 220, r.rect.h},
+                        const bool showPing = pl.pingMs >= 0 && r.rect.w > 600;
+                        p.text(d, {r.rect.x + 40, r.rect.y, r.rect.w - (showPing ? 390.0f : 220.0f), r.rect.h},
                                pl.name + (pl.self ? tr("  (you)") : "") + (pl.host ? tr("  host") : "") +
                                    (pl.characterName.empty() ? std::string() : tr("   as ") + pl.characterName),
                                FontRole::Body, pl.self ? th.heading : th.text, TextAlign::Left, 24);
-                        if (pl.pingMs >= 0 && r.rect.w > 600)
+                        if (showPing)
                             p.text(d, {r.rect.right() - 340, r.rect.y, 100, r.rect.h},
                                    std::to_string(pl.pingMs) + " ms", FontRole::Small, th.textMuted, TextAlign::Right,
                                    18);
@@ -1868,8 +2077,9 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                         break;
                     }
                     case RowId::LobbyCharacter:
+                        break; // drawn inside the character panel below
                     case RowId::LobbyKick:
-                        field(i, 170, 26);
+                        field(i, 26);
                         break;
                     case RowId::LobbyChat: {
                         d.panel(p.map(r.rect), PanelStyle::Inset, withAlpha(th.inset, r.enabled ? 230 : 120));
@@ -1881,7 +2091,7 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                             v += (static_cast<long long>(st.now * 2) & 1) ? "_" : " ";
                         if (v.empty())
                             p.text(d, {r.rect.x + 16, r.rect.y, r.rect.w - 32, r.rect.h}, tr("Press Select to chat"),
-                                   FontRole::Small, th.textDisabled, TextAlign::Left, 20);
+                                   FontRole::Small, original ? th.textMuted : th.textDisabled, TextAlign::Left, 20);
                         else
                             p.text(d, {r.rect.x + 16, r.rect.y, r.rect.w - 32, r.rect.h}, tr("Say: ") + v,
                                    FontRole::Body, ed ? th.ember : th.text, TextAlign::Left, 22);
@@ -1889,6 +2099,11 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                     }
                     case RowId::LobbyReady: {
                         const bool foc = i == focus_, hov = i == hover_ && r.enabled;
+                        if (original) {
+                            p.plateButton(d, r.rect, st.selfReady ? tr("Ready (cancel)") : tr("Ready up"), foc,
+                                          r.enabled, 28);
+                            break;
+                        }
                         d.panel(p.map(r.rect), PanelStyle::Card,
                                 !r.enabled     ? withAlpha(th.panel, 120)
                                 : st.selfReady ? withAlpha(th.good, 60)
@@ -1909,7 +2124,7 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
             { // character select in every mode: preview, name, description, selector
                 const CharacterEntry ch = selectedCharacter(st);
                 const Rect cpn{80, 676, 1020, 314};
-                d.panel(p.map(cpn), PanelStyle::Main, withAlpha(th.panel, 226));
+                d.panel(p.map(cpn), pane, withAlpha(th.panel, 226));
                 const Rect stage{cpn.x + 20, cpn.y + 20, 280, cpn.h - 40};
                 const Color cc = colourRgba(setup_.colour);
                 d.gradient(p.map(stage), mix(cc, rgba(0, 0, 0), 0.75f), rgba(10, 6, 4));
@@ -1918,14 +2133,18 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
                 p.label(d, {430, cpn.y + 20, 600, 28},
                         st.hosting ? tr("YOUR CHARACTER (HOST)") : tr("CHOOSE YOUR CHARACTER"), th.brass,
                         TextAlign::Left, 16);
-                p.text(d, {430, cpn.y + 48, 640, 64}, ch.name.empty() ? std::string("-") : tr(ch.name), FontRole::Title,
+                p.text(d, {430, cpn.y + 48, 640, 64}, ch.name.empty() ? std::string("-") : tr(ch.name), heading,
                        th.heading, TextAlign::Left, 52);
-                p.text(d, {430, cpn.y + 112, 640, 34}, ch.model, FontRole::Body, th.textMuted, TextAlign::Left, 24);
-                lineWrapped({430, cpn.y + 156, 640, 28}, tr(ch.description), FontRole::Small, 21, th.text, 2, 28);
-                p.text(d, {430, cpn.y + 184, 640, 30}, tr("Your character, shown locally and to other players."),
-                       FontRole::Small, th.textDisabled, TextAlign::Left, 19);
+                if (original) {
+                    lineWrapped({430, cpn.y + 116, 640, 28}, tr(ch.description), FontRole::Body, 24, th.text, 2, 28);
+                    p.text(d, {430, cpn.y + 184, 640, 30}, tr("Your character, shown locally and to other players."),
+                           FontRole::Small, th.textMuted, TextAlign::Left, 20);
+                } else {
+                    p.text(d, {430, cpn.y + 112, 640, 34}, ch.model, FontRole::Body, th.textMuted, TextAlign::Left, 24);
+                    lineWrapped({430, cpn.y + 150, 640, 28}, tr(ch.description), FontRole::Small, 21, th.text, 2, 28);
+                }
                 if (const int ci = rowOf(RowId::LobbyCharacter); ci >= 0)
-                    field(ci, 170, 26); // the selector sits on the panel (drawn again over it)
+                    field(ci, 26);
             }
             int ready = 0;
             for (const RosterRow& pl : st.roster)
@@ -1955,9 +2174,12 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
             const Rect pv = lobbyPreview();
             drawMapCard(d, p, pv, me, st.now);
             d.rect(p.map({pv.x, pv.y, pv.w, 70}), rgba(0, 0, 0, 130));
-            p.text(d, {pv.x + 14, pv.y + 10, pv.w - 28, 50}, me.title.empty() ? std::string("-") : me.title,
-                   FontRole::Title, th.heading, TextAlign::Left, 36);
-            const Rect cp{pv.x, pv.bottom() + 16, pv.w, 770 - (pv.bottom() + 16) - 10};
+            p.text(d, {pv.x + 14, pv.y + 10, pv.w - 28, 50}, me.title.empty() ? std::string("-") : me.title, heading,
+                   th.heading, TextAlign::Left, 36);
+            // The host has an extra kick selector above the chat input. Leave it visible and clickable.
+            const int kick = rowOf(RowId::LobbyKick);
+            const float controlsTop = rows_[static_cast<size_t>(kick >= 0 ? kick : rowOf(RowId::LobbyChat))].rect.y;
+            const Rect cp{pv.x, pv.bottom() + 16, pv.w, controlsTop - (pv.bottom() + 16) - 10};
             d.panel(p.map(cp), PanelStyle::Inset, withAlpha(th.inset, 215));
             p.label(d, {cp.x + 16, cp.y + 6, 300, 26}, tr("CHAT"), th.brass, TextAlign::Left, 15);
             {
@@ -1975,7 +2197,8 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
             }
             if (st.countdownSec >= 0) {
                 d.rect(view, withAlpha(rgba(0, 0, 0), 150));
-                d.panel(p.map({660, 380, 600, 260}), PanelStyle::Main, withAlpha(th.panelRaised, 240));
+                d.panel(p.map({660, 380, 600, 260}), original ? PanelStyle::OriginalWindow : PanelStyle::Main,
+                        withAlpha(th.panelRaised, 240));
                 p.text(d, {680, 396, 560, 56}, tr("Match starts in"), FontRole::Heading, th.textMuted,
                        TextAlign::Center, 34);
                 p.text(d, {680, 450, 560, 160},
@@ -1993,8 +2216,11 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
 
     std::vector<Hint> hs = hints;
     const std::vector<Rect> rs =
-        p.layoutHints(hs, kDesignW - design::mp::kMargin, false, design::mp::kFooterY, design::mp::kHintH,
-                      design::mp::kHintGlyph, design::mp::kHintGap, FontRole::Body);
+        p.layoutHints(hs, profile ? 1640.0f : kDesignW - design::mp::kMargin, false,
+                      profile    ? 894
+                      : original ? 995
+                                 : design::mp::kFooterY,
+                      design::mp::kHintH, design::mp::kHintGlyph, design::mp::kHintGap, FontRole::Body);
     for (size_t i = 0; i < hs.size(); ++i)
         p.drawHint(d, hs[i], p.map(rs[i]), false, design::mp::kHintGlyph, FontRole::Body);
 }
@@ -2004,13 +2230,16 @@ void MultiplayerScreen::draw(const MpState& st, DrawList& d, const std::vector<H
 namespace {
 // Design rects (the 1920 x 1080 canvas) of the results screen's buttons: a row at the bottom right of the panel (the
 // panel is {110, 60, 1700, 960}).
-std::vector<Rect> resultsButtonDesign(size_t count) {
+std::vector<Rect> resultsButtonDesign(size_t count, bool original) {
     std::vector<Rect> out;
-    const float w = count > 3 ? 236.0f : 262.0f, h = 66.0f, gap = 14.0f;
+    const float w = original ? 286.0f : count > 3 ? 236.0f : 262.0f, h = 66.0f, gap = 14.0f;
+    const float extra = original && count ? 78.0f : 0.0f; // "Back to lobby" and two brass end caps
     const float right = 110.0f + 1700.0f - 44.0f, y = 60.0f + 960.0f - 100.0f;
-    float x = right - static_cast<float>(count) * w - static_cast<float>(count > 0 ? count - 1 : 0) * gap;
-    for (size_t i = 0; i < count; ++i, x += w + gap)
-        out.push_back({x, y, w, h});
+    float x = right - static_cast<float>(count) * w - static_cast<float>(count > 0 ? count - 1 : 0) * gap - extra;
+    for (size_t i = 0; i < count; ++i) {
+        out.push_back({x, y, w + (i == 0 ? extra : 0), h});
+        x = out.back().right() + gap;
+    }
     return out;
 }
 } // namespace
@@ -2057,7 +2286,7 @@ std::vector<Rect> resultsButtonRects(size_t count, const Viewport& vp, const Scr
     const LayoutFrame lf = computeFrame(vp);
     const detail::Paint p(lf, cfg);
     std::vector<Rect> out;
-    for (const Rect& r : resultsButtonDesign(count))
+    for (const Rect& r : resultsButtonDesign(count, cfg.original))
         out.push_back(p.map(r));
     return out;
 }
@@ -2128,11 +2357,61 @@ std::string mmss(int sec) {
     return b;
 }
 
+// Keep the fixed map and action hit areas clear even in a twelve-player match. A vote leaves room for
+// six rows per column. Unbalanced teams can use the same score strip as a three or four team game.
+constexpr float kStandingsTop = 168, kStandingsHeader = 36, kWinnerHeight = 90, kBoardFooter = 64;
+struct StandingsLayout {
+    Rect box{110, 60, 1700, 960};
+    bool byTeam = false;
+    bool split = false;
+    int perColumn = 0;
+    float teamHeader = 0;
+    float rowStep = 0;
+};
+
+StandingsLayout standingsLayout(const HudState& hs, bool original) {
+    StandingsLayout layout;
+    const bool vote = hs.results && !hs.vote.empty();
+    const int count = static_cast<int>(hs.roster.size());
+    layout.perColumn = count;
+    if (hs.mode == GameMode::TeamDeathmatch) {
+        if (hs.teamCount <= 2) {
+            const int first = static_cast<int>(std::count_if(hs.roster.begin(), hs.roster.end(),
+                                                             [](const RosterRow& r) { return (r.team & 1) == 0; }));
+            const int larger = std::max(first, count - first);
+            layout.byTeam = !vote || larger <= 6;
+            if (layout.byTeam)
+                layout.perColumn = larger;
+        }
+        layout.teamHeader = layout.byTeam ? 76.0f : 92.0f;
+    }
+    if (vote && !layout.byTeam && count > 6) {
+        layout.split = true;
+        layout.perColumn = (count + 1) / 2;
+    }
+    const float lines = static_cast<float>(std::max(1, layout.perColumn));
+    const float header = kStandingsTop + layout.teamHeader + kStandingsHeader;
+    const float step = hs.results ? 52.0f : 56.0f;
+    if (original && !hs.results) {
+        // A small party should still see the game around the score table while holding F4.
+        layout.box.h = std::min(layout.box.h, header + lines * step + kBoardFooter);
+        layout.box.y = (kDesignH - layout.box.h) * 0.5f;
+    }
+    const float footer = hs.results ? (hs.resultsButtons.empty() ? 82.0f : 124.0f) : kBoardFooter;
+    const float bottom = vote ? kVoteY - 16 : layout.box.bottom() - footer;
+    const float firstRow = layout.box.y + header + (hs.results ? kWinnerHeight : 0);
+    layout.rowStep = std::min(step, (bottom - firstRow) / lines);
+    return layout;
+}
+
 // One standings table (header + rows) in a design rect: rank, colour swatch, name, kills, deaths, ping, time.
 void drawStandings(DrawList& d, const detail::Paint& p, const Rect& box, const std::vector<RosterRow>& rows,
-                   float colStep, float rowStep, int maxRows, const char* killsLabel = "KILLS", bool ranks = true,
-                   bool scoreMode = false, const HudState* hs = nullptr) {
-    const bool lives = hs && hs->livesMode; // the PING column shows the lives left (OUT when eliminated)
+                   const HudState& hs, const StandingsLayout& layout, int first = 0) {
+    const bool coop = hs.mode == GameMode::Coop;
+    const bool lives = !coop && hs.livesMode; // the PING column shows the lives left (OUT when eliminated)
+    const bool scoreMode = !coop && hs.scoreMode;
+    const char* killsLabel = coop ? "CREATURES" : scoreMode ? "SCORE" : "KILLS";
+    const float colStep = box.w < 900 ? 100.0f : 150.0f;
     const Theme& th = p.th();
     const float W = box.w;
     const float tEnd = W - 20, pEnd = tEnd - colStep, dEnd = pEnd - colStep, kEnd = dEnd - colStep;
@@ -2142,45 +2421,45 @@ void drawStandings(DrawList& d, const detail::Paint& p, const Rect& box, const s
     p.label(d, {box.x + dEnd - 110, hy, 110, 28}, tr("DEATHS"), th.brass, TextAlign::Right, 17);
     p.label(d, {box.x + pEnd - 110, hy, 110, 28}, lives ? tr("LIVES") : tr("PING"), th.brass, TextAlign::Right, 17);
     p.label(d, {box.x + tEnd - 110, hy, 110, 28}, tr("TIME"), th.brass, TextAlign::Right, 17);
-    float y = hy + 36;
-    int rank = 1;
-    for (const RosterRow& r : rows) {
-        if (rank > maxRows)
-            break;
-        const Rect rr{box.x, y, W, rowStep - 6};
+    float y = hy + kStandingsHeader;
+    const int end = std::min(static_cast<int>(rows.size()), first + layout.perColumn);
+    for (int i = first; i < end; ++i) {
+        const RosterRow& r = rows[static_cast<size_t>(i)];
+        const int rank = i + 1;
+        const Rect rr{box.x, y, W, layout.rowStep - (layout.rowStep < 36 ? 3 : 6)};
+        const float size = std::min(rr.h, 28.0f);
         d.panel(p.map(rr), r.self ? PanelStyle::Card : PanelStyle::Inset,
                 r.self ? th.panelRaised : withAlpha(th.inset, 190));
         if (r.self)
             d.outline(p.map(rr), th.gilt, 2.5f, 4);
-        if (ranks)
+        if (!coop)
             p.text(d, {rr.x + 8, rr.y, 44, rr.h}, std::to_string(rank), FontRole::Numeric,
                    rank == 1 ? th.gilt : th.textMuted, TextAlign::Center, 26);
-        const Color sw = r.colour >= 0 ? colourRgba(r.colour)
-                         : r.team >= 0 ? (hs ? teamRgba(hs->teamColors, r.team) : teamRgba(r.team))
-                                       : colourRgba(r.id);
+        const Color sw = hs.mode == GameMode::TeamDeathmatch && r.team >= 0
+                             ? teamRgba(hs.teamColors, r.team)
+                             : colourRgba(r.colour >= 0 ? r.colour : r.id);
         d.rect(p.map({rr.x + 60, rr.y + 8, 10, rr.h - 16}), sw, 3);
         p.text(d, {rr.x + 84, rr.y, kEnd - 84 - 130, rr.h},
                r.name + (r.self ? tr("  (you)") : "") +
                    (r.characterName.empty() ? std::string() : tr("   as ") + r.characterName),
-               FontRole::Body, r.self ? th.heading : th.text, TextAlign::Left, 28);
+               FontRole::Body, r.self ? th.heading : th.text, TextAlign::Left, size);
         p.text(d, {rr.x + kEnd - 110, rr.y, 110, rr.h}, std::to_string(scoreMode ? r.score : r.kills),
-               FontRole::Numeric, th.heading, TextAlign::Right, 30);
+               FontRole::Numeric, th.heading, TextAlign::Right, std::min(rr.h, 30.0f));
         p.text(d, {rr.x + dEnd - 110, rr.y, 110, rr.h}, std::to_string(r.deaths), FontRole::Numeric, th.textMuted,
-               TextAlign::Right, 28);
+               TextAlign::Right, size);
         if (lives)
             p.text(d, {rr.x + pEnd - 110, rr.y, 110, rr.h},
                    r.eliminated  ? tr("OUT")
                    : r.lives < 0 ? std::string("-")
                                  : std::to_string(r.lives),
                    r.eliminated ? FontRole::Body : FontRole::Numeric, r.eliminated ? th.bad : th.heading,
-                   TextAlign::Right, 28);
+                   TextAlign::Right, size);
         else
             p.text(d, {rr.x + pEnd - 110, rr.y, 110, rr.h}, r.pingMs < 0 ? std::string("-") : std::to_string(r.pingMs),
-                   FontRole::Numeric, th.textMuted, TextAlign::Right, 28);
+                   FontRole::Numeric, th.textMuted, TextAlign::Right, size);
         p.text(d, {rr.x + tEnd - 110, rr.y, 110, rr.h}, mmss(r.timeSec), FontRole::Numeric, th.textMuted,
-               TextAlign::Right, 28);
-        y += rowStep;
-        ++rank;
+               TextAlign::Right, size);
+        y += layout.rowStep;
     }
 }
 
@@ -2193,19 +2472,25 @@ DrawList drawHud(const HudState& hs, const Viewport& vp, const ScreenConfig& cfg
     const detail::Paint p(lf, cfg);
     const Theme& th = cfg.theme;
     const Rect view{lf.view.x, lf.view.y, lf.view.w, lf.view.h};
+    const PanelStyle window = cfg.original ? PanelStyle::OriginalWindow : PanelStyle::Main;
+    const FontRole heading = cfg.original ? FontRole::Game : FontRole::Title;
     if (hs.scoreboard || hs.results) {
         const std::vector<RosterRow> rows = sortedRoster(hs.roster);
         const bool teamGame = hs.mode == GameMode::TeamDeathmatch;
         const int ts[4] = {hs.scoreMode ? hs.teamScore[0] : hs.teamKills[0],
                            hs.scoreMode ? hs.teamScore[1] : hs.teamKills[1], hs.teamScore[2], hs.teamScore[3]};
-        const Rect box{110, 60, 1700, 960};
-        d.rect(view, withAlpha(th.backdropEdge, hs.results ? 190 : 150));
-        d.panel(p.map(box), PanelStyle::Main, withAlpha(th.panel, 238));
+        const StandingsLayout layout = standingsLayout(hs, cfg.original);
+        const Rect box = layout.box;
+        d.rect(view, withAlpha(th.backdropEdge, hs.results ? 190 : cfg.original ? 104 : 150));
+        d.panel(p.map(box), window, withAlpha(th.panel, 238));
         const bool coop = hs.mode == GameMode::Coop;
         const std::string head =
             hs.results ? (coop ? (hs.levelComplete ? tr("Level Complete") : tr("Party Defeated")) : tr("Match Over"))
                        : (hs.serverName.empty() ? tr("Scoreboard") : hs.serverName);
-        p.text(d, {box.x + 44, box.y + 20, 900, 76}, head, FontRole::Title, th.heading, TextAlign::Left, 60);
+        if (cfg.original)
+            p.plateButton(d, {box.x + 44, box.y + 24, 780, 72}, head);
+        else
+            p.text(d, {box.x + 44, box.y + 20, 900, 76}, head, FontRole::Title, th.heading, TextAlign::Left, 60);
         std::string sub = (hs.modeName.empty() ? tr(modeName(hs.mode)) : hs.modeName) +
                           (hs.goal.empty() ? std::string() : " - " + hs.goal) + "   " + levelName(hs.level);
         if (hs.results && !hs.serverName.empty())
@@ -2236,7 +2521,7 @@ DrawList drawHud(const HudState& hs, const Viewport& vp, const ScreenConfig& cfg
             chip(hs.scoreMode ? tr("SCORE LIMIT") : tr("FRAG LIMIT"), std::to_string(hs.fragLimit));
         p.ornateRule(d, p.map({box.x + 44, 0, 0, 0}).x, p.map({box.right() - 44, 0, 0, 0}).x,
                      p.map({0, box.y + 150, 0, 0}).y, false);
-        float top = box.y + 168;
+        float top = box.y + kStandingsTop;
         const bool voteOn = hs.results && !hs.vote.empty();
         // Winner banner on the results screen.
         std::string winner;
@@ -2270,13 +2555,10 @@ DrawList drawHud(const HudState& hs, const Viewport& vp, const ScreenConfig& cfg
             d.panel(p.map({box.x + 44, top, box.w - 88, 72}), PanelStyle::Card, th.panelRaised);
             p.text(d, {box.x + 60, top, box.w - 120, 72}, winner, FontRole::Heading,
                    coop ? (hs.levelComplete ? th.good : th.bad) : th.hudAccent, TextAlign::Center, 46);
-            top += 90;
+            top += kWinnerHeight;
         }
-        if (coop) {
-            drawStandings(d, p, {box.x + 44, top, box.w - 88, 0}, rows, 150, hs.results ? 52.0f : 56.0f,
-                          hs.results ? 8 : 8, "CREATURES", false);
-        } else if (teamGame && hs.teamCount > 2) {
-            // 3 or 4 teams: one score card per team, then every player in one table (the swatch is the team's colour).
+        if (teamGame && !layout.byTeam) {
+            // Use score cards when there aren't two matching columns below.
             const int n = std::clamp(hs.teamCount, 2, 4);
             const float cw = (box.w - 88 - static_cast<float>(n - 1) * 16) / static_cast<float>(n);
             for (int t = 0; t < n; ++t) {
@@ -2288,12 +2570,10 @@ DrawList drawHud(const HudState& hs, const Viewport& vp, const ScreenConfig& cfg
                 p.text(d, {x + cw - 130, top + 6, 116, 68}, std::to_string(ts[t]), FontRole::Numeric,
                        teamRgba(hs.teamColors, t), TextAlign::Right, 52);
             }
-            drawStandings(d, p, {box.x + 44, top + 92, box.w - 88, 0}, rows, 150, hs.results ? 46.0f : 50.0f,
-                          hs.results ? (voteOn ? 3 : 6) : 8, hs.scoreMode ? "SCORE" : "KILLS", true, hs.scoreMode, &hs);
-        } else if (teamGame) {
+        }
+        if (layout.byTeam) {
             for (int t = 0; t < 2; ++t) {
                 const float x = box.x + 44 + static_cast<float>(t) * 818;
-                const Rect pane{x, top, 790, 0};
                 d.rect(p.map({x, top, 790, 6}), teamRgba(hs.teamColors, t));
                 p.text(d, {x, top + 10, 400, 56}, tr("Team ") + tr(teamName(hs.teamNames, t)), FontRole::Heading,
                        th.heading, TextAlign::Left, 38);
@@ -2303,16 +2583,14 @@ DrawList drawHud(const HudState& hs, const Viewport& vp, const ScreenConfig& cfg
                 for (const RosterRow& r : rows)
                     if ((r.team & 1) == t)
                         mine.push_back(r);
-                drawStandings(d, p, {pane.x, top + 76, 790, 0}, mine, 100, 52, hs.results ? (voteOn ? 3 : 6) : 9,
-                              hs.scoreMode ? "SCORE" : "KILLS", true, hs.scoreMode, &hs);
+                drawStandings(d, p, {x, top + layout.teamHeader, 790, 0}, mine, hs, layout);
             }
+        } else if (layout.split) {
+            for (int i = 0; i < 2; ++i)
+                drawStandings(d, p, {box.x + 44 + static_cast<float>(i) * 818, top + layout.teamHeader, 790, 0}, rows,
+                              hs, layout, i * layout.perColumn);
         } else {
-            drawStandings(d, p, {box.x + 44, top, box.w - 88, 0}, rows, 150, hs.results ? 52.0f : 56.0f,
-                          hs.results ? (voteOn                      ? 4
-                                        : hs.resultsButtons.empty() ? 10
-                                                                    : 7)
-                                     : 12,
-                          hs.scoreMode ? "SCORE" : "KILLS", true, hs.scoreMode, &hs);
+            drawStandings(d, p, {box.x + 44, top + layout.teamHeader, box.w - 88, 0}, rows, hs, layout);
         }
         if (voteOn) { // the map vote: one picture card per candidate
             p.label(d, {box.x + 46, kVoteY, 900, 30}, tr("VOTE FOR THE NEXT MAP"), th.brass, TextAlign::Left, 17);
@@ -2334,7 +2612,7 @@ DrawList drawHud(const HudState& hs, const Viewport& vp, const ScreenConfig& cfg
                     drawMapArt(d, p, pic, v.name, 0, hs.now);
                 d.outline(p.map(pic), withAlpha(th.brass, 150), 1.5f, 3);
                 p.text(d, {c.x + 328, c.y + 8, c.w - 340, 80}, std::to_string(v.votes), FontRole::Numeric,
-                       v.votes > 0 ? th.heading : th.textDisabled, TextAlign::Center, 64);
+                       v.votes > 0 ? th.heading : th.textMuted, TextAlign::Center, 64);
                 p.label(d, {c.x + 328, c.y + 82, c.w - 340, 28}, v.votes == 1 ? tr("VOTE") : tr("VOTES"), th.brass,
                         TextAlign::Center, 15);
                 if (mine)
@@ -2357,11 +2635,16 @@ DrawList drawHud(const HudState& hs, const Viewport& vp, const ScreenConfig& cfg
             } else {
                 // Buttons, right aligned at the bottom of the panel; the countdown (and a note) to their left.
                 p.rule(d, box.x + 44, box.bottom() - 112, box.w - 88);
-                const std::vector<Rect> rects = resultsButtonDesign(hs.resultsButtons.size());
+                const std::vector<Rect> rects = resultsButtonDesign(hs.resultsButtons.size(), cfg.original);
                 float textRight = box.right() - 44;
                 for (size_t i = 0; i < hs.resultsButtons.size() && i < rects.size(); ++i) {
                     const ResultsButton& b = hs.resultsButtons[i];
                     const bool focus = static_cast<int>(i) == hs.resultsFocus && b.enabled;
+                    textRight = std::min(textRight, rects[i].x);
+                    if (cfg.original) {
+                        p.plateButton(d, rects[i], b.label, focus, b.enabled, 28);
+                        continue;
+                    }
                     d.panel(p.map(rects[i]), focus ? PanelStyle::Card : PanelStyle::Inset,
                             focus ? th.panelRaised : withAlpha(th.inset, b.enabled ? 230 : 130));
                     if (focus)
@@ -2371,7 +2654,6 @@ DrawList drawHud(const HudState& hs, const Viewport& vp, const ScreenConfig& cfg
                            : focus    ? th.heading
                                       : th.text,
                            TextAlign::Center, 28);
-                    textRight = std::min(textRight, rects[i].x);
                 }
                 const float textW = textRight - 24 - (box.x + 44);
                 if (textW > 100) {
@@ -2384,11 +2666,11 @@ DrawList drawHud(const HudState& hs, const Viewport& vp, const ScreenConfig& cfg
             }
         } else {
             p.text(d, {box.x + 44, box.bottom() - 50, box.w - 88, 36}, tr("Hold F4 for the scoreboard"),
-                   FontRole::Small, th.textDisabled, TextAlign::Center, 19);
+                   FontRole::Small, th.textMuted, TextAlign::Center, 20);
         }
     }
     if (!hs.banner.empty() && !hs.results) { // limit reached: banner before the next level
-        d.panel(p.map({400, 20, 1120, 110}), PanelStyle::Main, withAlpha(th.panelRaised, 238));
+        d.panel(p.map({400, 20, 1120, 110}), window, withAlpha(th.panelRaised, 238));
         p.text(d, {420, 26, 1080, 60}, hs.banner, FontRole::Heading, th.heading, TextAlign::Center, 44);
         if (!hs.resultsText.empty())
             p.text(d, {420, 86, 1080, 36}, hs.resultsText, FontRole::Body, th.textMuted, TextAlign::Center, 24);
@@ -2520,8 +2802,8 @@ DrawList drawHud(const HudState& hs, const Viewport& vp, const ScreenConfig& cfg
     }
     if (hs.eliminated && !hs.results) { // out of lives: watching until the match ends
         d.rect(view, withAlpha(rgba(30, 0, 0), 70));
-        d.panel(p.map({460, 330, 1000, 300}), PanelStyle::Main, withAlpha(th.panelRaised, 240));
-        p.text(d, {480, 350, 960, 90}, tr("You are out"), FontRole::Title, th.heading, TextAlign::Center, 66);
+        d.panel(p.map({460, 330, 1000, 300}), window, withAlpha(th.panelRaised, 240));
+        p.text(d, {480, 350, 960, 90}, tr("You are out"), heading, th.heading, TextAlign::Center, 66);
         if (!hs.deathText.empty())
             p.text(d, {480, 440, 960, 44}, hs.deathText, FontRole::Body, th.textMuted, TextAlign::Center, 28);
         p.text(d, {480, 500, 960, 60}, tr("No lives left. Watching until the match ends."), FontRole::Heading, th.brass,
@@ -2530,8 +2812,8 @@ DrawList drawHud(const HudState& hs, const Viewport& vp, const ScreenConfig& cfg
             p.text(d, {480, 560, 960, 44}, hs.goal, FontRole::Body, th.textMuted, TextAlign::Center, 26);
     } else if (!hs.alive && !hs.results) { // respawn overlay
         d.rect(view, withAlpha(rgba(60, 0, 0), 100));
-        d.panel(p.map({460, 330, 1000, 340}), PanelStyle::Main, withAlpha(th.panelRaised, 240));
-        p.text(d, {480, 350, 960, 90}, tr("You were killed"), FontRole::Title, th.heading, TextAlign::Center, 66);
+        d.panel(p.map({460, 330, 1000, 340}), window, withAlpha(th.panelRaised, 240));
+        p.text(d, {480, 350, 960, 90}, tr("You were killed"), heading, th.heading, TextAlign::Center, 66);
         if (!hs.deathText.empty())
             p.text(d, {480, 440, 960, 44}, hs.deathText, FontRole::Body, th.textMuted, TextAlign::Center, 28);
         const int secs = std::max(1, static_cast<int>(std::ceil(hs.respawnInSec)));

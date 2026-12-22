@@ -1042,9 +1042,9 @@ void gameplayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& 
             "time the inventory opens.",
             {{"modern", "Modern"}, {"native", "Original"}});
     b.choice("general.pause_menu", "Pause menu",
-             "Modern: shows your location, objectives and health over the dimmed world "
-             "(Save, Load, Options and Quit still open the game's own screens). Original: the game's own pause menu. "
-             "Takes effect the next time the game is paused.",
+             "Modern shows your status and options over the world. Original keeps the game's pause menu. "
+             "Open PC Menu with P or the top face button for objectives, character stats, PC Settings and "
+             "quit choices.",
              {{"modern", "Modern"}, {"native", "Original"}});
     b.choice("general.save_menu", "Save / load screens",
              "Modern: Save Game and Load Game as a PC slot browser with large previews of each save. Original: the "
@@ -1052,10 +1052,9 @@ void gameplayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& 
              {{"modern", "Modern"}, {"native", "Original"}});
     if (!caps.touchControls)
         b.choice("general.title_menu", "Title menu",
-                 "Modern: the main menu (Load Game, New Game, Options, Credits, Quit) as a PC menu over the title art. "
-                 "Original: the game's own title menu; with extra campaigns installed it first shows a plain Choose "
-                 "your game "
-                 "list in the same style (no covers, no mod pack card). Takes effect right away on the title screen.",
+                 "Modern combines the PC and game menus. Original keeps the game's title screen and adds "
+                 "shortcuts for Co-op (C), Multiplayer (M), Switch Campaigns (G) and PC Menu (P) where "
+                 "available. The change takes effect on the title screen.",
                  {{"modern", "Modern"}, {"native", "Original"}});
 
     b.toggle("general.show_issue_reporting", "Show Report an Issue",

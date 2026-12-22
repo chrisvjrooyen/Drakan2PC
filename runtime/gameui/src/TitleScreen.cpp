@@ -107,10 +107,13 @@ std::string rowDescription(TitleRow r, bool enabled, const TitleState& st) {
             return menuText("Go back to Choose your game.");
         case TitleRow::ReportIssue:
             return menuText("Save a log and open the bug report form.");
+        case TitleRow::NewGameCoop:
+            return menuText("Fight through the campaign together.");
+        case TitleRow::Back:
+            return menuText("Main Menu");
         case TitleRow::QuitToDesktop:
         case TitleRow::Cancel:
         case TitleRow::NewGameSolo:
-        case TitleRow::NewGameCoop:
         case TitleRow::GameDrakan:
         case TitleRow::GameOotf:
         case TitleRow::ModsEnable:
@@ -159,6 +162,8 @@ const char* titleRowId(TitleRow r) {
             return "switch_campaigns";
         case TitleRow::ReportIssue:
             return "report_issue";
+        case TitleRow::Back:
+            return "back";
         default: // game rows
             break;
     }
@@ -232,6 +237,8 @@ const char* titleRowDefaultLabel(TitleRow r) {
             return menuText("Keep them off");
         case TitleRow::SwitchCampaigns:
             return menuText("Switch Campaigns");
+        case TitleRow::Back:
+            return menuText("Back");
         case TitleRow::ReportIssue:
             return menuText("Report an Issue");
     }
@@ -262,6 +269,8 @@ const char* titleActionName(TitleActionKind k) {
             return "OpenMods";
         case TitleActionKind::ReportIssue:
             return "ReportIssue";
+        case TitleActionKind::ReturnToOriginal:
+            return "ReturnToOriginal";
     }
     return "?";
 }
@@ -320,8 +329,9 @@ Rect gameRow(int i) {
 Rect classicHeading() {
     return {460, 330, 1000, 80};
 }
-Rect switchButton() {
-    return {1480, 40, 344, 56};
+Rect originalPanel(int count) {
+    const float height = 224 + 78.0f * static_cast<float>(count);
+    return {640, (kDesignH - height) * 0.5f, 640, height};
 }
 Rect classicRow(int i) {
     return {560, 430 + static_cast<float>(i) * 62, 800, 56};
@@ -444,6 +454,20 @@ std::vector<TitleRow> TitleScreen::rowsOf(TitlePage page, const TitleState& st) 
     std::vector<TitleRow> r;
     if (cfg_.showContinue && st.continueSlot > 0)
         r.push_back(TitleRow::Continue);
+    if (st.originalEntry == OriginalEntry::PcMenu) {
+        if (cfg_.showCoop)
+            r.push_back(TitleRow::NewGameCoop);
+        if (cfg_.showMultiplayer)
+            r.push_back(TitleRow::Multiplayer);
+        if (cfg_.showPcSettings)
+            r.push_back(TitleRow::PcSettings);
+        if (cfg_.showSwitchCampaigns && st.games.size() > 1)
+            r.push_back(TitleRow::SwitchCampaigns);
+        if (cfg_.showIssueReporting)
+            r.push_back(TitleRow::ReportIssue);
+        r.push_back(TitleRow::Back);
+        return r;
+    }
     r.insert(r.end(), {TitleRow::LoadGame, TitleRow::NewGame});
     if (cfg_.showMultiplayer)
         r.push_back(TitleRow::Multiplayer);
@@ -478,11 +502,17 @@ const HitTarget* TitleScreen::findTarget(const TargetId& id) const {
 }
 
 Rect TitleScreen::rowRect(int i, int n) const {
+    if (classic_) {
+        const Rect panel = design::title::originalPanel(n);
+        return {panel.x + 42, panel.y + 124 + 78.0f * static_cast<float>(i), panel.w - 84, 68};
+    }
     return design::title::row(i, n);
 }
 
 void TitleScreen::buildTargets(const TitleState& st) {
     targets_.clear();
+    if (classic_ && page_ == TitlePage::Main && st.originalEntry != OriginalEntry::PcMenu)
+        return;
     const std::vector<TitleRow> rs = rows(st);
     const int n = static_cast<int>(rs.size());
     if (page_ == TitlePage::GameChoice) { // the visible part of the game list
@@ -508,7 +538,8 @@ void TitleScreen::buildTargets(const TitleState& st) {
                             en,
                             en});
     }
-    if (page_ == TitlePage::Main && !classic_ && !loading_ && !st.updateVersion.empty()) {
+    if (page_ == TitlePage::Main && (!classic_ || st.originalEntry == OriginalEntry::PcMenu) && !loading_ &&
+        !st.updateVersion.empty()) {
         for (const UpdateButton& button : kUpdateButtons) {
             if (!updateButtonVisible(button.action, st.updateInstall))
                 continue;
@@ -543,14 +574,17 @@ void TitleScreen::ensureFocus(const TitleState& st) {
 
 void TitleScreen::buildHints(const TitleState& st) {
     hints_.clear();
+    if (targets_.empty())
+        return;
     const bool card = isCard(page_);
     const HitTarget* t = findTarget(focus_);
     hints_.push_back({Prompt::Confirm,
                       menuText(cfg_.tapToPreviewCampaigns && page_ == TitlePage::GameChoice ? "Play" : "Select"),
                       t && t->enabled});
-    if (card)
-        hints_.push_back({Prompt::Back, page_ == TitlePage::ModsNotice ? menuText("Later") : menuText("Cancel")});
-    (void)st;
+    if (card || (classic_ && st.originalEntry == OriginalEntry::PcMenu))
+        hints_.push_back({Prompt::Back, !card                            ? menuText("Back")
+                                        : page_ == TitlePage::ModsNotice ? menuText("Later")
+                                                                         : menuText("Cancel")});
     const detail::Paint p(lf_, cfg_.screen);
     std::vector<Rect> rs =
         p.layoutHints(hints_, kDesignW - kMargin, false, kFooterY, kHintH, kHintGlyph, kHintGap, FontRole::Body);
@@ -600,6 +634,8 @@ void TitleScreen::activate(TitleRow r, const TitleState& st, TitleFrameOutput& o
             break;
         case TitleRow::NewGameCoop: // the party is hosted or joined on the campaign (the Multiplayer pages, Co-op
                                     // scope)
+            if (page_ == TitlePage::Main)
+                mainFocus_ = focus_;
             page_ = TitlePage::Multiplayer;
             mpScreen_.open(st.multiplayer, mp::MpScope::Coop);
             out.sound = UiSound::Confirm;
@@ -635,7 +671,9 @@ void TitleScreen::activate(TitleRow r, const TitleState& st, TitleFrameOutput& o
             } else { // the host opens the F1 overlay on its Mods page
                 page_ = TitlePage::Main;
                 focus_ = mainFocus_;
-                emit(TitleActionKind::OpenMods, 0);
+                // This is a host-only action. No guest child will send reactivate() when F1 closes.
+                out.actions.push_back({0, TitleActionKind::OpenMods, 0});
+                out.sound = UiSound::Confirm;
             }
             break;
         case TitleRow::Options:
@@ -677,6 +715,7 @@ void TitleScreen::activate(TitleRow r, const TitleState& st, TitleFrameOutput& o
             out.actions.push_back({0, TitleActionKind::ReportIssue});
             out.sound = UiSound::Confirm;
             break;
+        case TitleRow::Back:
         case TitleRow::Cancel:
             back(st, out);
             break;
@@ -702,7 +741,9 @@ void TitleScreen::back(const TitleState& st, TitleFrameOutput& out) {
         focus_ = mainFocus_;
         out.sound = UiSound::Back;
     } else if (page_ == TitlePage::Main && classic_) {
-        // Nothing to go back to: the native title is next.
+        out.actions.push_back({0, TitleActionKind::ReturnToOriginal});
+        suspendLeft_ = cfg_.suspendFrames;
+        out.sound = UiSound::Back;
     } else if (page_ == TitlePage::Main && offerGames_) {
         mainFocus_ = focus_;
         page_ = TitlePage::GameChoice;
@@ -713,7 +754,7 @@ void TitleScreen::back(const TitleState& st, TitleFrameOutput& out) {
 
 void TitleScreen::applyInput(const TitleState& st, const UiInput& in, TitleFrameOutput& out) {
     hover_ = {};
-    if (classic_ && page_ == TitlePage::Main)
+    if (classic_ && page_ == TitlePage::Main && st.originalEntry != OriginalEntry::PcMenu)
         return; // the pick was made: the native title takes over, nothing of ours is drawn or pressable
     if (in.pointerValid) {
         for (size_t i = targets_.size(); i-- > 0;)
@@ -841,6 +882,21 @@ TitleFrameOutput TitleScreen::frame(const TitleState& st, const UiInput& in, con
         return out;
     }
     classicGame_ = std::clamp(st.game, 0, gameCount(st) - 1);
+    if (classic_ && !gameAsked_ && st.originalEntry != OriginalEntry::None &&
+        st.originalEntry != OriginalEntry::Campaigns) {
+        // Enter a shortcut once. A live session may already have opened its lobby.
+        gameAsked_ = true;
+        if (page_ == TitlePage::Main && st.originalEntry != OriginalEntry::PcMenu) {
+            if (st.originalEntry == OriginalEntry::Coop && cfg_.showCoop)
+                activate(TitleRow::NewGameCoop, st, out);
+            else if (st.originalEntry == OriginalEntry::Multiplayer && cfg_.showMultiplayer)
+                activate(TitleRow::Multiplayer, st, out);
+            else {
+                back(st, out);
+                return out;
+            }
+        }
+    }
     if (!st.newMods.empty() && !modsAsked_ && page_ == TitlePage::Main && !loading_) {
         modsAsked_ = true; // first: enabling restarts the game, so the game card would be asked for nothing
         mainFocus_ = focus_;
@@ -899,6 +955,10 @@ TitleFrameOutput TitleScreen::frame(const TitleState& st, const UiInput& in, con
         // Back on the Multiplayer page: the main menu again with Multiplayer focused, drawn this frame.
         mpScreen_.close();
         page_ = TitlePage::Main;
+        if (classic_ && st.originalEntry != OriginalEntry::PcMenu) {
+            back(st, out);
+            return out;
+        }
         focus_ = mainFocus_;
         out.sound = UiSound::Back;
         buildTargets(st);
@@ -1069,15 +1129,73 @@ void TitleScreen::drawClassicGameChoice(const TitleState& st, DrawList& d) const
                th.textMuted, TextAlign::Center);
 }
 
-Rect TitleScreen::switchButtonRect(const Viewport& vp) {
-    return computeFrame(vp).map(design::title::switchButton());
+namespace {
+struct Shortcut {
+    OriginalEntry entry;
+    const char* label;
+    const char* key;
+    Prompt pad;
+    float width;
+};
+constexpr Shortcut kShortcuts[] = {
+    {OriginalEntry::Coop, "Co-op", "C", Prompt::PagePrev, 282},
+    {OriginalEntry::Multiplayer, "Multiplayer", "M", Prompt::PageNext, 376},
+    {OriginalEntry::Campaigns, "Switch Campaigns", "G", Prompt::Campaigns, 452},
+    {OriginalEntry::PcMenu, "PC Menu", "P", Prompt::Secondary, 326},
+};
+
+Rect shortcutDesign(const OriginalBar& bar, OriginalEntry entry, const LayoutFrame& lf) {
+    // The native column ends at 69% of the picture, the copyright starts at 89%. Anchor to the picture height
+    // even in 4:3, where the virtual 16:9 canvas is shorter than the title art.
+    float width = 0;
+    Rect r;
+    for (const Shortcut& s : kShortcuts) {
+        if ((s.entry == OriginalEntry::Campaigns && !bar.campaigns) || (s.entry == OriginalEntry::Coop && !bar.coop) ||
+            (s.entry == OriginalEntry::Multiplayer && !bar.multiplayer))
+            continue;
+        if (entry == s.entry)
+            r = {width, (lf.view.y + lf.view.h * (bar.pause ? 0.855f : 0.79f) - lf.oy) / lf.scale - 36, s.width, 72};
+        width += s.width + 10;
+    }
+    r.x += (kDesignW - width + 10) * 0.5f;
+    return r;
+}
+} // namespace
+
+Rect OriginalBar::buttonRect(OriginalEntry entry, const Viewport& vp) const {
+    const LayoutFrame lf = computeFrame(vp);
+    return lf.map(shortcutDesign(*this, entry, lf));
 }
 
-DrawList TitleScreen::drawSwitchButton(const Viewport& vp, bool hover, const ScreenConfig& cfg) {
+OriginalEntry OriginalBar::hitTest(float x, float y, const Viewport& vp) const {
+    for (const Shortcut& s : kShortcuts)
+        if (buttonRect(s.entry, vp).contains(x, y))
+            return s.entry;
+    return OriginalEntry::None;
+}
+
+DrawList OriginalBar::draw(const Viewport& vp, const ScreenConfig& cfg) const {
     DrawList d;
     const LayoutFrame lf = computeFrame(vp);
     const detail::Paint p(lf, cfg);
-    p.button(d, design::title::switchButton(), menuText("Switch Campaigns"), hover, hover, true);
+    for (const Shortcut& s : kShortcuts) {
+        const Rect r = shortcutDesign(*this, s.entry, lf);
+        if (r.empty())
+            continue;
+        const bool hot = hover == s.entry;
+        const Rect slot = p.plate(d, r, hot);
+        const float cap = gamepad ? 46.0f : 32.0f;
+        const Rect badge{slot.x, slot.cy() - cap * 0.5f, cap, cap};
+        if (gamepad) {
+            d.image(p.map(badge), {ImageKind::Prompt, static_cast<uint32_t>(s.pad)});
+        } else {
+            d.rect(p.map(badge), rgba(23, 13, 6, 238), p.px(4));
+            d.outline(p.map(badge), rgba(203, 151, 75), std::max(1.0f, p.px(1.5f)), p.px(4));
+            p.fittedText(d, badge, s.key, FontRole::Body, cfg.theme.heading, TextAlign::Center, 22);
+        }
+        p.fittedText(d, {badge.right() + 6, r.y, slot.right() - badge.right() - 6, r.h}, menuText(s.label),
+                     FontRole::Game, hot ? rgba(255, 239, 176) : rgba(255, 222, 140), TextAlign::Center, 30);
+    }
     return d;
 }
 
@@ -1086,11 +1204,11 @@ void TitleScreen::drawModsNotice(const TitleState& st, DrawList& d) const {
     const Theme& th = cfg_.screen.theme;
     const Rect c = design::title::modsCard();
     d.rect({lf_.view.x, lf_.view.y, lf_.view.w, lf_.view.h}, withAlpha(th.backdropEdge, 120));
-    d.panel(p.map(c), PanelStyle::Main, th.panelRaised);
+    d.panel(p.map(c), classic_ ? PanelStyle::OriginalWindow : PanelStyle::Main, th.panelRaised);
     constexpr float pad = 44;
     p.fittedText(d, {c.x + pad, c.y + 28, c.w - 2 * pad, 52},
                  st.newMods.size() == 1 ? menuText("New mod pack found") : menuText("New mod packs found"),
-                 FontRole::Title, th.heading);
+                 classic_ ? FontRole::Game : FontRole::Title, th.heading);
     p.rule(d, c.x + pad, c.y + 92, c.w - 2 * pad);
     std::string names;
     for (const std::string& n : st.newMods)
@@ -1132,7 +1250,9 @@ void TitleScreen::draw(const TitleState& st, DrawList& d) const {
     // drawGameCard paints black; the classic game choice paints the focused game's own background.
     if (st.backdrop.kind != ImageKind::None && !(page_ == TitlePage::GameChoice && !st.classicGameChoice))
         d.image(view, st.backdrop);
-    if (st.classicGameChoice) { // the native title is the menu: only its game list is ours
+    if (classic_ && (page_ == TitlePage::GameChoice || st.originalEntry != OriginalEntry::PcMenu)) {
+        if (page_ == TitlePage::ModsNotice)
+            drawModsNotice(st, d);
         if (page_ == TitlePage::GameChoice) {
             drawClassicGameChoice(st, d);
             for (const Hint& h : hints_) {
@@ -1143,6 +1263,8 @@ void TitleScreen::draw(const TitleState& st, DrawList& d) const {
         }
         return;
     }
+    if (classic_)
+        d.rect(view, withAlpha(th.backdropEdge, 182));
     // No header band: the art carries the logo. A low gradient under the footer keeps the hints readable.
     Rect fb = lf_.band(960, 120);
     fb.h = std::max(fb.h, lf_.view.y + lf_.view.h - fb.y); // to the viewport bottom (letterboxed 4:3)
@@ -1158,8 +1280,14 @@ void TitleScreen::draw(const TitleState& st, DrawList& d) const {
     const bool card = isCard(page_);
     const std::vector<TitleRow> main = rowsOf(TitlePage::Main, st); // the main column, under the Quit card too
     const int n = static_cast<int>(main.size());
-    const Rect panel = design::title::menuPanel(n);
-    d.panel(p.map(panel), PanelStyle::Main, withAlpha(th.panel, 214));
+    const Rect panel = classic_ ? design::title::originalPanel(n) : design::title::menuPanel(n);
+    if (classic_) {
+        d.panel(p.map(panel), PanelStyle::OriginalWindow);
+        p.text(d, {panel.x + 42, panel.y + 36, panel.w - 84, 56}, menuText("PC Menu"), FontRole::Game, th.heading,
+               TextAlign::Center, 44);
+        p.rule(d, panel.x + 42, panel.y + 106, panel.w - 84);
+    } else
+        d.panel(p.map(panel), PanelStyle::Main, withAlpha(th.panel, 214));
     std::optional<TitleRow> focusedRow;
     for (int i = 0; i < n; ++i) {
         const TitleRow r = main[static_cast<size_t>(i)];
@@ -1176,7 +1304,7 @@ void TitleScreen::draw(const TitleState& st, DrawList& d) const {
             }
             saveDetail += menuTextOrSelf(st.continueLocation);
         }
-        p.button(d, rd, titleRowLabel(r), foc, hov, en, TextAlign::Center, saveDetail);
+        p.button(d, rd, titleRowLabel(r), foc, hov, en, TextAlign::Center, classic_ ? std::string() : saveDetail);
         if (foc)
             focusedRow = r;
     }
@@ -1199,7 +1327,7 @@ void TitleScreen::draw(const TitleState& st, DrawList& d) const {
         Rect updatePanel = kUpdatePanel;
         if (st.updateInstall != TitleUpdateInstall::Unavailable)
             updatePanel.h += kUpdateRowStep + 54;
-        d.panel(p.map(updatePanel), PanelStyle::Main, withAlpha(th.panel, 238));
+        d.panel(p.map(updatePanel), classic_ ? PanelStyle::OriginalWindow : PanelStyle::Main, withAlpha(th.panel, 238));
         const Rect title{kUpdateX, kUpdatePanel.y + 20, kUpdateInnerW, 46};
         p.fittedText(d, title, menuFormat("Update available ({0})", {st.updateVersion}), FontRole::Heading, th.heading,
                      TextAlign::Center);

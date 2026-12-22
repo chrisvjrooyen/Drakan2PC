@@ -482,14 +482,7 @@ Event makeEvent(int slot, uint8_t* rdram, R5900Context* c, Pending& p, bool afte
     if (!after) {
         if (slot == kSlotLevel) {
             p.path = r.str(getRegU32(c, 4));
-            p.level = stem(p.path);
-            std::function<std::string(const std::string&)> mapper;
-            {
-                std::lock_guard<std::mutex> l(g_vetoM);
-                mapper = g_levelMapper;
-            }
-            if (mapper)
-                p.level = mapper(p.level);
+            p.level = levelNameForPath(p.path);
             p.fromSave = getRegU32(c, 5) != 0;
         } else {
             p.path = r.str(getRegU32(c, slot == kSlotSave ? 6 : 5));
@@ -826,6 +819,15 @@ bool installed() {
 void setLevelNameMapper(std::function<std::string(const std::string&)> mapper) {
     std::lock_guard<std::mutex> l(g_vetoM);
     g_levelMapper = std::move(mapper);
+}
+
+std::string levelNameForPath(const std::string& path) {
+    std::function<std::string(const std::string&)> mapper;
+    {
+        std::lock_guard<std::mutex> l(g_vetoM);
+        mapper = g_levelMapper;
+    }
+    return mapper ? mapper(stem(path)) : stem(path);
 }
 
 void setLevelPathRewriter(std::function<std::string(const std::string&, bool)> rewriter) {

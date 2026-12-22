@@ -32,7 +32,8 @@ enum class Prompt : uint8_t {
     FilterPrev,
     FilterNext,
     Navigate, // up / down (move): drawn as arrow shapes, not font glyphs (Gelasio has no arrows)
-    Adjust    // left / right (change a value): arrow shapes
+    Adjust,   // left / right (change a value): arrow shapes
+    Campaigns // Switch Campaigns on the Original title (Select / View)
 };
 
 enum class TargetKind : uint8_t {
@@ -85,6 +86,7 @@ struct ScreenConfig {
     float mapImageH = 0;
     float mapAspect = 0;        // on-screen width / height of the drawn map (the native page's pixels are not square)
     uint32_t toastFrames = 150; // how long a refusal message stays
+    bool original = false;      // use the F1 skin on PC-only pages in the Original menus
 };
 
 // Feedback sounds the host plays through the game's own UI sound path (native actions make their own sounds; a host
