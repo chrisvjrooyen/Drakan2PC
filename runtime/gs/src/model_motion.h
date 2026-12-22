@@ -95,7 +95,7 @@ public:
             const auto& now = scene.meshes[i.mesh];
             const auto& before = leftOut ? now : previous_->meshes[p2->second->mesh];
             if (!now || !before || !now->topology || now->topology != before->topology ||
-                now->nativeId != before->nativeId || now->triangles.size() != before->triangles.size()) {
+                now->nativeId != before->nativeId || now->triangleCount() != before->triangleCount()) {
                 ++out.rejected;
                 continue;
             }
@@ -103,15 +103,14 @@ public:
             if (now->identity == before->identity &&
                 std::memcmp(i.transform, p2->second->transform, sizeof(i.transform)) == 0)
                 continue;
-            if (out.vertices.size() + now->triangles.size() * 3 > 1500000) {
+            if (out.vertices.size() + now->triangleCount() * 3 > 1500000) {
                 ++out.rejected;
                 continue;
             }
             const auto start = out.vertices.size();
             bool finite = true;
-            for (size_t n = 0; n < now->triangles.size(); ++n) {
-                const auto& a = now->triangles[n];
-                const auto& b = before->triangles[n];
+            for (size_t n = 0, count = now->triangleCount(); n < count; ++n) {
+                const auto& a = now->surface(n);
                 uint32_t alphaTexture = ~0u;
                 if (a.material < scene.textures.size()) {
                     const auto& tex = scene.textures[a.material];
@@ -125,15 +124,16 @@ public:
                         alphaTexture = a.material;
                 }
                 for (unsigned v = 0; v < 3; ++v) {
+                    const float* const at = now->position(n, v);
+                    const float* const was = before->position(n, v);
                     nr::guides::ModelMotionVertex dst;
                     dst.alphaTexture = alphaTexture;
                     for (unsigned r = 0; r < 3; ++r) {
                         const auto* t = i.transform;
                         const auto* old = p2->second->transform;
-                        dst.current[r] = t[r * 4] * a.position[v][0] + t[r * 4 + 1] * a.position[v][1] +
-                                         t[r * 4 + 2] * a.position[v][2] + t[r * 4 + 3];
-                        dst.previous[r] = old[r * 4] * b.position[v][0] + old[r * 4 + 1] * b.position[v][1] +
-                                          old[r * 4 + 2] * b.position[v][2] + old[r * 4 + 3];
+                        dst.current[r] = t[r * 4] * at[0] + t[r * 4 + 1] * at[1] + t[r * 4 + 2] * at[2] + t[r * 4 + 3];
+                        dst.previous[r] =
+                            old[r * 4] * was[0] + old[r * 4 + 1] * was[1] + old[r * 4 + 2] * was[2] + old[r * 4 + 3];
                         finite &= std::isfinite(dst.current[r]) && std::isfinite(dst.previous[r]);
                     }
                     dst.uv[0] = a.uv[v][0];

@@ -190,6 +190,14 @@ RuntimeFlags parse() {
         f.motionPrepareFast = v[0] != '0';
     if (const char* v = env("GSR_MOTION_PREPARE_VERIFY"))
         f.motionPrepareVerify = v[0] == '1';
+    if (const char* v = env("GSR_MOTION_LAZY"))
+        f.motionLazy = v[0] != '0';
+    if (const char* v = env("GSR_MODEL_MOTION_WORKER"))
+        f.modelMotionWorker = v[0] != '0';
+    if (const char* v = env("GSR_MODEL_MOTION_GPU"))
+        f.modelMotionGpu = v[0] != '0';
+    if (const char* v = env("GSR_MODEL_MOTION_RIMS"))
+        f.modelMotionRims = v[0] != '0';
     if (const char* v = env("GSR_MOTION_TRACK_FUSED"))
         f.motionTrackFused = v[0] != '0';
     if (const char* v = env("GSR_TERRAIN_STRENGTH"))
@@ -365,6 +373,24 @@ bool dlssCanyonToggledOff() {
     long long seen = logged.load(std::memory_order_relaxed);
     if (seen != phase && logged.compare_exchange_strong(seen, phase))
         std::fprintf(stderr, "[dlss-canyon] now %s at %lld us\n", phase % 2 ? "old" : "new",
+                     (long long)std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
+    return phase % 2 == 1;
+}
+
+bool dlssCpuToggledOff() {
+    static const double period = [] {
+        const char* v = env("GSR_DLSS_CPU_TOGGLE");
+        return v ? std::max(0.0, std::atof(v)) : 0.0;
+    }();
+    if (period <= 0)
+        return false;
+    static const auto start = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    const long long phase = (long long)(std::chrono::duration<double>(now - start).count() / period);
+    static std::atomic<long long> logged{-1};
+    long long seen = logged.load(std::memory_order_relaxed);
+    if (seen != phase && logged.compare_exchange_strong(seen, phase))
+        std::fprintf(stderr, "[dlss-cpu] now %s at %lld us\n", phase % 2 ? "old" : "new",
                      (long long)std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
     return phase % 2 == 1;
 }

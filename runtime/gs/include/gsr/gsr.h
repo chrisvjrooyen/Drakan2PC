@@ -548,6 +548,10 @@ bool dlssPathToggledOff();
 // GSR_DLSS_CANYON_TOGGLE=<s> (test only): the same for the changes of 17 November 2026 (the renderer's fused motion
 // tracking, the EE's posed-character capture in one pass); logs "[dlss-canyon] now old|new at <us>".
 bool dlssCanyonToggledOff();
+// The same for the CPU cost of the temporal upscaler, December 2026 (GSR_DLSS_CPU_TOGGLE=<s>, "[dlss-cpu] now old|new"
+// lines): object motion from the model snapshots, the motion target made on demand, the model motion prepared off the
+// GS worker (docs/journal/2026-12-22/dlss-cpu.md).
+bool dlssCpuToggledOff();
 // GSR_DLSS_GPU_TOGGLE=<s> (test only): the same for the GPU pass changes of 22 December 2026 (the composition's water
 // map, the ray work under an upscaler, the upscaler's target passes); logs "[dlss-gpu] now old|new at <us>".
 bool dlssGpuToggledOff();

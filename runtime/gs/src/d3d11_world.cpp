@@ -285,9 +285,45 @@ TemporalPipeline::Geom D3D11Backend::Impl::worldGeometry(uint32_t fw, uint32_t f
     return tp->geometry(fw, fh, scale, upMode, presentView());
 }
 
+// The first draw of a world that asks for object motion: the switches a world is drawn with and the empty map of where
+// valid entries lie. The target itself is made and cleared by ensureMotionTarget, with GSR_MOTION_LAZY (default on)
+// only once a draw writes to it: a world without tracked draws has none, and the guides then use the camera motion
+// throughout, as they did for a target of invalid entries.
+void D3D11Backend::Impl::beginMotionWorld(RT& rt) {
+    if (rt.motionWorldEpoch == motionEpoch)
+        return;
+    rt.motionWorldEpoch = motionEpoch;
+    // GSR_VELOCITY_SKIP_TOGGLE=<s> (test): the skip switches at a world's start every s seconds, beginning with the
+    // configured state, so both are measured in one run under the same load.
+    if (const double period = runtimeFlags().velocitySkipToggle; period > 0) {
+        static const bool configured = velocitySkip;
+        static const auto start = std::chrono::steady_clock::now();
+        const auto now = std::chrono::steady_clock::now();
+        const auto phase = (long long)(std::chrono::duration<double>(now - start).count() / period);
+        const bool on = (phase % 2 == 0) == configured;
+        if (on != velocitySkip || phase == 0) {
+            static long long logged = -1;
+            if (phase != logged) {
+                logged = phase;
+                std::fprintf(
+                    stderr, "[velocity-skip] now %s at %lld us\n", on ? "on" : "off",
+                    (long long)std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
+            }
+        }
+        velocitySkip = on;
+    }
+    motionPrepareFast = runtimeFlags().motionPrepareFast && !dlssPathToggledOff();
+    motionTrackFused = motionPrepareFast && runtimeFlags().motionTrackFused && !dlssCanyonToggledOff();
+    motionHistory.setFast(motionPrepareFast);
+    motionHistory.setVerify(runtimeFlags().motionPrepareVerify);
+    motionLazy = runtimeFlags().motionLazy && !dlssCpuToggledOff();
+    rt.motionCoverage.reset(rt.w * scale, rt.h * scale);
+}
+
 bool D3D11Backend::Impl::ensureMotionTarget(RT& rt) {
     if (gone())
         return false;
+    beginMotionWorld(rt);
     D3D11_TEXTURE2D_DESC desc{};
     if (rt.motionTex)
         rt.motionTex->GetDesc(&desc);
@@ -319,30 +355,6 @@ bool D3D11Backend::Impl::ensureMotionTarget(RT& rt) {
         }
     }
     if (rt.motionEpoch != motionEpoch) {
-        // GSR_VELOCITY_SKIP_TOGGLE=<s> (test): the skip switches at a world's start every s seconds, beginning with the
-        // configured state, so both are measured in one run under the same load.
-        if (const double period = runtimeFlags().velocitySkipToggle; period > 0) {
-            static const bool configured = velocitySkip;
-            static const auto start = std::chrono::steady_clock::now();
-            const auto now = std::chrono::steady_clock::now();
-            const auto phase = (long long)(std::chrono::duration<double>(now - start).count() / period);
-            const bool on = (phase % 2 == 0) == configured;
-            if (on != velocitySkip || phase == 0) {
-                static long long logged = -1;
-                if (phase != logged) {
-                    logged = phase;
-                    std::fprintf(
-                        stderr, "[velocity-skip] now %s at %lld us\n", on ? "on" : "off",
-                        (long long)std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch())
-                            .count());
-                }
-            }
-            velocitySkip = on;
-        }
-        motionPrepareFast = runtimeFlags().motionPrepareFast && !dlssPathToggledOff();
-        motionTrackFused = motionPrepareFast && runtimeFlags().motionTrackFused && !dlssCanyonToggledOff();
-        motionHistory.setFast(motionPrepareFast);
-        motionHistory.setVerify(runtimeFlags().motionPrepareVerify);
         clearMotionTarget(rt);
         rt.motionEpoch = motionEpoch;
     }
@@ -371,7 +383,8 @@ bool D3D11Backend::Impl::prepareObjectMotion(RT& rt, const GsDrawState& s, const
     const bool active = motionWorldOpen && (neuralEnabled || upMode || frameGenGuides()) && rt.neuralState == 1;
     if (!active || gone())
         return false;
-    if (!ensureMotionTarget(rt))
+    beginMotionWorld(rt);
+    if ((!motionLazy || velocitySkipVerify) && !ensureMotionTarget(rt))
         return false;
     auto invalidateMotion = [&]() {
         clearMotionTarget(rt);
@@ -512,22 +525,36 @@ bool D3D11Backend::Impl::prepareObjectMotion(RT& rt, const GsDrawState& s, const
                     break;
                 }
         }
-        const int32_t margin = (int32_t)std::ceil(2.0f * std::max(sx, sy)) + 2;
-        const motion_coverage::Rect box = motion_coverage::bounds(
-            vertices, count, sx, sy, margin, rt.motionCoverage.width(), rt.motionCoverage.height());
-        if (!engineWorldOpen) {
-            if (mayBeValid) // outside the engine's world positions may still move: no box is trusted
-                rt.motionCoverage.markAll();
-        } else if (mayBeValid)
-            rt.motionCoverage.mark(box);
-        else if (runtimeFlags().velocitySkipIgnoreGrid || !rt.motionCoverage.touches(box)) {
+        // While no valid entry lies anywhere in this world's target, a draw without one is left out whatever its box.
+        if (motionLazy && !mayBeValid && engineWorldOpen && !rt.motionCoverage.any()) {
             ++velocityPassesLeftOut;
             if (!rt.motionShadowRtv)
                 return false;
             velocityLeftOut = true; // verify: drawn into the shadow target only
+        } else {
+            const int32_t margin = (int32_t)std::ceil(2.0f * std::max(sx, sy)) + 2;
+            const motion_coverage::Rect box = motion_coverage::bounds(
+                vertices, count, sx, sy, margin, rt.motionCoverage.width(), rt.motionCoverage.height());
+            const bool leaveOut = engineWorldOpen && !mayBeValid &&
+                                  (runtimeFlags().velocitySkipIgnoreGrid || !rt.motionCoverage.touches(box));
+            // The first pass of the world makes and clears the target, which empties the map: before the mark below.
+            if (!leaveOut && !ensureMotionTarget(rt))
+                return false;
+            if (!engineWorldOpen) {
+                if (mayBeValid) // outside the engine's world positions may still move: no box is trusted
+                    rt.motionCoverage.markAll();
+            } else if (mayBeValid)
+                rt.motionCoverage.mark(box);
+            else if (leaveOut) {
+                ++velocityPassesLeftOut;
+                if (!rt.motionShadowRtv)
+                    return false;
+                velocityLeftOut = true; // verify: drawn into the shadow target only
+            }
         }
         velocityPassesDrawn += !velocityLeftOut;
-    }
+    } else if (!ensureMotionTarget(rt))
+        return false;
     const uint32_t bytes = count * sizeof(motion::Previous);
     // Ring buffer like the draw vertex buffer: a DISCARD per draw blocked Map once the GPU ran a frame behind.
     if (!motionVb || bytes > motionVbCapacity / 4) {
@@ -1010,7 +1037,8 @@ void D3D11Backend::Impl::prepareModelGuides(const nr::guides::FrameConstants& co
     CpuProfile::Scope stage(cpuProfile, CpuProfile::ModelGuides);
     {
         CpuProfile::Scope prepareStage(cpuProfile, CpuProfile::ModelPrepare);
-        auto& pending = pendingModels; // complete: the builder was drained above
+        modelWorker.finish();
+        auto& pending = pendingModels; // complete: the builder was drained above, its own worker here
         if (pending.ready && pending.scene == nativeModels && pending.previous == modelMotion.previous()) {
             std::swap(modelFrame, pending.frame);
             if (constants.reset) { // what prepare(reset = true) returns
@@ -1023,6 +1051,8 @@ void D3D11Backend::Impl::prepareModelGuides(const nr::guides::FrameConstants& co
         pending.ready = false;
     }
     const auto& models = modelFrame;
+    neuralGuides->projectModelsOnGpu(runtimeFlags().modelMotionGpu && !dlssCpuToggledOff());
+    neuralGuides->modelMotionRims(runtimeFlags().modelMotionRims && !dlssCpuToggledOff());
     if (!neuralGuides->modelMotion(models.vertices, models.textures)) {
         std::fprintf(stderr, "[native-model-motion] fallback: %s\n", neuralGuides->status().c_str());
         success = false;
