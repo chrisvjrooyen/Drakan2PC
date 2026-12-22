@@ -410,7 +410,12 @@ shading of a steeper fold turns into a thin line along the polygon edge, so occl
 fifth of the capped screen radius, about 5,700 to 14,300 units away (issue #55,
 `docs/journal/2026-12-18/issue54-55-foam-and-folds.md`). SSAO averages nearby depth samples.
 HBAO follows the highest
-occluding horizon in each sampled direction. The setting takes effect live and stores `[video] ambient_occlusion =
+occluding horizon in each sampled direction. Both draw in two passes. The first writes the raw occlusion to its own
+target, with the 8 directions turned and the distances shifted by a 4 x 4 pixel pattern. The second averages exactly one
+pattern over the pixels of the same surface and darkens the world with the result. With one fixed set of sample offsets
+for every pixel, each silhouette edge was stamped onto the surface behind it once per sample, as stripes hanging in the
+air beside figures and shelves (issues #46 and #55, `docs/journal/2026-12-23/issue8-46-sky-ramp-ao-stripes.md`). The
+setting takes effect live and stores `[video] ambient_occlusion =
 off | ssao | hbao` in `drakan.ini`. Ray-traced shadows already include ambient occlusion. Enabling both effects can
 darken the same contacts twice. [HBAO reference](https://developer.download.nvidia.com/presentations/2008/SIGGRAPH/HBAO_SIG08b.pdf)
 

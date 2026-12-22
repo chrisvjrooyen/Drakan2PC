@@ -602,28 +602,50 @@ void D3D11Backend::Impl::drawAmbientOcclusion(RT& rt) {
         return;
     if (!ambientOcclusionTried) {
         ambientOcclusionTried = true;
-        ComPtr<ID3DBlob> bytecode, error;
         const auto& source = ambient_occlusion::hlsl;
-        if (SUCCEEDED(shader_compile::compile(source, sizeof(source) - 1, "ambient_occlusion", nullptr, "main",
-                                              "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, &bytecode, &error))) {
-            dev->CreatePixelShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), nullptr,
-                                   &psAmbientOcclusion);
-        }
-        if (!psAmbientOcclusion)
-            std::fprintf(stderr, "[ambient-occlusion] D3D11 shader unavailable: %s\n",
-                         error ? static_cast<const char*>(error->GetBufferPointer()) : "could not create pixel shader");
+        auto create = [&](const char* entry, ComPtr<ID3D11PixelShader>& shader) {
+            ComPtr<ID3DBlob> bytecode, error;
+            if (SUCCEEDED(shader_compile::compile(source, sizeof(source) - 1, "ambient_occlusion", nullptr, entry,
+                                                  "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, &bytecode, &error)))
+                dev->CreatePixelShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), nullptr, &shader);
+            if (!shader)
+                std::fprintf(stderr, "[ambient-occlusion] D3D11 shader '%s' unavailable: %s\n", entry,
+                             error ? static_cast<const char*>(error->GetBufferPointer())
+                                   : "could not create pixel shader");
+        };
+        create("main", psAmbientOcclusion);
+        create("resolve", psAmbientOcclusionResolve);
     }
-    if (!psAmbientOcclusion)
+    if (!psAmbientOcclusion || !psAmbientOcclusionResolve)
         return;
+    D3D11_TEXTURE2D_DESC td{};
+    if (ambientOcclusionTex)
+        ambientOcclusionTex->GetDesc(&td);
+    if (td.Width != w || td.Height != h) {
+        ambientOcclusionTex.Reset();
+        ambientOcclusionRtv.Reset();
+        ambientOcclusionSrv.Reset();
+        td = {};
+        td.Width = w;
+        td.Height = h;
+        td.MipLevels = td.ArraySize = td.SampleDesc.Count = 1;
+        td.Format = DXGI_FORMAT_R8G8_UNORM;
+        td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(dev->CreateTexture2D(&td, nullptr, &ambientOcclusionTex)) ||
+            FAILED(dev->CreateRenderTargetView(ambientOcclusionTex.Get(), nullptr, &ambientOcclusionRtv)) ||
+            FAILED(dev->CreateShaderResourceView(ambientOcclusionTex.Get(), nullptr, &ambientOcclusionSrv))) {
+            ambientOcclusionTex.Reset(); // tried again with the next world
+            return;
+        }
+    }
     D3D11_MAPPED_SUBRESOURCE mapped{};
     if (FAILED(map(cbPresent.Get(), D3D11_MAP_WRITE_DISCARD, mapped, "ambient occlusion constants")))
         return;
     std::memcpy(mapped.pData, &k, sizeof(k));
     ctx->Unmap(cbPresent.Get(), 0);
-    ctx->OMSetRenderTargets(1, rt.rtv.GetAddressOf(), nullptr);
+    ctx->OMSetRenderTargets(1, ambientOcclusionRtv.GetAddressOf(), nullptr);
     ctx->OMSetDepthStencilState(nullptr, 0);
-    ctx->OMSetBlendState(getBlendState(true, D3D11_BLEND_OP_ADD, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, 0x7),
-                         nullptr, 0xffffffffu);
+    ctx->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
     const D3D11_VIEWPORT vp{0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1};
     const D3D11_RECT clip{0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
     ctx->RSSetViewports(1, &vp);
@@ -636,9 +658,15 @@ void D3D11Backend::Impl::drawAmbientOcclusion(RT& rt) {
     ctx->PSSetConstantBuffers(0, 1, cbPresent.GetAddressOf());
     ctx->PSSetShaderResources(0, 1, depth->srv.GetAddressOf());
     ctx->Draw(3, 0);
+    ctx->OMSetRenderTargets(1, rt.rtv.GetAddressOf(), nullptr);
+    ctx->OMSetBlendState(getBlendState(true, D3D11_BLEND_OP_ADD, D3D11_BLEND_ONE, D3D11_BLEND_INV_SRC_ALPHA, 0x7),
+                         nullptr, 0xffffffffu);
+    ctx->PSSetShader(psAmbientOcclusionResolve.Get(), nullptr, 0);
+    ctx->PSSetShaderResources(1, 1, ambientOcclusionSrv.GetAddressOf());
+    ctx->Draw(3, 0);
     ambient_occlusion::noteApplied(lastAppliedOcclusion, cfg.ambientOcclusion, k);
-    ID3D11ShaderResourceView* none = nullptr;
-    ctx->PSSetShaderResources(0, 1, &none);
+    ID3D11ShaderResourceView* none[2] = {};
+    ctx->PSSetShaderResources(0, 2, none);
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
     rt.dirty = true;
     ++rt.writes;

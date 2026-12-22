@@ -335,7 +335,8 @@ struct WgpuBackend::Impl {
     float taaPrevXY[2]{};
     uint32_t taaPrevSize[2]{};
     bool taaPrevValid = false, taaReset = true;
-    rhi::ProgramPtr progAmbientOcclusion;
+    rhi::ProgramPtr progAmbientOcclusion, progAmbientOcclusionResolve;
+    rhi::TexturePtr ambientOcclusionTex; // the unresolved occlusion, as large as the world
     bool ambientOcclusionTried = false;
     AmbientOcclusion lastAppliedOcclusion = AmbientOcclusion::Off;
     void drawAmbientOcclusion(RT& rt);
