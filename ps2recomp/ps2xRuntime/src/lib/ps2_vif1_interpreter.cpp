@@ -368,6 +368,8 @@ void PS2Memory::processVIF1Data(const uint8_t* data, uint32_t sizeBytes, uint32_
         return;
 
     uint32_t pos = 0;
+    // Whether this job carries object scopes (only with an upscaler or neural rendering); the same for all of it.
+    const bool objectMotion = drakan_object_motion::tracking();
 
     while (pos + 4 <= sizeBytes) {
         if (m_vif1PendingPath2ImageQwc != 0u) {
@@ -398,10 +400,12 @@ void PS2Memory::processVIF1Data(const uint8_t* data, uint32_t sizeBytes, uint32_
         memcpy(&cmd, data + pos, 4);
         if (vu1batch::captureActive)
             vu1batch::command(this, cmd, pos + offsetBase);
-        if (drakan_object_motion::boundary(pos + offsetBase) &&
-            (!vu1batch::captureActive || !vu1batch::captureDrain(this)) && m_gifArbiter && !m_gifArbiter->empty())
-            m_gifArbiter->drain();
-        drakan_object_motion::command(pos + offsetBase);
+        if (objectMotion) {
+            if (drakan_object_motion::boundary(pos + offsetBase) &&
+                (!vu1batch::captureActive || !vu1batch::captureDrain(this)) && m_gifArbiter && !m_gifArbiter->empty())
+                m_gifArbiter->drain();
+            drakan_object_motion::command(pos + offsetBase);
+        }
         vifRegTrace(pos, cmd);
         pos += 4;
 
@@ -456,7 +460,7 @@ void PS2Memory::processVIF1Data(const uint8_t* data, uint32_t sizeBytes, uint32_
         } else if (opcode == VIF_FLUSHE || opcode == VIF_FLUSH || opcode == VIF_FLUSHA) {
             continue;
         } else if (opcode == VIF_MSCAL || opcode == VIF_MSCALF) {
-            if (drakan_object_motion::tracking()) {
+            if (objectMotion) {
                 uint32_t motionFlags = 0;
                 std::memcpy(&motionFlags, getVU1Data() + 7u * 16u, 4);
                 if (vu1batch::captureActive)
@@ -484,7 +488,7 @@ void PS2Memory::processVIF1Data(const uint8_t* data, uint32_t sizeBytes, uint32_
                 m_vu1MscalCallback(startPC, runTop, runItop);
             continue;
         } else if (opcode == VIF_MSCNT) {
-            if (drakan_object_motion::tracking()) {
+            if (objectMotion) {
                 uint32_t motionFlags = 0;
                 std::memcpy(&motionFlags, getVU1Data() + 7u * 16u, 4);
                 if (vu1batch::captureActive)
