@@ -10,9 +10,9 @@ and the previous one can be shown first.
 live, all off by default. A generator chosen by name is never replaced by the other one; the status row says why it does
 not run. FSR makes one image per frame, so 3x and 4x run as 2x there.
 
-**DLSS is not offered at the moment** (`kDlssUse` in `framegen_policy.h`, reason below): the settings show off and 2x
-with FSR, `auto` takes FSR and Streamline is not even loaded. `GSR_FRAMEGEN_DLSS=1` brings the DLSS choice, 3x, 4x and
-the Reflex row back for tests.
+**DLSS runs only with vsync on, and only as 2x** (`dlssTerms` in `framegen_policy.h`, reason below). With vsync off
+`auto` takes FSR and does not even load Streamline, and `dlss` by name gives "NVIDIA DLSS needs VSync". The menu shows
+off and 2x; 3x and 4x in `drakan.ini` run as 2x. `GSR_FRAMEGEN_DLSS=1` lifts both limits for tests.
 
 ## How it works
 
@@ -86,12 +86,12 @@ A restart of the game is needed to switch it on again: Streamline can be started
 device only when nothing else (the ray tracing) still holds the lost one.
 `gsr_framegen_scene <generator> 2 30 2 --driven=2 --lose=<microseconds>` removes the device from a second thread.
 
-12 runs, FSR and DLSS with 6 moments each, each in a process of its own: no crash and no hang, a reason every time, and
-Direct3D 11 took the window back. 11 of them noticed the loss within 0.32 s; one FSR run needed 1.6 s, and the picture
-stands still for that long. In the game (1920x1080, 30 frames/s, the FSR upscaler's test switch
-`GSR_TEST_FSR_DEVICE_LOSS`) frame generation went off, the Direct3D 11 swap chain was back 70 to 76 ms later and the game
-played on to its normal end, without modern water and ray shadows. An exception on one of the threads of AMD's own swap
-chain could still end the game; none of these runs had one.
+12 runs, FSR and DLSS with 6 moments each, each in a process of its own: no crash and no hang, a reason every time,
+and Direct3D 11 took the window back. 11 of them noticed the loss within 0.32 s; one FSR run needed 1.6 s, and the
+picture stands still for that long. In the game (1920x1080, 30 frames/s, the FSR upscaler's test switch
+`GSR_TEST_FSR_DEVICE_LOSS`; three runs, one of them at 3840x2160) frame generation went off, the Direct3D 11 swap
+chain was back 70 to 84 ms later and the game played on to its normal end, without modern water and ray shadows. An
+exception on one of the threads of AMD's own swap chain could still end the game; none of these runs had one.
 
 ## Results on a GeForce RTX 5080 (driver 617.14), screen 1920x1080 at 60 Hz
 
@@ -113,25 +113,35 @@ wider margin after 0.25 and 0.5 s.
 **Settings menu and alt-tab**: with the settings menu open the world goes on and images are generated. With another
 window in front FSR goes on; DLSS pauses and comes back when the game has the focus again.
 
-### DLSS: presented, but not seen
+### DLSS: seen with vsync, not seen without
 
-Measured on a 1920x1080 screen at 60 Hz on the RTX 5080, vsync off, game limited to 30, 2x, the game in front:
+RTX 5080, 60 Hz, game limited to 30, 2x, borderless, the game in front. "Counted as shown" is the swap chain's own
+`GetFrameStatistics`, the recording is desktop duplication at 120 samples a second while the camera turns.
 
-| | presents/s | counted as shown/s | different images/s in the recording | step per image |
-| --- | --- | --- | --- | --- |
-| FSR 2x | 60 | 50 to 60 | 59.9 | half |
-| DLSS 2x, upscaling off, generated images only | 60 | 30 | 30 | whole |
-| DLSS 2x, DLSS upscaling on quality | 60 | 30 | 30 | whole |
+| | screen | presents/s | counted as shown/s | different images/s | step per image |
+| --- | --- | --- | --- | --- | --- |
+| vsync off, FSR | 1920x1080 | 60 | 50 to 60 | 59.9 | half |
+| vsync off, DLSS, upscaling off | 1920x1080 | 60 | 30 | 30 | whole |
+| vsync off, DLSS, DLSS upscaling on quality | 1920x1080 | 60 | 30 | 30 | whole |
+| **vsync on, FSR** | 3840x2160 | 60 | 60 | 59.8 | half |
+| **vsync on, DLSS** | 3840x2160 | 60 | 60 | 60.4 | half |
 
-"Counted as shown" is the swap chain's own `GetFrameStatistics`, the recording is desktop duplication at 120 samples a
-second. Streamline reports 60 presented images. The missing ones are not copies of their neighbour: Windows sees two
-presents within one refresh and shows one of them. The same happens in the small test scene.
+With vsync every image waits for a refresh of its own, and Windows sees all of them; sharper real images and softer
+generated ones take turns without a gap (1.4 s of turning camera for DLSS, 3.1 s for FSR). One run each. The recorded
+part of the screen (1920x1080 of 3840x2160) has no HUD in it, so the HUD in DLSS's own images is not checked yet.
 
-What this does not say is whether a player sees them. NVIDIA's guide (`ProgrammingGuideDLSS_G.md`) warns that other
-tools may not account for the "hardware-level presentation delay used by DLSS-G", and Streamline's log says that this
-delay is in use (`setFlipConfig: Achieved 'good' FC feedback state`). Both methods sit in front of that stage. A person
-has to judge DLSS without vsync by eye: `GSR_FRAMEGEN_DLSS=1`, `frame_generator = dlss`, a frame limit of 30, then turn
-the camera slowly and compare with FSR. If 2x looks as smooth as FSR's, the images arrive.
+Without vsync the missing images are not copies of their neighbour: Windows sees two presents within one refresh and
+shows one of them. The same happens in the small test scene. What this does not say is whether a player sees them.
+NVIDIA's guide (`ProgrammingGuideDLSS_G.md`) warns that other tools may not account for the "hardware-level presentation
+delay used by DLSS-G", and Streamline's log says that this delay is in use (`setFlipConfig: Achieved 'good' FC feedback
+state`). Both methods sit in front of that stage. A person has to judge it by eye: `GSR_FRAMEGEN_DLSS=1`,
+`frame_generator = dlss`, vsync off, a frame limit of 30, then turn the camera slowly and compare with FSR. If it looks
+as smooth as FSR, the images arrive.
+
+More than 2x was not tried with vsync. On a 60 Hz screen 4x would hold the game at 15 frames/s. A driver setting that
+forces vsync off beats the game's own; the game does not notice, and DLSS then runs as in the rows without vsync.
+
+PC latency with DLSS and vsync at 30 frames/s was 29 to 70 ms (Reflex' own number, FSR has none).
 
 ## Things that cost time to find
 
@@ -147,17 +157,22 @@ the camera slowly and compare with FSR. If 2x looks as smooth as FSR's, the imag
 
 `docs/guides/settings.md`, Video page:
 
-> **Frame generation** (off, 2x): AMD FSR adds an image between every two frames of the game, so movement looks smoother.
-> The game itself does not run faster and does not react sooner. It only helps while your screen can show more frames per
-> second than the game makes, and pauses by itself otherwise. Runs on any recent graphics card.
-> No extra images are made in menus, movies and loading screens.
+> **Frame generation** (off, 2x): the graphics card adds an image between every two frames of the game, so movement looks
+> smoother. The game itself does not run faster and does not react sooner. It only helps while your screen can show more
+> frames per second than the game makes, and pauses by itself otherwise. With VSync the game itself then runs at no more
+> than half of your screen's refresh rate.
+> **Frame generator**: Automatic, NVIDIA DLSS or AMD FSR. DLSS needs a GeForce RTX 40 or 50 card, VSync and Windows'
+> "Hardware-accelerated GPU scheduling". FSR runs on any recent card. Automatic takes DLSS where it can run, else FSR.
+> **NVIDIA Reflex**: keeps the delay between your input and the picture short while DLSS makes images. DLSS cannot run
+> without it, so Off acts as On.
+> No extra images are made in menus, movies and loading screens, and with DLSS while another window is in front.
 
 `docs/reference/env-flags.md`:
 
 | Variable | Setting | Default |
 | --- | --- | --- |
 | `DRAKAN_FRAME_GENERATION` | `[video] frame_generation`: off, 2x, 3x, 4x | off |
-| `DRAKAN_FRAME_GENERATOR` | `[video] frame_generator`: auto (FSR), fsr, dlss (only with `GSR_FRAMEGEN_DLSS=1`) | auto |
+| `DRAKAN_FRAME_GENERATOR` | `[video] frame_generator`: auto, dlss (needs vsync), fsr | auto |
 | `DRAKAN_REFLEX` | `[video] reflex`: off, on, boost | off |
 | `DRAKAN_STREAMLINE_DIR` | folder with NVIDIA's signed Streamline files | the game's folder, then `streamline` in it |
 | `GSR_FRAMEGEN_LOG` | 1: a line every 2 s with game and generated images per second and why images were left out; 2: all of Streamline's log | off |
@@ -165,7 +180,7 @@ the camera slowly and compare with FSR. If 2x looks as smooth as FSR's, the imag
 | `GSR_FRAMEGEN_ALWAYS` | generate also when the game alone fills the screen (test) | off |
 | `GSR_FRAMEGEN_FSR_PACING` | "margin ms,variance factor,hybrid spin,wait" for FSR; `0.1,0.1,0,0` is AMD's own (test) | automatic margin |
 | `GSR_FRAME_TIMES` | a file that gets one line per game frame: milliseconds, generated images so far (test) | off |
-| `GSR_FRAMEGEN_DLSS` | 1: DLSS may make images whatever was proven about it, and is in the settings (test) | off |
+| `GSR_FRAMEGEN_DLSS` | 1: DLSS also without vsync and above 2x (test) | off |
 | `GSR_FRAMEGEN_DISPLAY` | 1: a log line with the images per second that Windows counts as shown, the presents and those never shown (test) | off |
 | `GSR_FRAMEGEN_IDLE` | the Direct3D 12 presenter runs and nothing is generated (its own cost) | off |
 
@@ -174,11 +189,11 @@ section of 19 October is out of date):
 
 > ## Frame generation
 >
-> - `[video] frame_generation = off | 2x | 3x | 4x`, Direct3D 11 renderer only, off by default, live. Images are added
+> - `[video] frame_generation = off | 2x | 3x | 4x` (3x and 4x run as 2x), Direct3D 11 renderer only, off by default, live. Images are added
 >   between the frames of the game. They raise smoothness, not the speed of the game, and input is not faster.
 > - AMD FSR makes one image per frame (2x) on any Direct3D 12 GPU through AMD's signed DLLs; AMD's loader picks the
->   version, 3.1.6 on the RTX 5080. NVIDIA DLSS frame generation is built in but not offered (`kDlssUse`,
->   `framegen_policy.h`): it was never confirmed that its images reach the screen. `GSR_FRAMEGEN_DLSS=1` allows it.
+>   version, 3.1.6 on the RTX 5080. NVIDIA DLSS (GeForce RTX 40 and 50, through Streamline) runs
+>   only with vsync and as 2x, where a screen recording shows its images. `auto` takes DLSS where it can run, else FSR.
 > - Both need a Direct3D 12 swap chain. `present12.*` makes one only while a generator runs and presents from its own
 >   thread; the Direct3D 11 swap chain comes back when it stops. A window can have one of them at a time, and every
 >   queued ray pass must be submitted before the change (`finishRayPass`), or the driver can block for good.
