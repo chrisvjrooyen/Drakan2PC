@@ -137,6 +137,8 @@ BUILDER_FILES = {
             "extras.py",
             "fetch_dlss_sdk.py",
             "fetch_formats.py",
+            "fetch_fsr_sdk.py",
+            "fsr.lock.json",
             "generate_runtime_profile.py",
             "install_ootf_save_migrations.py",
             "install_private_mods.py",

@@ -131,6 +131,7 @@ RuntimeFlags parse() {
         f.gpuPassTiming = std::max(1, std::atoi(e));
     f.dlssLog = present("DRAKAN_DLSS_LOG");
     f.dlssDir = optString("DRAKAN_DLSS_DIR");
+    f.fsrDir = optString("DRAKAN_FSR_DIR");
     if (const char* e = env("DRAKAN_DLSS_DEBUG"))
         f.dlssDebugMode = iequals(e, "mv") ? 1u : 0u;
     f.dlssValidate = present("DRAKAN_DLSS_VALIDATE");

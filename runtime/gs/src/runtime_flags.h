@@ -111,6 +111,7 @@ struct RuntimeFlags {
     int gpuPassTiming = 0; // GSR_GPU_PASS_TIMING: 1 = GPU time per pass (gpu_pass_stats.h), 2 = also raw marks
     bool dlssLog = false;  // DRAKAN_DLSS_LOG: presence (backend tpLog and NGX log callback)
     std::optional<std::string> dlssDir;           // DRAKAN_DLSS_DIR: string; extra folder searched for nvngx_dlss.dll
+    std::optional<std::string> fsrDir;            // DRAKAN_FSR_DIR: string; extra folder searched for AMD's FSR DLLs
     std::optional<uint32_t> dlssDebugMode;        // DRAKAN_DLSS_DEBUG: "mv" (case-insensitive) = 1, any other value = 0
     bool dlssValidate = false;                    // DRAKAN_DLSS_VALIDATE: presence
     bool dlssPresentLog = false;                  // DRAKAN_DLSS_PRESENT_LOG: presence

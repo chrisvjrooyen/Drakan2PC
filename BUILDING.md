@@ -511,6 +511,12 @@ The ordinary build needs no NVIDIA SDK. Two things are optional and independent:
   guided `Build-Drakan.ps1` asks on PCs with an NVIDIA GPU, and the installer has an opt-in box. DLSS starts
   disabled in a fresh clone without the SDK.
 
+* **AMD FSR upscaling** (any Direct3D 12 GPU). Works the same way: `-AcceptAmdFsrLicense` accepts
+  [AMD's licence](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/license.md)
+  and downloads the pinned SDK files from AMD (`scripts/buildtool/fetch_fsr_sdk.py`) into `tools/fsr/ffx_sdk`, which later
+  builds pick up by themselves. `-FsrSdkDirectory` names another location, `-NoFsr` builds without it. The three signed
+  AMD DLLs are copied into the play folder next to AMD's notice.
+
 ### Tests
 
 ```powershell
