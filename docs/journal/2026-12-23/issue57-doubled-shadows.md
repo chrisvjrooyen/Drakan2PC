@@ -34,7 +34,15 @@ The same views with `ray_shadows = 0` and with `DRAKAN_NATIVE_CHARACTER_SHADOWS=
 So the ownership rule holds: in none of these views did a character cast both. The projected shadow appeared on terrain
 and not on stone models. The reporter's paved courtyard blends into the grass, so it is probably terrain as well.
 
-## Still open
+## Checked in the game
 
-The table above is from the old build. The fix is covered by `projectedShadowTest` on both renderers; the comparison in
-the game and the GPU cost of the extra taps are not measured yet.
+Build 56b07292, Direct3D 11, 3840x2160, the reporter's settings from the earlier issues:
+
+- Dirt path at the Surdana start, same view before and after: the copied outlines are gone and the shadow is as dark.
+- Town paving (`place 451816 161119 500435 3.1416`), the reporter's kind of ground: copied outlines before, with ray
+  shadows on and off; none after. The two runs differ slightly in camera angle.
+- `GSR_GPU_PASS_TIMING=1` on an RTX 5080: the world pass takes 0.6 to 0.8 ms per frame before and 0.3 to 0.8 ms
+  after, so the cost of the extra taps is within the noise.
+
+Not checked: Arokh on paving, the reporter's own save (its download gives a 404), the character motion mod, and the
+whole game on WebGPU.
