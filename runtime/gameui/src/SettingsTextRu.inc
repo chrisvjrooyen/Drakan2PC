@@ -210,7 +210,7 @@ static const RussianText kSettingsRu[] = {
     {"FSR sharpness", "Резкость FSR"},
     {"Extra sharpening after upscaling, before the HUD (0 = none). Applies live.", "Дополнительная резкость после масштабирования, до интерфейса (0 = нет). Применяется сразу."},
     {"DLSS 5 neural rendering", "Нейрорендеринг DLSS 5"},
-    {"NVIDIA's neural model repaints light, skin and surface detail of the 3D scene before the HUD is drawn. It changes the look of the game and always lowers the frame rate. The first time it is switched on the game stands still for a few seconds. Needs a supported NVIDIA GPU.", "Нейромодель NVIDIA перерисовывает свет, кожу и детали поверхностей 3D-сцены до отрисовки интерфейса. Она меняет вид игры и всегда снижает частоту кадров. При первом включении игра замирает на несколько секунд. Нужна поддерживаемая видеокарта NVIDIA."},
+    {"NVIDIA's neural model repaints light, skin and surface detail of the 3D scene before the HUD is drawn. It changes the look of the game and always lowers the frame rate. Each time it is switched on the game stands still for a few seconds. Needs a supported NVIDIA GPU.", "Нейромодель NVIDIA перерисовывает свет, кожу и детали поверхностей 3D-сцены до отрисовки интерфейса. Она меняет вид игры и всегда снижает частоту кадров. При каждом включении игра замирает на несколько секунд. Нужна поддерживаемая видеокарта NVIDIA."},
     {"Runtime status", "Состояние среды"},
     {"DLAA", "DLAA"},
     {"Quality", "Качество"},
