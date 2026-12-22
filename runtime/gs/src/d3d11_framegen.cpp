@@ -100,7 +100,7 @@ void D3D11Backend::Impl::setFrameGeneration(const framegen::Request& wanted) {
 }
 
 // Loads the next library the setting needs to know about. Streamline takes seconds to start.
-static void loadNext(D3D11Backend::Impl& s, framegen::Host& f, bool dlssAllowed) {
+static void loadNext(D3D11Backend::Impl& s, framegen::Host& f) {
     if (f.loading.load(std::memory_order_acquire))
         return;
     if (f.loader.joinable())
@@ -110,8 +110,7 @@ static void loadNext(D3D11Backend::Impl& s, framegen::Host& f, bool dlssAllowed)
     DXGI_ADAPTER_DESC desc{};
     if (FAILED(s.dev.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&desc)))
         return;
-    const bool dlssNext = dlssAllowed && f.request.generator != framegen::Generator::Fsr && !f.dlss->support().known;
-    framegen::Library* library = dlssNext ? f.dlss.get() : f.fsr.get();
+    framegen::Library* library = framegen::wantsDlss(f.request) ? f.dlss.get() : f.fsr.get();
     f.loading.store(true, std::memory_order_release);
     f.loader = std::thread([&f, library, luid = desc.AdapterLuid] {
         nameCurrentThread(L"GSR framegen load");
@@ -210,7 +209,7 @@ void D3D11Backend::Impl::updateFrameGen() {
     f.reason = choice.reason;
     f.multiplier = choice.multiplier;
     if (choice.pending)
-        loadNext(*this, f, terms.barrier.empty());
+        loadNext(*this, f);
     if (f.presenter && (!choice.ok || choice.generator != f.active))
         stopFrameGen();
     if (!f.presenter && choice.ok && cfg.hwnd && !gone())

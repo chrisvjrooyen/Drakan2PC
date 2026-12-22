@@ -596,8 +596,7 @@ const std::vector<Field>& fields() {
              if (u == "auto" || u == "dlss" || u == "fsr")
                  s.video.frameGenerator = u;
          },
-         "what makes the extra images: auto (DLSS where it can run, else FSR) | dlss (GeForce RTX 40 or 50, needs "
-         "vsync) | fsr (any recent card)"},
+         "what makes the extra images: auto (AMD FSR) | fsr (any recent card) | dlss (GeForce RTX 40 or 50, needs vsync)"},
         {"video", "reflex", false, GETS(video.reflex),
          [](Settings& s, const std::string& v) {
              std::string u = lower(trim(v));

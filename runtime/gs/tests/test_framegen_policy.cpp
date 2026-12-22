@@ -34,53 +34,37 @@ static void names() {
 
 static void choices() {
     const Support unknown;
-    const DlssTerms all = dlssTerms(false, true);
-    CHECK(!choose({}, yes(4), yes(2), all).ok && !choose({}, unknown, unknown, all).pending);
-    // auto: DLSS first, FSR where it cannot run, and nothing decided before DLSS was asked
-    auto c = choose({4, Generator::Auto}, yes(6), yes(2), all);
-    CHECK(c.ok && c.generator == Generator::Dlss && c.multiplier == 4);
-    c = choose({4, Generator::Auto}, yes(2), yes(2), all);
+    const DlssTerms vsync = dlssTerms(true, false), noVsync = dlssTerms(false, false), test = dlssTerms(false, true);
+    CHECK(!choose({}, yes(4), yes(2), vsync).ok && !choose({}, unknown, unknown, vsync).pending);
+    for (const DlssTerms& terms : {vsync, noVsync, test}) {
+        // auto: FSR whatever the card can do, and DLSS is not even asked
+        for (const Support& dlss : {yes(6), no("a"), unknown}) {
+            auto c = choose({4, Generator::Auto}, dlss, yes(2), terms);
+            CHECK(c.ok && c.generator == Generator::Fsr && c.multiplier == 2);
+            c = choose({2, Generator::Auto}, dlss, unknown, terms);
+            CHECK(!c.ok && c.pending);
+            c = choose({2, Generator::Auto}, dlss, no("b"), terms);
+            CHECK(!c.ok && !c.pending && c.reason == "b");
+            c = choose({2, Generator::Fsr}, dlss, yes(2), terms);
+            CHECK(c.ok && c.generator == Generator::Fsr);
+        }
+    }
+    CHECK(!wantsDlss({2, Generator::Auto}) && !wantsDlss({2, Generator::Fsr}) && wantsDlss({2, Generator::Dlss}));
+    // DLSS by name: 2x with vsync, where its images were seen on the screen; never replaced by FSR
+    auto c = choose({4, Generator::Dlss}, yes(6), yes(2), vsync);
     CHECK(c.ok && c.generator == Generator::Dlss && c.multiplier == 2);
-    c = choose({3, Generator::Auto}, no("no RTX 40 or 50"), yes(2), all);
-    CHECK(c.ok && c.generator == Generator::Fsr && c.multiplier == 2);
-    c = choose({2, Generator::Auto}, unknown, yes(2), all);
+    c = choose({2, Generator::Dlss}, unknown, yes(2), vsync);
     CHECK(!c.ok && c.pending);
-    c = choose({2, Generator::Auto}, no("a"), unknown, all);
-    CHECK(!c.ok && c.pending);
-    c = choose({2, Generator::Auto}, no("a"), no("b"), all);
-    CHECK(!c.ok && !c.pending && c.reason == "a; b");
-    // a named generator is never replaced
-    c = choose({2, Generator::Dlss}, no("a"), yes(2), all);
+    c = choose({2, Generator::Dlss}, no("a"), yes(2), vsync);
     CHECK(!c.ok && !c.pending && c.reason == "a");
-    c = choose({2, Generator::Fsr}, yes(4), no("b"), all);
-    CHECK(!c.ok && c.reason == "b");
-    c = choose({2, Generator::Fsr}, unknown, yes(2), all);
-    CHECK(c.ok && c.generator == Generator::Fsr);
-}
-
-// DLSS only where its images were seen on the screen (2x with vsync), whatever the card can do.
-static void dlssUse() {
-    const Support unknown;
-    const DlssTerms vsync = dlssTerms(true, false), free = dlssTerms(false, false);
-    CHECK(vsync.barrier.empty() && !free.barrier.empty());
-    auto c = choose({4, Generator::Auto}, yes(6), yes(2), vsync);
-    CHECK(c.ok && c.generator == Generator::Dlss && c.multiplier == 2);
-    c = choose({4, Generator::Dlss}, yes(6), yes(2), vsync);
-    CHECK(c.ok && c.generator == Generator::Dlss && c.multiplier == 2);
-    c = choose({2, Generator::Auto}, no("a"), yes(2), vsync);
-    CHECK(c.ok && c.generator == Generator::Fsr);
-    c = choose({4, Generator::Auto}, yes(6), yes(2), free);
-    CHECK(c.ok && c.generator == Generator::Fsr && c.multiplier == 2);
-    c = choose({2, Generator::Auto}, unknown, yes(2), free); // DLSS is not even asked
-    CHECK(c.ok && c.generator == Generator::Fsr);
-    c = choose({2, Generator::Auto}, unknown, unknown, free);
-    CHECK(!c.ok && c.pending);
-    c = choose({2, Generator::Auto}, no("a"), no("b"), free);
-    CHECK(!c.ok && !c.pending && c.reason == "b");
-    c = choose({2, Generator::Dlss}, yes(6), yes(2), free);
-    CHECK(!c.ok && !c.pending && c.reason == free.barrier);
-    c = choose({2, Generator::Fsr}, unknown, yes(2), free);
-    CHECK(c.ok && c.generator == Generator::Fsr);
+    for (const Support& dlss : {yes(6), no("a"), unknown}) {
+        c = choose({2, Generator::Dlss}, dlss, yes(2), noVsync);
+        CHECK(!c.ok && !c.pending && !c.reason.empty() && c.reason == noVsync.barrier);
+    }
+    c = choose({4, Generator::Dlss}, yes(6), yes(2), test);
+    CHECK(c.ok && c.multiplier == 4);
+    c = choose({4, Generator::Dlss}, yes(2), yes(2), test);
+    CHECK(c.ok && c.multiplier == 2);
     CHECK(runningText(Generator::Fsr, 2, 4).find("no more than 2x here") != std::string::npos);
     CHECK(runningText(Generator::Dlss, 2, 2).find("no more") == std::string::npos);
 }
@@ -206,7 +190,6 @@ static void text() {
 int main() {
     names();
     choices();
-    dlssUse();
     pauses();
     screens();
     sizes();

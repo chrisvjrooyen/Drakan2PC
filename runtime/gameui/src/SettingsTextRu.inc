@@ -250,7 +250,7 @@ static const RussianText kSettingsRu[] = {
     {"The graphics card adds an image between every two frames of the game, so movement looks smoother. The game itself does not run faster and does not react sooner. It only helps while your screen can show more frames per second than the game makes, and pauses by itself otherwise. With VSync the game itself then runs at no more than half of your screen's refresh rate.", "Видеокарта добавляет изображение между каждыми двумя кадрами игры, и движение выглядит плавнее. Сама игра не работает быстрее и не реагирует раньше. Помогает, только пока экран может показать больше кадров в секунду, чем выдаёт игра, иначе приостанавливается сама. С вертикальной синхронизацией сама игра тогда выдаёт не больше половины частоты обновления экрана."},
     {"Needs the Direct3D 11 renderer.", "Нужен рендерер Direct3D 11."},
     {"Frame generator", "Генератор кадров"},
-    {"What makes the extra images. NVIDIA DLSS needs a GeForce RTX 40 or 50 card and VSync. Automatic takes DLSS where both are there and AMD FSR otherwise.", "Что создаёт дополнительные изображения. Для NVIDIA DLSS нужны карта GeForce RTX 40 или 50 и вертикальная синхронизация. Автоматически: DLSS, если есть и то и другое, иначе AMD FSR."},
+    {"What makes the extra images. Automatic takes AMD FSR. NVIDIA DLSS needs a GeForce RTX 40 or 50 card and VSync.", "Что создаёт дополнительные изображения. Автоматически: AMD FSR. Для NVIDIA DLSS нужны карта GeForce RTX 40 или 50 и вертикальная синхронизация."},
     {"AMD FSR", "AMD FSR"},
     {"Needs frame generation.", "Нужна генерация кадров."},
     {"NVIDIA Reflex", "NVIDIA Reflex"},

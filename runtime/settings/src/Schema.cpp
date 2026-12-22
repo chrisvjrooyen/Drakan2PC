@@ -655,15 +655,15 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
         r.text = caps.frameGenerationStatus;
     }
     b.choice("video.frame_generator", "Frame generator",
-             "What makes the extra images. NVIDIA DLSS needs a GeForce RTX 40 or 50 card and VSync. Automatic takes "
-             "DLSS where both are there and AMD FSR otherwise.",
+             "What makes the extra images. Automatic takes AMD FSR. NVIDIA DLSS needs a GeForce RTX 40 or 50 card and "
+             "VSync.",
              {{"auto", "Automatic"}, {"dlss", "NVIDIA DLSS"}, {"fsr", "AMD FSR"}}, false, generating)
         .needs = "Needs frame generation.";
     b.choice("video.reflex", "NVIDIA Reflex",
              "Keeps the delay between your input and the picture short while DLSS makes the extra images. DLSS cannot "
              "make them without it, so Off acts as On. Boost also keeps the card's clock high.",
              {{"off", "Off"}, {"on", "On"}, {"boost", "Boost"}}, false,
-             generating && v.vsync && v.frameGenerator != "fsr")
+             generating && v.vsync && v.frameGenerator == "dlss")
         .needs = "Needs frame generation with NVIDIA DLSS.";
 }
 
