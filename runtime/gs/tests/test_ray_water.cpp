@@ -13,6 +13,7 @@
 #include <chrono>
 #include <algorithm>
 #include <fstream>
+#include <cstdio>
 #include <cstdlib>
 using Microsoft::WRL::ComPtr;
 int main(int argc, char** argv) {
@@ -596,6 +597,62 @@ int main(int argc, char** argv) {
         water.setStaticWorld({}, 0, 0);
         clear(depth.Get(), {.001f, 0, 0, 0});
         std::cout << "Water coverage hidden under a bank by the GS depth test keeps the bank dry\n";
+    }
+    // The water map (ray_water_tiles.h): composing the groups without water in a dispatch of their own changes no
+    // pixel, for drawn water of any shape, near and far, under jitter and with soft shadows.
+    {
+        using namespace gsr::surface;
+        gsr::SceneModels lights;
+        lights.lighting.ambient[0] = lights.lighting.ambient[1] = lights.lighting.ambient[2] = .25f;
+        gsr::SceneLight sun;
+        sun.vector[1] = .6f;
+        sun.vector[2] = -.8f;
+        sun.color[0] = sun.color[1] = sun.color[2] = 1;
+        lights.lighting.lights.push_back(sun);
+        bedDepth([](float ndcY, unsigned) { return ndcY < 0 ? -50.f / ndcY : 0.f; });
+        water.setStaticWorld(triangles, 7, 7);
+        const auto before = c;
+        unsigned state = 1, wet = 0, split = 0;
+        const auto random = [&](float low, float high) {
+            state = state * 1664525u + 1013904223u;
+            return low + (high - low) * float(state >> 8) / 16777216.f;
+        };
+        for (unsigned round = 0; round < 48; ++round) {
+            std::vector<Triangle> coverage;
+            for (unsigned i = 0; i <= round % 5; ++i) {
+                Triangle t;
+                t.water = true;
+                t.shadowGeometry = false;
+                const float x = random(-300, 300), z = random(-600, 20), reach = random(4, round % 3 ? 60.f : 900.f);
+                for (auto& p : t.p)
+                    p = {x + random(-reach, reach), -20, z + random(-reach, reach)};
+                coverage.push_back(t);
+            }
+            c.jitterPixels[0] = random(-.5f, .5f);
+            c.jitterPixels[1] = random(-.5f, .5f);
+            RayOptions effects{true, round % 2 != 0};
+            effects.requireWaterCoverage = true;
+            effects.materialReflections = round % 4 >= 2;
+            effects.waterTiles = false;
+            assert(water.render(color.Get(), depth.Get(), output.Get(), c, coverage, 1, true, {}, &lights, effects));
+            assert(water.status().find("water in ") == std::string::npos);
+            const auto whole = read();
+            effects.waterTiles = true;
+            assert(water.render(color.Get(), depth.Get(), output.Get(), c, coverage, 1, true, {}, &lights, effects));
+            const auto at = water.status().find("water in ");
+            assert(at != std::string::npos);
+            unsigned marked = 0, groups = 0;
+            assert(std::sscanf(water.status().c_str() + at, "water in %u of %u", &marked, &groups) == 2);
+            assert(groups == ((w + 7) / 8) * ((h + 7) / 8));
+            split += marked && marked < groups;
+            assert(read() == whole);
+            wet += whole != read(color.Get());
+        }
+        std::cout << "The water map changes no pixel: " << split << " split pictures, " << wet << " with effects\n";
+        assert(split > 20 && wet > 20);
+        c = before;
+        water.setStaticWorld({}, 0, 0);
+        clear(depth.Get(), {.001f, 0, 0, 0});
     }
     // A water-scope pass reconstructed as fallback reflection geometry lies tilted through the water plane (its GS
     // depth scale differs). Rays leaving the surface must not reflect off it where it rises above the water.

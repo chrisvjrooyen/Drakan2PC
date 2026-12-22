@@ -275,6 +275,28 @@ int main() {
                     "two finished pictures alternate");
             require(!q.composeTarget(rtv8.Get(), {DW + 1, DH}, 0), "a target larger than the destination is refused");
             require(!q.composeTarget(nullptr, {TW, TH}, 0), "a destination is required");
+            // A target of the output's size, nobody asking for the finished picture: one pass, the same bytes.
+            const auto square = [&](float sharp, gsr::sr_combined::Pipeline::ViewImage* asked) {
+                require(q.composeTarget(rtv8.Get(), {W, H}, sharp, asked), q.status().c_str());
+                ctx->CopyResource(stage8.Get(), dest8.Get());
+                D3D11_MAPPED_SUBRESOURCE m{};
+                require(SUCCEEDED(ctx->Map(stage8.Get(), 0, D3D11_MAP_READ, 0, &m)), "read RGBA8");
+                std::vector<uint8_t> bytes;
+                for (unsigned y = 0; y < DH; ++y) {
+                    const auto* row = static_cast<const uint8_t*>(m.pData) + y * m.RowPitch;
+                    bytes.insert(bytes.end(), row, row + DW * 4);
+                }
+                ctx->Unmap(stage8.Get(), 0);
+                return bytes;
+            };
+            const float grey[4]{.5f, .5f, .5f, .5f};
+            for (const float sharp : {0.f, .4f, 1.f}) {
+                gsr::sr_combined::Pipeline::ViewImage asked;
+                ctx->ClearRenderTargetView(rtv8.Get(), grey);
+                const auto two = square(sharp, &asked);
+                ctx->ClearRenderTargetView(rtv8.Get(), grey);
+                require(asked.srv && square(sharp, nullptr) == two, "one pass writes what two passes write");
+            }
             ctx->ClearState();
             ++cases;
         }

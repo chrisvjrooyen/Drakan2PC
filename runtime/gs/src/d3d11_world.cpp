@@ -276,14 +276,13 @@ upscale::View D3D11Backend::Impl::presentView() const {
     // The display size of the last latched world when there was one: a menu shown in between (another display
     // size) must not change the plan, and with it the upscaler's history, for the world that follows it.
     if (worldDisplayW && worldDisplayH)
-        return {worldDisplayW, worldDisplayH, vpW, vpH};
-    return {latchedW, latchedH, vpW, vpH};
+        return {worldDisplayW, worldDisplayH, vpW, vpH, runtimeFlags().upscaleBeyondTarget};
+    return {latchedW, latchedH, vpW, vpH, runtimeFlags().upscaleBeyondTarget};
 }
 
 // Geometry of a world frame under the upscaler (the rule is upscale::plan, upscale_render_size.h).
 TemporalPipeline::Geom D3D11Backend::Impl::worldGeometry(uint32_t fw, uint32_t fh) const {
-    const upscale::View view = presentView();
-    return tp->geometry(fw, fh, scale, upMode, view.displayW, view.displayH, view.windowW, view.windowH);
+    return tp->geometry(fw, fh, scale, upMode, presentView());
 }
 
 bool D3D11Backend::Impl::ensureMotionTarget(RT& rt) {
@@ -806,8 +805,10 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
             // with the target: the presenter shows it unscaled where the HUD left the target alone.
             sr_combined::Pipeline::ViewImage view;
             bool composed = false;
+            const bool twoPasses = rt.wgeom.windowSized || !runtimeFlags().upscaleDirectCompose || dlssGpuToggledOff();
             if (upscaleWindowOutput())
-                composed = combinedSr->composeTarget(rt.rtv.Get(), {rt.wgeom.outW, rt.wgeom.outH}, upSharp, &view);
+                composed = combinedSr->composeTarget(rt.rtv.Get(), {rt.wgeom.outW, rt.wgeom.outH}, upSharp,
+                                                     twoPasses ? &view : nullptr);
             else { // the comparison path: RGB, then the alpha of the rebuilt colour guide
                 composed = combinedSr->composeRgb(rt.rtv.Get(), false, upSharp);
                 restoreTemporalAlpha(rt, srOutput.color.srv, srOutput.size.width, srOutput.size.height);
@@ -963,15 +964,19 @@ void D3D11Backend::Impl::traceRayScene(RT& rt, RaySceneRun& run, const nr::guide
         }
     }
     // The interop pass snapshots the input before it queues the result copy back to the guide.
-    if (waterRenderer->ready() &&
+    gpuPasses.mark(gpupass::Pass::RayWait);
+    const bool traced =
+        waterRenderer->ready() &&
         waterRenderer->submit(textures.color.texture, textures.depth.texture, textures.color.texture, constants,
                               rayScene, waterSeconds, rayReflections, reflectionTextures, nativeModels,
                               surface::RayOptions{wantWater, wantShadows,
                                                   motionEpoch == runtimeFlags().raySceneDumpEpoch
                                                       ? cstr(runtimeFlags().raySceneDump)
                                                       : nullptr,
-                                                  true, rayGlobalIllumination, rayReflections},
-                              gpuBuilt ? &gpuTriangles : nullptr)) {
+                                                  true, rayGlobalIllumination, rayReflections, rt.temporalSR},
+                              gpuBuilt ? &gpuTriangles : nullptr);
+    gpuPasses.mark(gpupass::Pass::Guides);
+    if (traced) {
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
         run.waterEvaluated = wantWater;
         run.rayEvaluated = true;

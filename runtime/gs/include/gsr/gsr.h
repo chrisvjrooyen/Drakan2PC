@@ -520,6 +520,9 @@ bool dlssPathToggledOff();
 // GSR_DLSS_CANYON_TOGGLE=<s> (test only): the same for the changes of 17 November 2026 (the renderer's fused motion
 // tracking, the EE's posed-character capture in one pass); logs "[dlss-canyon] now old|new at <us>".
 bool dlssCanyonToggledOff();
+// GSR_DLSS_GPU_TOGGLE=<s> (test only): the same for the GPU pass changes of 22 December 2026 (the composition's water
+// map, the ray work under an upscaler, the upscaler's target passes); logs "[dlss-gpu] now old|new at <us>".
+bool dlssGpuToggledOff();
 // GSR_CPU_OFFLOAD_TOGGLE=<s> (test only): the same for the CPU cuts of 17 November 2026 (the renderer's texture
 // resolve and target refresh shortcuts); logs "[cpu-offload] now old|new at <us>".
 bool cpuOffloadToggledOff();

@@ -42,6 +42,10 @@ constexpr Size renderSize(uint32_t outW, uint32_t outH, float ratio, bool dlaa, 
 // when that is not known or the presenter cannot show a window-sized picture unscaled (see Plan::windowSized).
 struct View {
     uint32_t displayW = 0, displayH = 0, windowW = 0, windowH = 0;
+    // The upscaler may write a picture larger than the target when what it reads still fits the target: a 3840 x 2160
+    // window over a 2560 x 2560 target. The target then keeps a part of the picture's pixels, which is enough for the
+    // presenter's test for untouched world pixels.
+    bool beyondTarget = false;
     constexpr bool known() const { return displayW && displayH && windowW && windowH; }
 };
 
@@ -59,8 +63,9 @@ struct Plan {
 // In Quality mode the corresponding render rectangles are 2730 x 2730 and 2560 x 1440.
 //
 // Rule: the upscaler writes the window pixels the frame covers, when that is a whole number of pixels on both axes
-// and not more than the target on either; the render rectangle is the mode's ratio of that. Otherwise (unknown
-// view, a window larger than the target, a fractional mapping) it writes the target, as before. DLAA keeps the
+// and not more than the target on either (or, with View::beyondTarget, when the render rectangle is not); the render
+// rectangle is the mode's ratio of that. Otherwise (unknown view, a window larger than the target, a fractional
+// mapping) it writes the target, as before. DLAA keeps the
 // target on purpose: it is the mode that anti-aliases the full internal resolution, and the presenter's downscale
 // of it is supersampling the player chose.
 constexpr Plan plan(uint32_t frameW, uint32_t frameH, uint32_t scale, float ratio, bool dlaa, View view = {}) {
@@ -71,8 +76,11 @@ constexpr Plan plan(uint32_t frameW, uint32_t frameH, uint32_t scale, float rati
         const uint64_t w = uint64_t(frameW) * view.windowW, h = uint64_t(frameH) * view.windowH;
         const bool whole = w % view.displayW == 0 && h % view.displayH == 0;
         const uint64_t windowW = w / view.displayW, windowH = h / view.displayH;
-        if (whole && windowW >= 16 && windowH >= 16 && windowW <= p.target.width && windowH <= p.target.height &&
-            (windowW < p.target.width || windowH < p.target.height)) {
+        const float read = view.beyondTarget ? ratio : 1.0f;
+        if (whole && windowW >= 16 && windowH >= 16 && windowW <= 16384 && windowH <= 16384 &&
+            evenAtLeast16(static_cast<float>(windowW) * read) <= p.target.width &&
+            evenAtLeast16(static_cast<float>(windowH) * read) <= p.target.height &&
+            (windowW != p.target.width || windowH != p.target.height)) {
             p.resolve = {static_cast<uint32_t>(windowW), static_cast<uint32_t>(windowH)};
             p.windowSized = true;
         }
