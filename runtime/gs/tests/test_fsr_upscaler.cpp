@@ -4,9 +4,13 @@
 //   gsr_test_fsr_upscaler                      the checks
 //   gsr_test_fsr_upscaler time w h W H [n]     GPU and CPU cost at real sizes, FSR (and DLSS where it runs)
 //   gsr_test_fsr_upscaler dump <folder>        the last picture of each run as PPM
+//   gsr_test_fsr_upscaler step close|switch|lost-after|lost-before|lost-pipeline|lost-during [us]
+//                                              one life-cycle check alone, for a debugger
 #include "fsr_upscaler.h"
+#include "sr_combined.h"
 
 #include <DirectXPackedVector.h>
+#include <d3d12.h>
 #include <dxgi.h>
 #include <windows.h>
 
@@ -17,15 +21,19 @@
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
 using Clock = std::chrono::steady_clock;
 
 namespace {
+struct Failed : std::runtime_error { // a check of this test, not something that AMD's runtime threw
+    using std::runtime_error::runtime_error;
+};
 void require(bool ok, const char* what) {
     if (!ok)
-        throw std::runtime_error(what);
+        throw Failed(what);
 }
 
 struct Vec2 {
@@ -309,6 +317,128 @@ int timeRun(Gpu& gpu, uint32_t w, uint32_t h, uint32_t W, uint32_t H, uint32_t f
     gsr::dlssShutdown(gpu.dev.Get()); // NGX does not survive the end of the process without it
     return 0;
 }
+
+// An empty picture of the renderer's formats.
+struct BlankInputs {
+    ComPtr<ID3D11Texture2D> color, depth, motion, out;
+    gsr::Upscaler::Inputs in;
+    BlankInputs(Gpu& gpu, uint32_t w, uint32_t h, uint32_t W, uint32_t H)
+        : color(gpu.texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, true)),
+          depth(gpu.texture(w, h, DXGI_FORMAT_R32_FLOAT, true)),
+          motion(gpu.texture(w, h, DXGI_FORMAT_R16G16_FLOAT, true)),
+          out(gpu.texture(W, H, DXGI_FORMAT_R16G16B16A16_FLOAT, true)) {
+        in.color = color.Get();
+        in.depth = depth.Get();
+        in.mv = motion.Get();
+        in.out = out.Get();
+    }
+};
+
+// The renderer drops an upscaler when the player picks another one, another size or leaves the game: here right after
+// an evaluation, before the GPU has begun with it.
+void switchWhileBusy(Gpu& gpu) {
+    std::string status;
+    const uint32_t sizes[][4] = {{480, 270, 720, 405}, {1024, 1024, 1536, 1536}, {853, 853, 1280, 1280}};
+    for (int round = 0; round < 12; ++round) {
+        const auto& [w, h, W, H] = sizes[round % 3];
+        const bool dlss = round % 4 == 3;
+        auto up = dlss ? gsr::createDlssUpscaler(gpu.dev.Get(), gpu.ctx.Get(), describe(w, h, W, H), status)
+                       : gsr::createFsrUpscaler(gpu.dev.Get(), gpu.ctx.Get(), describe(w, h, W, H), status);
+        if (dlss && !up)
+            continue; // no NVIDIA GPU or no nvngx_dlss.dll here
+        require(up != nullptr, status.c_str());
+        BlankInputs blank(gpu, w, h, W, H);
+        for (int i = 0; i <= round % 5; ++i)
+            require(up->evaluate(blank.in), "evaluate an empty picture");
+        up.reset();
+        gpu.read(blank.out.Get()); // Direct3D 11 must not wait for a signal that never comes
+    }
+    std::printf("switched 12 times with work in flight\n");
+}
+
+// The Direct3D 12 device goes away (driver update, GPU reset). FSR has to say so and stop: no exception, which would
+// end the game, and no hang. False: the lost device is still held, so this process can not start FSR again (AMD's
+// runtime does not always let go of it when the loss came in the middle of a call).
+enum class Loss { BeforeTheFirst, AfterOne, During };
+ComPtr<ID3D12Device5> adapterDevice(Gpu& gpu) {
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<ID3D12Device5> device; // the adapter has one, FSR's; it stays removed until everyone has let go of it
+    require(SUCCEEDED(gpu.dev.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)), "the adapter");
+    D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device));
+    return device;
+}
+bool loseDevice(Gpu& gpu, Loss when, int delayUs = 0) {
+    std::string status;
+    auto up = gsr::createFsrUpscaler(gpu.dev.Get(), gpu.ctx.Get(), describe(480, 270, 720, 405), status);
+    require(up != nullptr, status.c_str());
+    BlankInputs blank(gpu, 480, 270, 720, 405);
+    if (when == Loss::AfterOne)
+        require(up->evaluate(blank.in), "evaluate before the loss");
+    ComPtr<ID3D12Device5> device = adapterDevice(gpu);
+    require(device != nullptr, "the adapter's Direct3D 12 device");
+    const auto start = Clock::now();
+    std::thread remover;
+    if (when == Loss::During)
+        remover = std::thread([&] {
+            while (Clock::now() < start + std::chrono::microseconds(delayUs))
+                std::this_thread::yield();
+            device->RemoveDevice();
+        });
+    else
+        device->RemoveDevice();
+    int more = 0;
+    while (more < 100 && up->evaluate(blank.in)) {
+        ++more;
+        gpu.ctx->Flush();
+        Sleep(1);
+    }
+    if (remover.joinable())
+        remover.join();
+    device.Reset();
+    require(more < 100, "a lost device must end FSR");
+    require(up->failure() && !up->evaluate(blank.in), "FSR must say that it has ended, and stay so");
+    up.reset();
+    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+    require(ms < 3000, "a lost device must not hold up the renderer");
+    require(SUCCEEDED(gpu.dev->GetDeviceRemovedReason()), "the renderer's own device must live on");
+    gpu.read(blank.out.Get()); // Direct3D 11 must not wait for a signal that never comes
+    const bool free = adapterDevice(gpu) != nullptr;
+    std::printf("device lost %s (%d us): stopped after %d more evaluations, %.0f ms, lost device %s\n",
+                when == Loss::BeforeTheFirst ? "before the first evaluation"
+                : when == Loss::AfterOne     ? "after one evaluation"
+                                             : "during the evaluations",
+                delayUs, more, ms, free ? "released" : "still held");
+    return free;
+}
+// The same through the renderer's own path: it is told once and draws at full size, and setting the mode again starts
+// FSR on a new device.
+void losePipeline(Gpu& gpu) {
+    gsr::sr_combined::Pipeline pipeline(gpu.dev.Get(), gpu.ctx.Get());
+    const gsr::sr_combined::Config config{{480, 270}, {720, 405}, 2, 0, gsr::UpscalerVendor::Fsr};
+    BlankInputs blank(gpu, 480, 270, 720, 405);
+    ComPtr<ID3D11ShaderResourceView> color, depth, motion;
+    gpu.dev->CreateShaderResourceView(blank.color.Get(), nullptr, &color);
+    gpu.dev->CreateShaderResourceView(blank.depth.Get(), nullptr, &depth);
+    gpu.dev->CreateShaderResourceView(blank.motion.Get(), nullptr, &motion);
+    gsr::sr_combined::Inputs in;
+    in.color = color.Get();
+    in.depth = depth.Get();
+    in.motion = motion.Get();
+    in.guides = false;
+    const auto frame = [&] {
+        ++in.frameIndex;
+        require(pipeline.resolve(in), "a picture in every frame");
+        return pipeline.outputs().srEvaluated;
+    };
+    require(pipeline.configure(config) && frame() && pipeline.configure(config) && frame(), "FSR in the renderer");
+    adapterDevice(gpu)->RemoveDevice();
+    require(!frame(), "the frame of the loss is scaled without FSR");
+    require(!pipeline.configure(config), "the renderer must be told that FSR has ended");
+    std::printf("the renderer's status: %s\n", pipeline.status().c_str());
+    require(pipeline.configure(config) && frame(), "setting the mode again must start FSR");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -330,6 +460,33 @@ int main(int argc, char** argv) {
             return timeRun(gpu, static_cast<uint32_t>(std::atoi(argv[2])), static_cast<uint32_t>(std::atoi(argv[3])),
                            static_cast<uint32_t>(std::atoi(argv[4])), static_cast<uint32_t>(std::atoi(argv[5])),
                            argc > 6 ? static_cast<uint32_t>(std::atoi(argv[6])) : 600);
+        const std::string step = argc >= 3 && !std::strcmp(argv[1], "step") ? argv[2] : "";
+        const auto lifeCycle = [&](const std::string& which) {
+            if (which == "close") {
+                auto up = gsr::createFsrUpscaler(gpu.dev.Get(), gpu.ctx.Get(), describe(480, 270, 720, 405), status);
+                BlankInputs blank(gpu, 480, 270, 720, 405);
+                require(up && up->evaluate(blank.in), status.c_str());
+            } else if (which == "switch") {
+                switchWhileBusy(gpu);
+                gsr::dlssShutdown(gpu.dev.Get()); // NGX does not survive the end of the process without it
+            } else if (which == "lost-after") {
+                require(loseDevice(gpu, Loss::AfterOne), "FSR must let go of the lost device");
+            } else if (which == "lost-before") {
+                require(loseDevice(gpu, Loss::BeforeTheFirst), "FSR must let go of the lost device");
+            } else if (which == "lost-pipeline") {
+                losePipeline(gpu);
+            } else if (which == "lost-during") { // the first evaluation takes some milliseconds
+                const int only = argc >= 4 ? std::atoi(argv[3]) : -1;
+                for (int delayUs = std::max(only, 0); delayUs <= (only < 0 ? 6000 : only); delayUs += 400)
+                    if (!loseDevice(gpu, Loss::During, delayUs))
+                        break;
+            }
+        };
+        if (!step.empty()) {
+            lifeCycle(step);
+            std::printf("step %s done\n", step.c_str());
+            return 0;
+        }
         const std::string dump = argc >= 3 && !std::strcmp(argv[1], "dump") ? argv[2] : "";
 
         constexpr uint32_t w = 480, h = 270, W = 720, H = 405, kFrames = 40;
@@ -377,13 +534,14 @@ int main(int argc, char** argv) {
             const Picture p = run.play(*dlss, 0, kFrames);
             save("dlss", p);
             std::printf("psnr: %s: %.2f dB\n", dlss->name().c_str(), psnr(p, want));
-            dlss.reset();
-            gsr::dlssShutdown(gpu.dev.Get());
         }
+        up.reset(); // the last checks take away the device that all FSR upscalers share
+        for (const char* which : {"switch", "lost-after", "lost-before", "lost-pipeline", "lost-during"})
+            lifeCycle(which);
         std::puts("PASS");
         return 0;
-    } catch (const std::exception& e) {
+    } catch (const Failed& e) {
         std::printf("FAIL: %s\n", e.what());
         return 1;
-    }
+    } // anything else ends the process, as it would end the game
 }

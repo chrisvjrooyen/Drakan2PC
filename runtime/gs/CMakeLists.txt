@@ -403,6 +403,10 @@ set(GSR_FSR_SDK_DIR "" CACHE PATH "AMD FSR SDK folder (api/, upscalers/, framege
 option(GSR_FSR "Build the AMD FSR modules when the SDK is present" OFF)
 if(GSR_FSR AND EXISTS "${GSR_FSR_SDK_DIR}/api/include/dx12/ffx_api_dx12.h" AND EXISTS "${GSR_FSR_SDK_DIR}/upscalers/include/ffx_upscale.h")
   target_sources(gsr_d3d11_backend PRIVATE src/fsr_runtime.cpp src/fsr_upscaler.cpp src/signed_module.cpp src/nr_interop.cpp)
+  # AMD's DLLs throw through their extern "C" functions, which /EHsc takes for impossible: a catch could be dropped.
+  if(MSVC)
+    set_source_files_properties(src/fsr_runtime.cpp PROPERTIES COMPILE_OPTIONS "/EHs;/EHc-")
+  endif()
   target_include_directories(gsr_d3d11_backend SYSTEM PRIVATE "${GSR_FSR_SDK_DIR}")
   target_compile_definitions(gsr_d3d11_backend PRIVATE GSR_HAVE_FSR=1)
   target_link_libraries(gsr_d3d11_backend PRIVATE d3d12 wintrust crypt32)

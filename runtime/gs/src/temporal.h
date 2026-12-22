@@ -49,6 +49,8 @@ public:
     virtual bool wantsSharedTextures() const { return false; }
     virtual UpscalerVendor vendor() const { return UpscalerVendor::Dlss; }
     virtual std::string name() const = 0;
+    // Why it will never evaluate again (a lost device, for example), null while it works. Its owner then drops it.
+    virtual const char* failure() const { return nullptr; }
 };
 
 // Provided by dlss_ngx.cpp or dlss_stub.cpp. `status` receives a one line human readable result (also when nullptr
