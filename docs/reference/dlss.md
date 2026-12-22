@@ -252,7 +252,9 @@ reach, at most 60% of it, open ground unchanged). Native models neither shadow n
 occluders across a shallow crease within 2 m are ignored, so faces and terrain show no facets. Direct light uses
 welded per-vertex normals (7 float4 attributes per ray triangle), and receivers drawn at a coarser terrain LOD are
 matched to the resident grid vertically
-([ray-shadow-facets.md](../journal/2026-10-24/ray-shadow-facets.md)). World scale is about 500 units per metre. Details, test changes and
+([ray-shadow-facets.md](../journal/2026-10-24/ray-shadow-facets.md)). The raster colour already contains the
+distance fog, so shadows and bounced light change only the surface's share of a land pixel (`RayFog`: the camera's fog constants and
+the world's `FOGCOL`; [issue8-fogged-shadows.md](../journal/2026-12-23/issue8-fogged-shadows.md)). World scale is about 500 units per metre. Details, test changes and
 matched gameplay frames: [water-shadow-upgrade.md](../journal/2026-10-23/water-shadow-upgrade.md).
 
 Reconstructed (CPU-clipped) water layers prove coverage only where their own GS depth passes the raster depth, so

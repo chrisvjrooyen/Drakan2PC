@@ -76,6 +76,7 @@ struct alignas(256) Parameters {
     uint32_t scene[4];
     float ambient[4], lightVector[4][4], lightColor[4][4];
     uint32_t effects[4];
+    float fogColour[4], fogRange[4];
 };
 } // namespace
 // Upload-heap buffer that stays mapped for its whole life (Map/Unmap per upload costs kernel calls).
@@ -1905,6 +1906,9 @@ void RayWater::Impl::buildParameters(Job& job, PassWork& w) {
     params.scene[3] = job.coverageDebug;
     params.effects[0] = options.water && (totalCounts[1] || totalCounts[2]);
     params.effects[1] = options.shadows;
+    std::copy(options.fog.colour, options.fog.colour + 3, params.fogColour);
+    params.fogRange[0] = options.fog.start;
+    params.fogRange[1] = options.fog.inverseLength;
     params.effects[3] = (totalCounts[2] ? 1u : 0u) | (totalCounts[1] ? 2u : 0u) |
                         (options.requireWaterCoverage ? 4u : 0u) | (packedTextures ? 16u : 0u);
     bool opaqueReflections = options.materialReflections;

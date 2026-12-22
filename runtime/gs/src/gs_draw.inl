@@ -786,8 +786,11 @@ void GSR_IMPL::worldPhase(Draw& d) {
         (sceneCamera.flags & (SceneGuideCamera::Valid | SceneGuideCamera::World)) ==
             (SceneGuideCamera::Valid | SceneGuideCamera::World) &&
         rt->w >= sceneCamera.frameWidth && rt->h >= sceneCamera.frameHeight && zte && ztst >= 2 &&
-        !(s.flags & DF_SPRITE))
+        !(s.flags & DF_SPRITE)) {
         rt->worldEpoch = motionEpoch;
+        if (s.flags & DF_FGE)
+            rt->worldFogcol = s.fogcol;
+    }
     if (neuralEnabled || upMode || modernWater || rayShadows || rayReflections || rayGlobalIllumination ||
         cfg.ambientOcclusion != AmbientOcclusion::Off) {
         const bool worldCamera =

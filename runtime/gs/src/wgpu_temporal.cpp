@@ -404,9 +404,9 @@ void WgpuBackend::Impl::traceWorld(RT& rt, bool jittered) {
         f.diffuseRays = std::clamp(std::atoi(e), 1, 4);
     static const std::vector<surface::Triangle> noTriangles;
     const auto& scene = current ? rt.surface.triangles : noTriangles;
-    if (!rayPass->render(
-            f, scene, reflectionTextures, nativeModels.get(),
-            surface::RayOptions{wantWater, wantShadows, nullptr, true, rayGlobalIllumination, rayReflections})) {
+    if (!rayPass->render(f, scene, reflectionTextures, nativeModels.get(),
+                         surface::RayOptions{wantWater, wantShadows, nullptr, true, rayGlobalIllumination,
+                                             rayReflections, surface::rayFog(cam, rt.worldFogcol)})) {
         static bool warned = false;
         if (!warned) {
             std::fprintf(stderr, "[modern-water] bypass: %s\n", rayPass->status().c_str());

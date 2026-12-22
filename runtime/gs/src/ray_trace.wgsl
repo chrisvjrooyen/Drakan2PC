@@ -26,6 +26,8 @@ struct Lights {
     lightColor: array<vec4f, 4>,
     effects: vec4u,       // water, shadows, native light count, flags (1 native water, 2 coverage, 4 require, 8 sky)
     zmap: vec4f,          // GS depth far, 1 / (near - far), sky epsilon, origin x | y << 16 of the frame (bits)
+    fogColour: vec4f,     // the raster's distance fog: display colour
+    fogRange: vec4f,      // view depth where it starts, 1 / length (0: no fog)
 }
 struct Node { lo: vec4f, hi: vec4f }   // xyz bounds; w: first / count (bits), see ray_bvh.h
 struct Instance { r0: vec4f, r1: vec4f, r2: vec4f, info: vec4u } // world -> object rows; root, id, mask
@@ -1322,6 +1324,12 @@ fn filteredTransport(pixel: vec2i, depth: f32, receiver: Receiver) -> vec4f {
     }
     return select(vec4f(0.0), sum / max(total, 1e-6) * receiver.confidence, total > 1e-6);
 }
+// Shadows and bounced light change the surface's share of a fogged pixel alone (shadowRaster in ray_water.hlsl).
+fn fogVisibility(viewDepth: f32) -> f32 { return saturate(1.0 - (viewDepth - L.fogRange.x) * L.fogRange.y); }
+fn shadowRaster(original: vec3f, ratio: vec3f, visible: f32) -> vec3f {
+    let haze = min(L.fogColour.rgb * (1.0 - visible), original);
+    return toDisplay(toLinear(original) * ratio) + haze * (vec3f(1.0) - toDisplay(ratio));
+}
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) id: vec3u) {
     if (any(id.xy >= vec2u(size()))) {
@@ -1374,13 +1382,18 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         }
         waterLight = Lighting(open.unshadowed * toDisplay(low.shadow), open.unshadowed, open.sun * low.visible);
     }
+    var unfogged = 1.0;
+    if (sceneDepth > 0.0) {
+        let receiverView = C.inverse * vec4f(ndc, select(sceneDepth, waterDepth, haveWater), 1.0);
+        unfogged = fogVisibility(-receiverView.z / receiverView.w);
+    }
     if (L.effects.y != 0u && sceneDepth > 0.0) {
         if (haveWater) {
             receiverShadow = shadowRatio(waterLight);
         } else {
             receiverShadow = upsampledShadow(pixel, sceneDepth);
         }
-        result = vec4f(toDisplay(toLinear(original.rgb) * receiverShadow), original.a);
+        result = vec4f(shadowRaster(original.rgb, receiverShadow, unfogged), original.a);
         if ((L.effects.w & 128u) != 0u) { result = vec4f(receiverShadow, original.a); }
     }
     if (L.scene.z == 4u) {
@@ -1398,7 +1411,7 @@ fn main(@builtin(global_invocation_id) id: vec3u) {
         // nearby ground material onto unmatched characters, foliage or other native raster silhouettes.
         let receiver = transportReceiver(pixel, sceneDepth);
         if (receiver.confidence > 0.0) {
-            let transport = filteredTransport(pixel, sceneDepth, receiver);
+            let transport = filteredTransport(pixel, sceneDepth, receiver) * unfogged;
             result = vec4f(toDisplay(toLinear(result.rgb) * (1.0 - saturate(transport.a)) + transport.rgb), original.a);
         }
     }

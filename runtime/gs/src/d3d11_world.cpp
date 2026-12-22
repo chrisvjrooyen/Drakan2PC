@@ -923,6 +923,7 @@ void D3D11Backend::Impl::traceRayScene(RT& rt, RaySceneRun& run, const nr::guide
     const bool compareModels = run.compareModels, compareShadows = run.compareShadows,
                compareTransport = run.compareTransport;
     CpuProfile::Scope stage(cpuProfile, CpuProfile::RayScene); // waterRenderer exists: wantRayScene
+    const surface::RayFog fog = surface::rayFog(rt.neuralCamera, rt.worldFogcol);
     float waterSeconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - waterStartTime).count();
     if (runtimeFlags().waterTime) {
         const float value = *runtimeFlags().waterTime;
@@ -956,7 +957,7 @@ void D3D11Backend::Impl::traceRayScene(RT& rt, RaySceneRun& run, const nr::guide
                               compareModels ? nullptr : nativeModels,
                               surface::RayOptions{wantWater, compareShadows ? false : wantShadows, nullptr, true,
                                                   compareTransport ? false : rayGlobalIllumination,
-                                                  compareTransport ? false : rayReflections})) {
+                                                  compareTransport ? false : rayReflections, fog})) {
         ComPtr<ID3D11RenderTargetView> beforeRtv;
         if (SUCCEEDED(dev->CreateRenderTargetView(run.waterBefore.Get(), nullptr, &beforeRtv))) {
             ctx->OMSetRenderTargets(0, nullptr, nullptr);
@@ -988,10 +989,10 @@ void D3D11Backend::Impl::traceRayScene(RT& rt, RaySceneRun& run, const nr::guide
     if (compareGpu) {
         std::vector<surface::Triangle> cpuScene(rayScene.begin(), rayScene.end());
         appendGpuSurfaceReference(cpuScene);
-        if (waterRenderer->submit(
-                textures.color.texture, textures.depth.texture, textures.output.texture, constants, cpuScene,
-                waterSeconds, rayReflections, reflectionTextures, nativeModels,
-                surface::RayOptions{wantWater, wantShadows, nullptr, true, rayGlobalIllumination, rayReflections})) {
+        if (waterRenderer->submit(textures.color.texture, textures.depth.texture, textures.output.texture, constants,
+                                  cpuScene, waterSeconds, rayReflections, reflectionTextures, nativeModels,
+                                  surface::RayOptions{wantWater, wantShadows, nullptr, true, rayGlobalIllumination,
+                                                      rayReflections, fog})) {
             ctx->OMSetRenderTargets(0, nullptr, nullptr);
             writeStage("water-cpu", textures.output.texture);
         }
@@ -1004,7 +1005,7 @@ void D3D11Backend::Impl::traceRayScene(RT& rt, RaySceneRun& run, const nr::guide
                                                   motionEpoch == runtimeFlags().raySceneDumpEpoch
                                                       ? cstr(runtimeFlags().raySceneDump)
                                                       : nullptr,
-                                                  true, rayGlobalIllumination, rayReflections},
+                                                  true, rayGlobalIllumination, rayReflections, fog},
                               gpuBuilt ? &gpuTriangles : nullptr)) {
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
         run.waterEvaluated = wantWater;

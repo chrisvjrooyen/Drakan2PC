@@ -123,6 +123,7 @@ struct RT {
     uint64_t surfaceSubmittedEpoch = 0; // the world whose list the builder has started
     uint64_t worldPhaseSeen = 0;
     uint64_t worldEpoch = 0;
+    uint64_t worldFogcol = 0; // GS FOGCOL of the world's latest fogged draw
     uint32_t pageH() const { return cls == 0 ? 32u : 64u; }
     uint32_t base() const { return fbp * 32u; }
     GpuView view() const { return tex.get(); }

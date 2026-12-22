@@ -3,6 +3,7 @@
 // the packing of those triangles into the float4 material attributes both shaders index.
 #pragma once
 #include "surface_geometry.h"
+#include <gsr/scene_guide_camera.h>
 #include <gsr/scene_models.h>
 #include <algorithm>
 #include <array>
@@ -44,11 +45,20 @@ struct Texture {
     uint64_t identity = 0;
     std::vector<uint32_t> pixels;
 };
+// The distance fog the raster already mixed into the picture the ray passes work on (display space):
+// pixel = surface * visible + colour * (1 - visible), visible = 1 - (view depth - start) * inverseLength in 0..1.
+struct RayFog {
+    float colour[3]{};
+    float start = 0, inverseLength = 0; // inverseLength 0: no fog
+};
+// From the fog constants of the world's vertex programs and its GS FOGCOL. No fog when the camera has none.
+RayFog rayFog(const SceneGuideCamera& camera, uint64_t fogcol);
 struct RayOptions {
     bool water = true, shadows = false;
     const char* diagnosticDump = nullptr;
     bool requireWaterCoverage = false;
     bool globalIllumination = false, materialReflections = false;
+    RayFog fog;
 };
 using Attribute = std::array<float, 4>;
 // A native cutout's complete texture footprint has alpha > 0. Its original
