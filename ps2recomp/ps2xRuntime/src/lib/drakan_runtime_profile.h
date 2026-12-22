@@ -28,6 +28,10 @@ enum Id {
     CommitRetirement,
     Handoff,
     FairWait,
+    Vu1Idle,     // the VU1 worker waits for a job (spinning included)
+    Vu1Full,     // the EE waits for room in the VU1 worker's queue
+    Vu1Sync,     // the EE waits until the VU1 worker has finished everything
+    FramesAhead, // the EE waits at a flip for an earlier frame (display queue)
     Count
 };
 struct Sample {
@@ -62,7 +66,8 @@ public:
         static constexpr const char* names[] = {
             "guestDispatch", "schedulerIdle",  "workerIdle",       "workerLock", "gif",        "scene",
             "vblank",        "displayCommit",  "otherRecord",      "drainRead",  "drainWrite", "drainTransfer",
-            "drainShutdown", "commitCapacity", "commitRetirement", "handoff",    "fairWait"};
+            "drainShutdown", "commitCapacity", "commitRetirement", "handoff",    "fairWait",   "vu1Idle",
+            "vu1Full",       "vu1Sync",        "framesAhead"};
         // Atomic exchanges bound storage. In-flight calls land in the next window;
         // calls/ns may straddle a report, so aggregate several steady windows.
         std::fprintf(stderr, "[runtime-profile] %.6fs calls/inclusive_ms:", seconds);

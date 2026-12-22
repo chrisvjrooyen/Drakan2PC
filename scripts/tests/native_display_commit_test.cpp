@@ -814,6 +814,33 @@ int main() {
         check(q.retiredCommits == 3 && q.queuedCommits == 3);
         queued.reset();
     }
+    // The display queue: the game waits at a flip while more than `atMost` commits, announced or queued, are
+    // unfinished.
+    neural = false;
+    {
+        auto ahead = bridge(regs, true, true);
+        auto& q = *ahead->m_impl;
+        uint64_t words[GsrBridge::kDisplayWords];
+        ahead->snapshotDisplay(words);
+        ahead->announceCommit();
+        ahead->waitForCommits(1);
+        ahead->announceCommit();
+        auto game = std::async(std::launch::async, [&] { ahead->waitForCommits(1); });
+        check(game.wait_for(std::chrono::milliseconds(5)) == std::future_status::timeout);
+        ahead->commitAnnounced(words); // on its way to the renderer, which has not started: still unfinished
+        check(game.wait_for(std::chrono::milliseconds(5)) == std::future_status::timeout);
+        q.worker = std::thread([&] { q.workerMain(); });
+        check(game.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+        game.get();
+        {
+            std::lock_guard<std::mutex> lock(q.qmtx);
+            check(q.announcedCommits == 1 && q.queuedCommits == 1 && q.retiredCommits == 1);
+            q.stopPresentHandoff = true;
+        }
+        q.presentCv.notify_all();
+        ahead->commitAnnounced(words);
+        ahead->waitForCommits(0);
+    }
     // The synchronous producer obeys the same native (non-NR) handoff.
     neural = false;
     auto synchronous = bridge(regs);

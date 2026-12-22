@@ -21,7 +21,9 @@
 // The game side names the routine: setFinishPollPc (guest pc of the routine's first CSR read) and noteCaller (a key
 // for the next read, taken from the routine's arguments). Without them every read is served the poll way.
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -67,7 +69,31 @@ inline bool verify() {
 // waiting until the worker has fed everything kicked before them. The order in the renderer's queue is the same; the
 // EE no longer stops once per frame and per vertical blank. Needs the render queue (DRAKAN_RENDER_QUEUE, on by
 // default).
+//
+// PS2X_FRAME_QUEUE_TOGGLE=<s> (test): on in the first and off in every second period of s seconds, for a comparison
+// inside one run; logs "[readback] frame queue now on|off at <us> us". The read-back mode does not change with it.
+// Every use decides for one event on the EE thread, so a switch between two events is safe.
+inline bool frameQueueTogglePhaseOn(double period) {
+    using Clock = std::chrono::steady_clock;
+    static const Clock::time_point start = Clock::now();
+    const Clock::time_point now = Clock::now();
+    const long long phase = static_cast<long long>(std::chrono::duration<double>(now - start).count() / period);
+    static std::atomic<long long> logged{-1};
+    long long seen = logged.load(std::memory_order_relaxed);
+    if (seen != phase && logged.compare_exchange_strong(seen, phase))
+        std::fprintf(stderr, "[readback] frame queue now %s at %lld us\n", phase % 2 ? "off" : "on",
+                     static_cast<long long>(
+                         std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count()));
+    return phase % 2 == 0;
+}
+
 inline bool frameQueue() {
+    static const double toggle = [] {
+        const char* text = std::getenv("PS2X_FRAME_QUEUE_TOGGLE");
+        return text ? std::atof(text) : 0.0;
+    }();
+    if (toggle > 0)
+        return frameQueueTogglePhaseOn(toggle);
     static const int fromEnvironment = [] {
         const char* text = std::getenv("PS2X_FRAME_QUEUE");
         return text ? (text[0] == '1' ? 1 : 0) : -1;
@@ -75,6 +101,16 @@ inline bool frameQueue() {
     if (fromEnvironment >= 0)
         return fromEnvironment == 1;
     return configuredMode().load(std::memory_order_relaxed) == Mode::Late;
+}
+
+// How many flipped frames may be unfinished when the game goes on after a flip with the frame queue: this one and the
+// one before it. PS2X_FRAME_QUEUE_AHEAD=<n> (test) overrides it; 0 = no bound here, only the VU1 worker's queue.
+inline uint32_t framesAhead() {
+    static const uint32_t frames = [] {
+        const char* text = std::getenv("PS2X_FRAME_QUEUE_AHEAD");
+        return text ? static_cast<uint32_t>(std::strtoul(text, nullptr, 10)) : 2u;
+    }();
+    return frames;
 }
 
 // With the frame queue the game side also names the routine that decides whether a flip may happen

@@ -291,11 +291,16 @@ void commitDisplay(PS2Runtime& runtime) {
     runtime.memory().processPendingTransfers();
     // PS2X_FRAME_QUEUE=1 (runtime/ps2_readback.h): the commit is queued behind everything the game kicked before
     // the flip, with the display registers of this moment, and the VU1 worker hands it to the renderer when it gets
-    // there. The EE does not wait for the worker; the worker's queue bounds how far it runs ahead.
+    // there. The EE does not wait for the worker.
     if (ps2x_readback::frameQueue() && vu1async::renderQueueEnabled() && !vu1async::onWorker()) {
         std::array<uint64_t, GsrBridge::kDisplayWords> words;
         lease->bridge->snapshotDisplay(words.data());
-        vu1async::submitRenderTask([lease, words] { lease->bridge->commitDisplay(words.data()); });
+        lease->bridge->announceCommit();
+        vu1async::submitRenderTask([lease, words] { lease->bridge->commitAnnounced(words.data()); });
+        // This frame and the one before it may be on their way while the game starts the next. Waiting here, and not
+        // wherever the worker's queue happens to be full, keeps the game's frame times as even as the picture's.
+        if (const uint32_t ahead = ps2x_readback::framesAhead())
+            lease->bridge->waitForCommits(ahead);
         return;
     }
     vu1async::sync();

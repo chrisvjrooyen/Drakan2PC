@@ -343,6 +343,7 @@ struct GsrBridge::Impl {
     bool busy = false;
     bool workerWaiting = false;                     // the worker sleeps on qcv: only then a producer has to wake it
     uint64_t queuedCommits = 0, retiredCommits = 0; // qmtx; at most two submitted frames
+    uint64_t announcedCommits = 0;                  // qmtx; queued ahead of the bridge (announceCommit)
     bool stopping = false;
     std::thread worker;
     std::recursive_mutex rmtx;
@@ -1469,6 +1470,33 @@ void GsrBridge::commitDisplay(const uint64_t* words) {
         s.drainWaitNs.fetch_add(
             std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count(),
             std::memory_order_relaxed);
+}
+
+void GsrBridge::announceCommit() {
+    std::lock_guard<std::mutex> lock(m_impl->qmtx);
+    ++m_impl->announcedCommits;
+}
+
+void GsrBridge::commitAnnounced(const uint64_t* words) {
+    struct Arrived { // also after an exception: the EE must not wait for a commit that will never come
+        Impl& s;
+        ~Arrived() {
+            {
+                std::lock_guard<std::mutex> lock(s.qmtx);
+                --s.announcedCommits;
+            }
+            s.drainedCv.notify_all();
+        }
+    } arrived{*m_impl};
+    commitDisplay(words);
+}
+
+void GsrBridge::waitForCommits(uint32_t atMost) {
+    Impl& s = *m_impl;
+    drakan_runtime_profile::Scope profile(drakan_runtime_profile::FramesAhead);
+    std::unique_lock<std::mutex> lock(s.qmtx);
+    s.drainedCv.wait(lock,
+                     [&] { return s.announcedCommits + s.queuedCommits - s.retiredCommits <= atMost || s.stopping; });
 }
 
 void GsrBridge::vsync(uint64_t vsyncTick) {

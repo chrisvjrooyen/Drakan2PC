@@ -3,9 +3,11 @@
 #include "ThreadNaming.h"
 #include "input/ThreadBoost.h"
 #include "runtime/ps2_memory.h"
+#include "runtime/ps2_readback.h"
 #include "runtime/ps2_render_queue.h"
 #include "../ps2_vu1_batch.h"
 #include "../gs/gs_gsr_batch.h"
+#include "../drakan_runtime_profile.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -14,6 +16,7 @@
 #include <deque>
 #include <exception>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <functional>
 #if defined(_M_X64) || defined(_M_IX86) || defined(__i386__) || defined(__x86_64__)
@@ -51,7 +54,10 @@ struct Job {
 
 thread_local bool t_worker = false;
 thread_local const Meta* t_meta = nullptr;
-constexpr size_t kMaxQueued = 256; // bounded EE/VU pipeline
+// How many jobs the EE may be ahead of the worker. With the display queue (runtime/ps2_readback.h) whole frames are
+// queued and the display commit is what bounds them (GsrBridge::waitForCommits), always at the same place in a frame;
+// a large level starts about 1,750 jobs a frame, so the shorter bound would stop the EE in the middle of one.
+constexpr size_t kMaxQueued = 256, kMaxQueuedFrames = 8192, kMaxQueuedBytes = 64u << 20;
 
 struct Worker {
     std::mutex m;
@@ -60,6 +66,8 @@ struct Worker {
     std::deque<Job> q;
     bool stop = false;
     bool started = false;
+    size_t queuedBytes = 0;
+    uint32_t spaceWaiters = 0; // producers waiting in enqueue for room
     std::thread th;
     // statistics
     std::atomic<uint64_t> jobs{0}, syncs{0}, syncWaits{0}, syncNs{0}, maxQueued{0};
@@ -79,6 +87,9 @@ struct Worker {
             std::vector<vu1batch::Input> batch;
             {
                 std::unique_lock<std::mutex> lock(m);
+                std::optional<drakan_runtime_profile::Scope> idle;
+                if (q.empty())
+                    idle.emplace(drakan_runtime_profile::Vu1Idle);
                 if (q.empty() && !stop && spinCount() != 0) {
                     // Give a nearby producer a short chance to publish
                     // without parking. Never hold its queue mutex here.
@@ -91,17 +102,19 @@ struct Worker {
                     lock.lock();
                 }
                 cvJob.wait(lock, [&] { return !q.empty() || stop; });
+                idle.reset();
                 if (q.empty() && stop)
                     return;
-                const bool wasFull = q.size() == kMaxQueued;
                 job = std::move(q.front());
                 q.pop_front();
+                queuedBytes -= job.data.size();
                 if (vu1batch::enabled() && !job.path3 && !job.task) {
                     batch.push_back({job.mem, std::move(job.data), std::move(job.meta), false, {}});
                     // PATH3 and immutable renderer records are replayed
                     // by the collector, never by geometry workers.
                     while (batch.size() < 64 && !q.empty() && (q.front().task || q.front().mem == job.mem)) {
                         auto& next = q.front();
+                        queuedBytes -= next.data.size();
                         batch.push_back(
                             {next.mem, std::move(next.data), std::move(next.meta), next.path3, std::move(next.task)});
                         q.pop_front();
@@ -109,7 +122,7 @@ struct Worker {
                 }
                 // A completion waiter needs the whole stream, not each
                 // intermediate job. Only a full queue has a space waiter.
-                if (wasFull)
+                if (spaceWaiters)
                     cvDone.notify_all();
             }
             const uint32_t completed = batch.empty() ? 1u : uint32_t(batch.size());
@@ -197,8 +210,20 @@ static void enqueue(Job&& job) {
         }();
         (void)reg;
     }
-    if (w.q.size() >= kMaxQueued)
-        w.cvDone.wait(lock, [&] { return w.q.size() < kMaxQueued; });
+    if (w.q.size() >= kMaxQueued) {
+        const bool frames = ps2x_readback::frameQueue();
+        const auto room = [&] {
+            return w.q.size() < kMaxQueued ||
+                   (frames && w.q.size() < kMaxQueuedFrames && w.queuedBytes < kMaxQueuedBytes);
+        };
+        if (!room()) {
+            drakan_runtime_profile::Scope full(drakan_runtime_profile::Vu1Full);
+            ++w.spaceWaiters;
+            w.cvDone.wait(lock, room);
+            --w.spaceWaiters;
+        }
+    }
+    w.queuedBytes += job.data.size();
     w.q.push_back(std::move(job));
     g_pending.fetch_add(1, std::memory_order_release);
     w.jobs.fetch_add(1, std::memory_order_relaxed);
@@ -237,6 +262,7 @@ void syncSlow() {
     w.syncs.fetch_add(1, std::memory_order_relaxed);
     if (g_pending.load(std::memory_order_acquire) == 0)
         return;
+    drakan_runtime_profile::Scope profile(drakan_runtime_profile::Vu1Sync);
     w.syncWaits.fetch_add(1, std::memory_order_relaxed);
     for (uint32_t n = 0, limit = spinCount(); n < limit; ++n) {
         if (g_pending.load(std::memory_order_acquire) == 0)
