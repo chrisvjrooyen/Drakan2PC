@@ -203,10 +203,18 @@ fn projectedShadowTap(uv: vec2f) -> vec4f {
 }
 
 fn sampleProjectedShadow(uv: vec2f, duvdx: vec2f, duvdy: vec2f) -> vec4f {
+    // Evenly spaced taps without gaps, or every edge shows once per tap (gs_rt_sampling.inc, issue #57).
     let radius = clamp(0.25 * (abs(duvdx) + abs(duvdy)), vec2f(1.0), vec2f(6.0));
-    return 0.25 * (projectedShadowTap(uv - radius) + projectedShadowTap(uv + radius) +
-                   projectedShadowTap(uv + vec2f(radius.x, -radius.y)) +
-                   projectedShadowTap(uv + vec2f(-radius.x, radius.y)));
+    let middle = 0.5 * vec2f(f32(cb.b.y), f32(cb.b.z));
+    if (any(abs(uv - middle) > middle + radius + 0.5)) { return vec4f(0.0); }
+    let taps = clamp(ceil(2.0 * radius * vec2f(textureDimensions(TexA)) * cb.src.zw - 0.01), vec2f(2.0), vec2f(8.0));
+    var sum = vec4f(0.0);
+    for (var y = 0.5; y < taps.y; y += 1.0) {
+        for (var x = 0.5; x < taps.x; x += 1.0) {
+            sum += projectedShadowTap(uv + radius * (2.0 * vec2f(x, y) / taps - 1.0));
+        }
+    }
+    return sum / (taps.x * taps.y);
 }
 
 fn sampleMip(uv: vec2f, l0in: f32, mag: bool, mxl: u32, mmag: u32, mmin: u32, lin: bool) -> vec4f {

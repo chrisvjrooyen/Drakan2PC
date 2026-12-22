@@ -42,6 +42,7 @@ struct LightConstants {
     float ambient[4], lightVector[4][4], lightColor[4][4];
     uint32_t effects[4];
     float zmap[4];
+    float fogColour[4], fogRange[4];
 };
 static_assert(sizeof(CameraConstants) <= 256 && sizeof(LightConstants) <= 256);
 
@@ -775,6 +776,9 @@ bool WgpuRay::render(const PassFrame& f, std::span<const Triangle> triangles,
     lit.scene[3] = topRoot;
     lit.effects[0] = options.water && (water || coverage);
     lit.effects[1] = options.shadows;
+    std::copy(options.fog.colour, options.fog.colour + 3, lit.fogColour);
+    lit.fogRange[0] = options.fog.start;
+    lit.fogRange[1] = options.fog.inverseLength;
     lit.effects[3] = (water ? 1u : 0u) | (coverage ? 2u : 0u) | (options.requireWaterCoverage ? 4u : 0u);
     // Opaque reflections trace glossy materials only (kRayMaterialGlossy). Native assets have none, so without one in
     // the scene the transport passes would trace every pixel for nothing (most of the reflection setting's cost).

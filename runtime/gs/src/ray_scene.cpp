@@ -37,6 +37,20 @@ float packRayMaterial(float roughness, float reflectance) {
     return float(uint32_t(roughness * 255.f + .5f) | (uint32_t(reflectance * 255.f + .5f) << 8) |
                  (glossy ? kRayMaterialGlossy : 0u));
 }
+RayFog rayFog(const SceneGuideCamera& camera, uint64_t fogcol) {
+    // The vertex programs write F = viewportOffset.w - fogClamp.w * clamp(view depth, fogClamp.y, fogClamp.z), 255 at
+    // fogClamp.y (vertex_program.h), and the GS mixes F / 256 of the surface with the fog colour.
+    const float start = camera.fogClamp[1], slope = camera.fogClamp[3];
+    RayFog fog;
+    if (!(camera.flags & SceneGuideCamera::HaveViewport) || !std::isfinite(start) || !std::isfinite(slope) ||
+        start < 0 || slope <= 0)
+        return fog;
+    for (unsigned i = 0; i < 3; ++i)
+        fog.colour[i] = static_cast<float>((fogcol >> (8 * i)) & 0xFF) / 255.0f;
+    fog.start = start;
+    fog.inverseLength = slope / 255.0f;
+    return fog;
+}
 uint32_t rayDiagnosticEffects(std::string_view mode) {
     if (mode == "ao")
         return kRayDiagnosticNoDirect;

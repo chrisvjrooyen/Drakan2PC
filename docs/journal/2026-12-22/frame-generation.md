@@ -154,6 +154,22 @@ PC latency with DLSS and vsync at 30 frames/s was 29 to 70 ms (Reflex' own numbe
 - Streamline's device proxy must stay alive as long as its queue: releasing it crashed the first present.
 - Streamline takes 4.5 to 6.5 s to start. It starts on a thread of its own, only when the setting asks for it.
 
+### DLSS with VSync: seen, not offered yet (23 December)
+
+3840x2160 borderless at 60 Hz, VSync on, game limited to 30, 2x, build c0415ed3, one run each:
+
+| | presents/s | counted as shown/s | different images/s in the recording | step per image | turning camera recorded |
+| --- | --- | --- | --- | --- | --- |
+| FSR 2x | 60 | 60 | 59.8 | half | 3.1 s |
+| DLSS 2x | 60 | 55 to 60 | 60.4 | half | 1.4 s |
+
+With VSync every image gets a refresh of its own, and the images of DLSS reach the screen. With VSync and 2x the game
+itself runs at no more than half the refresh rate, with either generator.
+
+It stays hidden until one more run has shown a clean HUD in its images, a longer turn, ten starts and stops, and the
+settings menu. The commits that offer it by name, with VSync and as 2x only, are ready (2df02616, cbba412f, 45613f1b,
+f9859b19 on `feat/framegen`); Automatic stays with FSR there.
+
 ## Proposed text for the reference and the guides
 
 `docs/guides/settings.md`, Video page:

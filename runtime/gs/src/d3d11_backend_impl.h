@@ -213,7 +213,8 @@ struct RT {
     surface::SurfaceList surface;       // this world's reconstructed surface triangles (written by surfaceBuilder)
     uint64_t surfaceSubmittedEpoch = 0; // GS worker side: last epoch a surface job was submitted for
     uint64_t worldPhaseSeen = 0;
-    uint64_t worldEpoch = 0; // world ownership also exists with SR/NR disabled
+    uint64_t worldEpoch = 0;  // world ownership also exists with SR/NR disabled
+    uint64_t worldFogcol = 0; // GS FOGCOL of the world's latest fogged draw
     SceneGuideCamera neuralCamera;
     uint32_t neuralDepth = 0;
     float neuralZmax = 4294967295.0f;
@@ -585,7 +586,10 @@ struct D3D11Backend::Impl {
     ComPtr<ID3D11Buffer> motionVb;
     uint32_t motionVbCapacity = 0, motionVbOffset = 0, motionVbDrawOffset = 0; // ring: NO_OVERWRITE appends
     ComPtr<ID3D11PixelShader> psHw, psSb, psDisplay, psBlit, psBlitPt, psPresent, psCopyRGBA, psStretchDepth;
-    ComPtr<ID3D11PixelShader> psAmbientOcclusion;
+    ComPtr<ID3D11PixelShader> psAmbientOcclusion, psAmbientOcclusionResolve;
+    ComPtr<ID3D11Texture2D> ambientOcclusionTex; // the unresolved occlusion, as large as the world's render size
+    ComPtr<ID3D11RenderTargetView> ambientOcclusionRtv;
+    ComPtr<ID3D11ShaderResourceView> ambientOcclusionSrv;
     bool ambientOcclusionTried = false;
     AmbientOcclusion lastAppliedOcclusion = AmbientOcclusion::Off;
     void drawAmbientOcclusion(RT& rt);

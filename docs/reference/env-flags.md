@@ -45,7 +45,7 @@ Target-specific debugging such as texture dumps and arbitrary guest function tra
 | `GSR_SURFACE_OVERLAP` | first-char != `0` | on | At a geometry join, finish independent D3D11 model preparation and help process queued surfaces in order. `0` leaves the whole queue to the worker for comparisons. |
 | `GSR_RAY_WORLD_CACHE` | first-char != `0` | on | Incremental world triangle cache. |
 | `GSR_RAY_PACKED_TEXTURES` | first-char != `0` | on | 32-bit packed ray textures. |
-| `GSR_WATER_COVERAGE_DEBUG` | atoi (uint) | 0 | Water coverage debug mode passed to the shader. DXR and WebGPU `4`: the ray scene's receiver colour (texel times vertex colour), black without a receiver; DXR only `5`: the radiance that surface returns to a bounce ray; `6`: the incoming diffuse bounce light alone (white receivers, times four). 4 and 5 need ray shadows or a transport effect, 6 needs global illumination. DXR and WebGPU `7`: the shoreline foam band of each shaded water pixel, red before and green after the bed slope limit ([journal](../journal/2026-12-10/issue47-water-square.md)). |
+| `GSR_WATER_COVERAGE_DEBUG` | atoi (uint) | 0 | Water coverage debug mode passed to the shader. DXR and WebGPU `4`: the ray scene's receiver colour (texel times vertex colour), black without a receiver; DXR only `5`: the radiance that surface returns to a bounce ray; `6`: the incoming diffuse bounce light alone (white receivers, times four). 4 and 5 need ray shadows or a transport effect, 6 needs global illumination. DXR and WebGPU `7`: the shoreline foam band of each shaded water pixel, red before and green after the bed slope limit ([journal](../journal/2026-12-10/issue47-water-square.md)). DXR only `8`: the water map, green and blue groups may hold water, red is water that the map misses. |
 | `GSR_WATER_TIME` | strtof | unset | Fix the water clock (finite, abs < 1e6). |
 | `GSR_RAY_SCENE_DUMP` | string | unset | DXR scene dump path, plus `.models.csv` source metadata, at `GSR_RAY_SCENE_DUMP_EPOCH`. |
 | `GSR_RAY_SCENE_DUMP_EPOCH` | positive integer | `200` | DXR dump world epoch. Pair with the same `GSR_TEMPORAL_DUMP_EPOCH`; early epochs can precede gameplay. Invalid/zero values keep the default. |
@@ -67,6 +67,20 @@ Fresh settings now default reflections off because they can run on opaque scenes
 | `GSR_UPSCALE` | `dlaa`/`quality`/`balanced`/`performance` (case-insens.), else 0 | config | Overrides the upscale mode. |
 | `GSR_UPSCALE_PRESET` | `j`/`k`/`l`/`m`, else auto | config | Overrides the DLSS preset. |
 | `GSR_UPSCALE_SHARP` | atof | config | Overrides sharpness. |
+| `GSR_RAY_WATER_TILES` | `0` | on | `0`: the ray composition looks for water in every pixel group. |
+| `GSR_RAY_UPSCALED_HALF_SHADOWS` | `0` | on | `0`: full-size ray shadow receivers under an upscaler, whatever the picture without it has. |
+| `GSR_RAY_ATTRIBUTE_REUSE` | `0` | on | `0`: copy and compare the attributes of every model in every ray pass. |
+| `GSR_UPSCALE_DIRECT_COMPOSE` | `0` | on | `0`: two passes from the upscaler's output to a target of the same size. |
+| `GSR_UPSCALE_BEYOND_TARGET` | not `0` | off | DLSS writes the window's size when the window is larger than the target. |
+| `GSR_RAY_PARALLEL_PACK` | not `0` | off | The ray pass packs the frame's triangles on a second thread, beside the models. |
+| `GSR_DLSS_GPU_TOGGLE` | seconds | off | Test: alternates the old and the new way of the changes above; logs `[dlss-gpu] now old` or `new`. |
+| `GSR_DLSS_GPU_TOGGLE_PACK` | not `0` | off | Test: with the toggle above, only the packing on two threads alternates. |
+| `DRAKAN_MOTION_SOURCE` | `models`, `draws` | `models` | Object motion of what the model snapshot describes: from the snapshot only, or also from tracked draws as before December 2026. |
+| `GSR_MOTION_LAZY` | first char `0` = off | on | The motion target is made and cleared by the first draw that writes to it. |
+| `GSR_MODEL_MOTION_WORKER` | first char `0` = off | on | Model motion is prepared on its own thread instead of the surface builder's. |
+| `GSR_MODEL_MOTION_GPU` | first char `0` = off | on | Model motion vertices are projected in the vertex shader. |
+| `DRAKAN_SCENE_POSE_ONLY` | first char `0` = off | on | Without ray effects a character is captured as its vertices only. |
+| `GSR_DLSS_CPU_TOGGLE` | `<s>` seconds | off | Test: all of the above switch between old and new every s seconds (`[dlss-cpu] now old or new at <us> us`). |
 | `GSR_UPSCALE_TIMING` | presence | off | Print upscaler GPU timing. Times a resolve path that no longer runs with DLSS Super Resolution; use `GSR_GPU_PASS_TIMING`. With FSR: `[fsr]` lines, medians of 300 calls, GPU time and the CPU time of each part. |
 | `GSR_UPSCALER_TOGGLE` | `<s>:<list>` | off | Test: every s seconds the next of `dlss`, `fsr`, `off` upscales. Renderer only, the game keeps capturing for the configured mode, so compare whole frames through the settings (`scene_ab_bench.py --cycle`). |
 | `GSR_TEST_FSR_DEVICE_LOSS` | number n | off | Test: FSR removes its own Direct3D 12 device at its n-th evaluation, once. |
@@ -271,6 +285,18 @@ variable exists it wins over the `drakan.ini` value of `[section] key`. `DRAKAN_
 | `DRAKAN_SHOW_FPS` / `DRAKAN_FPS_POSITION` | `[video] show_fps` / `fps_position` | 0 / `top-left` |
 | `DRAKAN_DLSS` / `DRAKAN_DLSS_PRESET` / `DRAKAN_DLSS_SHARPNESS` | `[video] dlss` / `dlss_preset` / `dlss_sharpness` | `off` / `auto` / 0.0 |
 | `DRAKAN_UPSCALER` | `[video] upscaler` (`auto`, `dlss`, `fsr`): vendor of the upscaling modes | `auto` |
+| `DRAKAN_FRAME_GENERATION` | `[video] frame_generation`: off, 2x, 3x, 4x | off |
+| `DRAKAN_FRAME_GENERATOR` | `[video] frame_generator`: auto (FSR), fsr, dlss (only with `GSR_FRAMEGEN_DLSS=1`) | auto |
+| `DRAKAN_REFLEX` | `[video] reflex`: off, on, boost | off |
+| `DRAKAN_STREAMLINE_DIR` | folder with NVIDIA's signed Streamline files | the game's folder, then `streamline` in it |
+| `GSR_FRAMEGEN_LOG` | 1: a line every 2 s with game and generated images per second and why images were left out; 2: all of Streamline's log | off |
+| `GSR_FRAMEGEN_ONLY_GENERATED` | the screen shows the generated images alone | off |
+| `GSR_FRAMEGEN_ALWAYS` | generate also when the game alone fills the screen (test) | off |
+| `GSR_FRAMEGEN_FSR_PACING` | "margin ms,variance factor,hybrid spin,wait" for FSR; `0.1,0.1,0,0` is AMD's own (test) | automatic margin |
+| `GSR_FRAME_TIMES` | a file that gets one line per game frame: milliseconds, generated images so far (test) | off |
+| `GSR_FRAMEGEN_DLSS` | 1: DLSS may make images whatever was proven about it, and is in the settings (test) | off |
+| `GSR_FRAMEGEN_DISPLAY` | 1: a log line with the images per second that Windows counts as shown, the presents and those never shown (test) | off |
+| `GSR_FRAMEGEN_IDLE` | the Direct3D 12 presenter runs and nothing is generated (its own cost) | off |
 | `DRAKAN_DLSS_NEURAL` | `[video] dlss_neural` | off |
 | `DRAKAN_DLSS_NEURAL_DIR` | `[video] dlss_neural_runtime`: folder with `nvngx_dlssnr.dll` | `nr` in the play folder, then the play folder |
 | `DRAKAN_DLSS_NEURAL_RESOLUTION` / `DRAKAN_DLSS_NEURAL_STYLE` / `DRAKAN_DLSS_NEURAL_STRENGTH` / `DRAKAN_DLSS_NEURAL_KEEP_COLORS` | `[video] dlss_neural_resolution` (`output`, `render`, `half`) / `dlss_neural_style` / `dlss_neural_strength` / `dlss_neural_keep_colors`; see `dlss.md` "DLSS 5 neural rendering" | `output` / `natural` / 1 / on |
@@ -359,7 +385,7 @@ variable exists it wins over the `drakan.ini` value of `[section] key`. `DRAKAN_
 | `PS2X_READBACK` | How the PAL engine's GS store-image routine (`1dbfa8`) reads pixels. `eager` (PAL default) skips the FINISH poll and still waits for the current pixels in the blocking read. `poll` uses the original FINISH poll followed by the blocking read. `late` lets a read up to 16 KiB use the last result for the same caller and size while a queued task fetches the current pixels. `PS2X_PERF=1` reports read, poll and wait counters. [Readback investigation](../journal/2026-11-12/perf-round2.md) |
 | `PS2X_FRAME_QUEUE` | `1` (default off; `drakan.ini` `[video] frame_queue = 1` sets this and `PS2X_READBACK=late` together, each unless the variable is set; see `../journal/2026-11-14/ootf-cpu-frame.md`): the display commit of a flip and the vertical blank are queued behind the VU1 worker's pending work with the display registers of that moment (`vu1async::submitRenderTask`, `GsrBridge::snapshotDisplay` / `commitDisplay(words)` / `vsync(tick, words)`), and the flip worker's readiness test (`1d78f0`, PAL) gets the last idle value of the VIF1 / GIF status registers instead of waiting for the worker. The renderer sees the same records in the same order; the EE thread no longer waits for the VU1 worker once per frame (`vu1_sync_ms/s` in the perf line goes to 0) and runs ahead by at most the worker's queue (256 jobs). Use with `PS2X_READBACK=late`; with the default read-back the FINISH poll still stops the EE in the views that read back. See `../journal/2026-11-12/perf-round2.md`. |
 | `PS2X_BUS_CUTS` | `0` = off (default on): Short way for gathering DMA chains, and one object scope question per VIF job. |
-| `PS2X_BUS_CUTS_TOGGLE`, `PS2X_BUS_CUTS_VERIFY` | `<s>` seconds / `1` (default off): As above for the bus cuts (`[bus-cuts] now old\|new`). Give two toggles different periods, or their effects cannot be told apart. |
+| `PS2X_BUS_CUTS_TOGGLE`, `PS2X_BUS_CUTS_VERIFY` | `<s>` seconds / `1` (default off): The former way in every second period (`[bus-cuts] now old\|new`) / compare both ways. Give two toggles different periods, or their effects cannot be told apart. |
 | `PS2X_FRAME_QUEUE_AHEAD` | number (default 2): With `PS2X_FRAME_QUEUE=1`: how many display commits may be unfinished when the game thread passes a flip. 0 = no bound by frames; only a full VU1 queue (8,192 jobs or 64 MB) stops it. |
 | `PS2X_FRAME_QUEUE_TOGGLE` | `<s>` seconds (default off): Switches the display queue on and off inside one run (`[readback] frame queue now on\|off`). |
 | `PS2X_READBACK_VERIFY` | `1` with `PS2X_READBACK=late`: every read is done the blocking way and compared with the bytes the late answer would have been; the exact bytes are served. `rb_verified/s`, `rb_diff/s` in the perf line and totals in the `[readback]` line at exit. |

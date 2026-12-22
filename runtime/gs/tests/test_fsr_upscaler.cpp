@@ -575,10 +575,22 @@ int main(int argc, char** argv) {
     try {
         Gpu gpu;
         const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
-        if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &level, 1, D3D11_SDK_VERSION,
-                                     &gpu.dev, nullptr, &gpu.ctx))) {
+        ComPtr<IDXGIAdapter> adapter; // GSR_D3D11_ADAPTER as in the game, for a PC with a second graphics unit
+        if (const char* index = std::getenv("GSR_D3D11_ADAPTER")) {
+            ComPtr<IDXGIFactory1> factory;
+            require(SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) &&
+                        SUCCEEDED(factory->EnumAdapters(static_cast<UINT>(std::atoi(index)), &adapter)),
+                    "GSR_D3D11_ADAPTER names no adapter");
+        }
+        if (FAILED(D3D11CreateDevice(adapter.Get(), adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
+                                     nullptr, 0, &level, 1, D3D11_SDK_VERSION, &gpu.dev, nullptr, &gpu.ctx))) {
             std::puts("skipped: no Direct3D 11 GPU");
             return 77;
+        }
+        if (adapter) {
+            DXGI_ADAPTER_DESC desc{};
+            adapter->GetDesc(&desc);
+            std::printf("adapter: %ls\n", desc.Description);
         }
         std::string status;
         if (!gsr::fsrAvailable(gpu.dev.Get(), status)) {

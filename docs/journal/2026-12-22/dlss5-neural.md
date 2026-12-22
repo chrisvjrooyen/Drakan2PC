@@ -149,13 +149,27 @@ before and after (2 or 3 pairs per row). No other game and no compiler was runni
 - **Video memory** (what appears on creation, with the shared textures): 770 to 850 MB at 2560x2560, 265 MB at half size,
   450 MB at 1706x1706. The compose pass adds about 105 MB at output size and 2560x2560 (two pictures of 8 bytes per pixel,
   calculated).
-- **Switching on** stops the game for 0.8 to 4.2 s, every time and not only the first time in a session, because switching
-  off shuts NGX down (three times in one session: 1.9, 1.7 and 1.7 s). A change of size takes 0.1 to 0.25 s.
-- **What takes the time** (standalone probe, seven starts): starting NGX, 1.0 to 2.0 s. The Direct3D 12 device takes 0.03 s
-  and the capability question nothing. NGX kept running without a feature holds 4 MB of video memory and 34 MB of memory,
-  25 to 164 MB of memory once a feature was made and released. A kept feature holds 693 MB of video memory at 2560x2560 and
-  340 MB at 1280x1280. Making the feature took 0.4 to 3.3 s in the probe but 0.09 to 0.25 s
-  in the game (118 times, median 0.14 s); why is not known.
+- **Switching on** stopped the game for 0.8 to 4.2 s every time, because switching off shut NGX down. Starting NGX is what
+  takes the time: 1.0 to 2.0 s in a standalone probe (seven starts), against 0.03 s for the Direct3D 12 device and 0.09 to
+  0.25 s for the feature in the game (118 times, median 0.14 s). In the probe the feature took 0.4 to 3.3 s; why is not
+  known.
+- **NGX now stays ready while NR is off** and only the feature is released (f7e7cdd5). Ten times on and off in one run
+  (4K window, output size, build c0415ed3): the first switch-on took 2.1 s plus 0.25 s for the feature, the other nine 0.15
+  to 0.17 s in all. Switching off releases the feature in about 0.05 s. A change of size takes 0.1 to 0.25 s.
+
+  | | Video memory of the game | Its private memory |
+  | --- | --- | --- |
+  | before the first use | 1752 MB | 2906 MB |
+  | on, first time | 2749 MB | 3965 MB |
+  | off, first time | 1806 MB | 3123 MB |
+  | on, tenth time | 2551 MB | 3761 MB |
+  | off, tenth time | 1608 MB | 2974 MB |
+
+  So nothing grows. The game gave back about 200 MB of its own in the middle of the run.
+- **Ending.** The game quits with exit code 0 with NR on and with NR off after use, both with and without DLSS SR. When the
+  Direct3D 11 device is lost (pretended, `GSR_TEST_DEVICE_LOSS`) it ends in order as before. When the Direct3D 12 device
+  that FSR, the ray effects and NR share is really removed (`GSR_TEST_FSR_DEVICE_LOSS`), NR switches itself off, the game
+  goes on, and switching NR on again is refused with a reason until the game is restarted.
 
 **Other scenes and preset A**, 4K window, world 2560x2560, build d4dd7b5d, same method:
 
@@ -264,24 +278,55 @@ model on and off.
 more contrast. Close-ups of consecutive frames of the turn show no trail or halo around hair, arms and legs, at output
 and at half size. The half-size change, made four times as strong, does show a hairline along some edges.
 
-## Together with frame generation: not ready yet
+## Together with frame generation
 
 FSR frame generation 2x and NR run at the same time, at output, render and half size and with DLSS SR off, quality and
 performance (`GSR_FRAMEGEN_ALWAYS`, 4K window, build d4dd7b5d). There was no crash and no lost device, and with the game
 held at 30 fps the log counts 30 generated frames a second beside it.
 
-But **switching frame generation on froze the game for 21 s in 2 of 7 starts**, and afterwards modern water and ray shadows
-were off for the session. The other five starts took 49 to 63 ms. NR was on in five of the seven, both freezes among them,
-and off in the other two (1080p window, 30 fps), so these runs do not say whether it is needed for the freeze. The stacks of the stalled threads point to the swap chain change and the ray pass:
+But **switching frame generation on could freeze the game for 21 s** and then leave modern water and ray shadows off for
+the session. A good start takes about 55 ms. On the build without the fix (d4dd7b5d):
+
+| NR | Starts | Frozen |
+| --- | --- | --- |
+| on (4K window) | 5 | 2 |
+| off (4K window, a run made for this) | 16 | 1 |
+| off (1080p window, 30 fps) | 2 | 0 |
+
+So NR is not needed for it. Whether NR makes it likelier cannot be said from so few. The stacks of the stalled threads
+point to the swap chain change and the ray pass:
 
 - the window thread is in `startFrameGen`, in a Direct3D 11 call that waits for the graphics card;
 - the card waits for a ray pass that Direct3D 11 was already told to wait for;
 - the ray pass thread cannot submit it: it waits in Direct3D 12 for a lock of the driver.
 
-The watchdog of the ray pass ends it after 21 s. This is an inference from stacks, not yet proven by a fix. The likely fix
-is to let the ray pass thread finish (`RayWater::finish`) before the swap chain is released.
+The watchdog of the ray pass ends it after 21 s. The fix lets the ray pass thread finish before the swap chain is released
+(`finishRayPass`).
 
-The frame rates of the run with frame generation are left out, because after the freeze it ran without ray effects.
+With the fix (c0415ed3) **80 of 80 starts were clean**, 40 with NR off, 20 at half and 20 at output size, the slowest 104 ms
+(Surdana, 4K window, FSR). At the old rate of 3 in 23 that would happen by luck once in about 70,000 tries.
+
+**What is left of the frame rate** (Surdana, 4K window, world 2560x2560, FSR 2x, build c0415ed3, ray effects on to the
+end; game frames and generated frames per second, counted at the present and not on the screen, which shows 60):
+
+| DLSS | NR | Game + generated | Added per game frame |
+| --- | --- | --- | --- |
+| off | off | 86 + 86 | |
+| off | output | 59 + 59 | 4.7 ms (3 pairs) |
+| off | half | 79 + 79 | 1.2 ms (3 pairs) |
+| performance | off | 88 + 88 | |
+| performance | output | 69 + 69 | 2.4 ms (2 pairs) |
+| performance | half | 77 + 77 | 1.7 ms (2 pairs) |
+
+So with frame generation 2x at 4K, NR at half size leaves about 158 images a second, of which 79 are the game's own, and at
+output size about 118. The model itself takes slightly longer than alone (6.0 and 2.1 ms).
+
+**The picture of the generated images** was recorded from the game's window with `GSR_FRAMEGEN_ONLY_GENERATED`, so that no
+drawn frame is among them: Rynn running with the camera turning, 30 game frames a second, 76 pictures each with NR off and
+at output size (world 2560x2560). NR adds no trails, no double outlines and no flicker: the second difference is 0.85 of
+the change from picture to picture in both. Small frays at the fast foot and hand are there with and without NR, so they
+come from the generation. Not judged: how evenly the images reach the screen, half size, 3x and 4x, and DLSS frame
+generation.
 
 ## Proposed text for the reference docs and the guide
 
@@ -299,7 +344,7 @@ The frame rates of the run with frame generation are left out, because after the
 >
 > | Key | Values (default first) | Meaning |
 > | --- | --- | --- |
-> | `dlss_neural` | 0, 1 | off, on. Each time it is switched on the game stops for 1 to 4 s |
+> | `dlss_neural` | 0, 1 | off, on. The first time in a session the game stops for a second or two |
 > | `dlss_neural_resolution` | `output`, `render`, `half` | the finished 3D picture; the reduced picture before DLSS SR (the same as output with SR off); half the width and height, of which only the change is added to the full picture |
 > | `dlss_neural_keep_colors` | 1, 0 | 1: only its change of brightness is used and the hues stay the game's; 0: its own colours too (brown cloth turns purple, skin pink) |
 > | `dlss_neural_style` | `natural`, `standard`, `cinematic` | how it treats light and contrast. Standard darkens faces |
