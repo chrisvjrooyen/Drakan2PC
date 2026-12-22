@@ -2675,6 +2675,73 @@ static void hudAtlasBilinearTest(Config cfg) {
     }
 }
 
+// Issues #8 and #53: the game builds the colour ramp of its sky dome in a 64 x 64 raw 24-bit texture, writes only two
+// bands of a few rows and point samples inside them. The other rows are whatever the video memory held before. With
+// bilinear forced by the player the last written row blended with the memory next to it, which drew a dark or striped
+// gradient along one side of every sky polygon. The game's own point sampling must stay for such a texture, and forced
+// bilinear must still smooth ordinary ones.
+static void skyRampFilterTest(Config cfg) {
+    cfg.textureUpscale = 1;
+    for (const uint32_t filter : {0u, 2u})
+        for (const uint32_t psm : {0x01u, 0x00u}) { // PSMCT24, PSMCT32
+            cfg.textureFilter = filter;
+            cfg.scale = 2;
+            auto gs = Renderer::create(cfg);
+            if (!gs) {
+                ++g_fail;
+                continue;
+            }
+            constexpr uint32_t tbp = 0x2000;
+            std::vector<uint8_t> ramp(64 * 64 * 4, 0); // uploaded as 32-bit words, which hold a 24-bit texture too
+            for (int y : {0, 1, 2, 3, 4, 5, 6, 32, 33, 34, 35, 36, 37, 38})
+                for (int x = 0; x < 64; ++x) {
+                    const uint8_t fog[4] = {162, 174, 178, 128};
+                    std::memcpy(&ramp[(static_cast<size_t>(y) * 64 + x) * 4], fog, 4);
+                }
+            Gif g;
+            uploadImage(g, tbp, 1, 0, 0, 0, 64, 64, ramp);
+            g.ad({{FRAME_1, 8ull << 16},
+                  {ZBUF_1, 140ull | (1ull << 32)},
+                  {XYOFFSET_1, kOfs},
+                  {SCISSOR_1, 511ull << 16 | (511ull << 48)},
+                  {COLCLAMP, 1},
+                  {TEST_1, mkTest(0, 1, 0, 0, 0, 0, 0, 1)},
+                  {TEX1_1, 0},
+                  {CLAMP_1, 5},
+                  {TEX0_1, mkTex0(tbp, 1, psm, 6, 6, 1, 1, 0, 0, 0, 0, 0)}});
+            // One sky polygon per band; V runs across it, from the first to the end of the last written row.
+            auto polygon = [&](int top, int bottom, float v0, float v1) {
+                g.tag(4, true, true, mkPrim(4, 0, 1, 0, 0, 1), 0, 3, 0x513);
+                for (unsigned i = 0; i < 4; ++i) {
+                    const float u = i & 2 ? 63.0f : 1.0f, v = i & 1 ? v1 : v0;
+                    g.qw(static_cast<uint32_t>(u * 16) | (static_cast<uint64_t>(v * 16) << 32), 0);
+                    g.qw(128 | (128ull << 32), 128 | (128ull << 32));
+                    g.qw(xy(i & 1 ? 400 : 100, i & 2 ? bottom : top), 0);
+                }
+            };
+            polygon(40, 200, 0.0f, 6.9375f);
+            polygon(240, 400, 32.0f, 38.9375f);
+            gs->submitGifPacket(GifPath::Path3, g.d.data(), static_cast<uint32_t>(g.d.size()));
+            Image image;
+            if (!gs->captureFramebuffer(0, 8, 0, 512, 512, image)) {
+                ++g_fail;
+                continue;
+            }
+            int worst = 0;
+            for (const int y : {120, 320})
+                for (int x = 204; x < 796; ++x) {
+                    const uint8_t* p = &image.rgba[(static_cast<size_t>(y) * 2 * image.width + x) * 4];
+                    worst = std::max({worst, std::abs(p[0] - 162), std::abs(p[1] - 174), std::abs(p[2] - 178)});
+                }
+            std::printf("sky ramp, filter %u, %s: largest difference from the written colour %d\n", filter,
+                        psm ? "24-bit" : "32-bit", worst);
+            if (filter == 0 || psm == 0x01u)
+                expectTrue(worst <= 1, "a sky polygon shows only the written rows of its ramp");
+            else
+                expectTrue(worst > 20, "forced bilinear still blends the rows of an ordinary texture");
+        }
+}
+
 // Replay a world-to-loading boundary before host menu state catches up.
 // Loading foreground keeps one centre canvas regardless of gameplay HUD size.
 static void loadingCanvasTest(Config cfg) {
@@ -3224,7 +3291,10 @@ int main(int argc, char** argv) {
         return g_fail ? 1 : 0;
     }
     for (int i = 1; i < argc; ++i)
-        if (!std::strcmp(argv[i], "--ambient-occlusion-only")) {
+        if (!std::strcmp(argv[i], "--sky-ramp-only")) {
+            skyRampFilterTest(cfg);
+            return g_fail ? 1 : 0;
+        } else if (!std::strcmp(argv[i], "--ambient-occlusion-only")) {
             ambientOcclusionTest(cfg);
             ambientOcclusionGrazingTest(cfg);
             ambientOcclusionSilhouetteTest(cfg);
@@ -3484,6 +3554,7 @@ int main(int argc, char** argv) {
     motionBatchTest(cfg);
     hudClusterTest(cfg);
     hudAtlasBilinearTest(cfg);
+    skyRampFilterTest(cfg);
     loadingCanvasTest(cfg);
     ambientOcclusionTest(cfg);
     ambientOcclusionGrazingTest(cfg);

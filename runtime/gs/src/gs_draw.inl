@@ -1057,7 +1057,13 @@ void GSR_IMPL::buildConstants(Draw& d) {
     k.d[2] = (uint32_t)(s.dimx & 0xFFFFFFFFull);
     k.d[3] = (uint32_t)(s.dimx >> 32);
     k.e[0] = (float)kk / 16.0f;
-    k.e[1] = (float)cfg.textureFilter;
+    // The sky dome's colour ramp is a raw 24-bit texture of which the game writes two bands of a few rows and point
+    // samples inside them; the other rows hold leftover video memory. Forced bilinear blended the last written row with
+    // it: a dark or striped gradient along one side of every sky polygon (issues #8 and #53). No disc or pack texture
+    // is raw 24-bit colour, so a point-sampled one without mip levels keeps the game's filter.
+    const bool rawRamp = haveTex && !tb.isRT && (uint32_t)bitsOf(s.tex0, 20, 6) == PSM_CT24 && mxl == 0 && mmag == 0 &&
+                         mmin != 1 && mmin < 4;
+    k.e[1] = rawRamp ? 0.0f : (float)cfg.textureFilter;
     if (haveTex && tb.isRT) {
         const uint32_t tpsm = (uint32_t)bitsOf(s.tex0, 20, 6);
         k.e[2] = (tpsm == PSM_CT24) ? 1.0f : ((tpsm == PSM_CT16 || tpsm == PSM_CT16S) ? 2.0f : 0.0f);
