@@ -684,6 +684,7 @@ void D3D11Backend::Impl::resize(uint32_t w, uint32_t h) {
         return;
     if (!swap || gone())
         return;
+    finishRayPass();
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
     swapRtv.Reset();
     deviceOk(swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, swapFlags()), "window resize");

@@ -10,9 +10,10 @@
 // (0 = as fast as it can); the rate it really gets is printed for every half second.
 //
 // Options behind these: --screen covers the whole screen without a frame, as the game does; --driven numbers and marks
-// the frames as the game's threads do; --lose=<microseconds> removes the Direct3D 12 device that long after a running
-// frame began, and checks that the presenter ends with a reason, that Direct3D 11 can take the window back and that
-// frame generation can be switched on again or says why not.
+// the frames as the game's threads do, --driven=<n> from a simulation thread that runs n frames ahead;
+// --lose=<microseconds> removes the Direct3D 12 device that long after a running frame began, and checks that the
+// presenter ends with a reason, that Direct3D 11 can take the window back and that frame generation can be switched on
+// again or says why not.
 #include "present12.h"
 
 #include <gsr/latency.h>
@@ -24,10 +25,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -248,13 +251,15 @@ int measure(const std::vector<Shot>& shots, uint32_t w, const std::string& folde
 
 int main(int argc, char** argv) {
     bool wholeScreen = false, driven = false;
-    int loseUs = -1;
+    int loseUs = -1, ahead = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string option = argv[i];
         if (option.rfind("--", 0) != 0)
             continue;
         wholeScreen |= option == "--screen";
-        driven |= option == "--driven";
+        driven |= option.rfind("--driven", 0) == 0;
+        if (option.rfind("--driven=", 0) == 0)
+            ahead = std::atoi(option.c_str() + 9);
         if (option.rfind("--lose=", 0) == 0)
             loseUs = std::atoi(option.c_str() + 7);
         std::rotate(argv + i, argv + i + 1, argv + argc);
@@ -366,11 +371,41 @@ int main(int argc, char** argv) {
             return value(t[2]) + value(t[3]);
         };
         const double cpuBefore = cpu();
+        std::mutex queueMutex;
+        std::condition_variable queueChanged;
+        int queued = 0;
+        bool simulationEnds = false;
+        std::thread simulation;
+        if (ahead > 0 && fps > 0)
+            simulation = std::thread([&] {
+                auto due = Clock::now();
+                for (;;) {
+                    due += std::chrono::nanoseconds(int64_t(1e9 / fps));
+                    std::this_thread::sleep_until(due);
+                    gsr::latency::simulationDone();
+                    {
+                        std::unique_lock lock(queueMutex);
+                        queueChanged.wait(lock, [&] { return queued < ahead || simulationEnds; });
+                        if (simulationEnds)
+                            return;
+                        ++queued;
+                    }
+                    queueChanged.notify_all();
+                    gsr::latency::simulationNext();
+                }
+            });
         while (std::chrono::duration<double>(Clock::now() - begin).count() < playSeconds) {
             MSG msg;
             while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
                 DispatchMessageW(&msg);
-            if (fps > 0) {
+            if (simulation.joinable()) {
+                std::unique_lock lock(queueMutex);
+                if (!queueChanged.wait_for(lock, std::chrono::milliseconds(200), [&] { return queued > 0; }))
+                    continue;
+                --queued;
+                lock.unlock();
+                queueChanged.notify_all();
+            } else if (fps > 0) {
                 next += std::chrono::nanoseconds(int64_t(1e9 / fps));
                 std::this_thread::sleep_until(next);
             } else if (HANDLE wait = presenter.waitHandle()) {
@@ -378,7 +413,7 @@ int main(int argc, char** argv) {
                 CloseHandle(wait);
             }
             ++frame;
-            if (driven) { // the flip: the frame goes to the renderer and the next one begins
+            if (driven && !simulation.joinable()) { // the flip: the frame goes to the renderer and the next one begins
                 gsr::latency::simulationDone();
                 gsr::latency::simulationNext();
             }
@@ -482,6 +517,14 @@ int main(int argc, char** argv) {
             }
         }
         const double ran = std::chrono::duration<double>(Clock::now() - begin).count();
+        if (simulation.joinable()) {
+            {
+                std::lock_guard lock(queueMutex);
+                simulationEnds = true;
+            }
+            queueChanged.notify_all();
+            simulation.join();
+        }
         const double cores = (cpu() - cpuBefore) / ran;
         if (later)
             std::printf("  (game frames/s, every half second)\n");
