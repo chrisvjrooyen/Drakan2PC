@@ -1168,7 +1168,6 @@ struct D3D11Backend::Impl {
     uint32_t joinCount = 0;
     bool joinRefused = false;
     std::vector<uint8_t> joinKept;
-    std::vector<float> joinAlpha; // the smallest vertex alpha of each segment (surface::DrawInput::vertexAlpha)
     std::vector<TexBind> joinTextures;
     std::vector<JoinDraw<GpuView>> joinDraws;
     bool terrainLayersActive() const; // prepareTerrain would add terrain layers (d3d11_terrain.cpp)
