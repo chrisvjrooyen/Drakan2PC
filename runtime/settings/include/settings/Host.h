@@ -50,6 +50,8 @@ struct HostCaps {
     bool dlssNvidia = false; // the DLSS rows drive NVIDIA DLSS (Direct3D 11), not the portable temporal AA: credit it
     bool dlssNeural = false;
     std::string dlssNeuralStatus;
+    bool frameGeneration = false;      // the renderer can hand its frames to a generator: frame_generation and its rows
+    std::string frameGenerationStatus; // what runs, or why nothing does
     bool modernWater = false;
     std::string modernWaterStatus;
     bool polyNearClip = false;    // polygon near-plane clip hook installed: poly_near_clip

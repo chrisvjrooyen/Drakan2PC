@@ -637,6 +637,8 @@ void D3D11Backend::Impl::makeSwapRtv() {
 void D3D11Backend::Impl::resize(uint32_t w, uint32_t h) {
     if (!w || !h)
         return;
+    if (!gone() && resizeFrameGen(w, h))
+        return;
     if (!swap || gone())
         return;
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
@@ -859,6 +861,8 @@ void D3D11Backend::Impl::applyLive(const LiveSettings& ls) {
     }
     if (ls.mask & L::F_VSYNC)
         vsyncOn = ls.vsync;
+    if (ls.mask & L::F_FRAMEGEN)
+        setFrameGeneration(ls.frameGen);
     if (ls.mask & L::F_LATENCY) {
         ComPtr<IDXGISwapChain2> sc2;
         if (swap && SUCCEEDED(swap.As(&sc2)))

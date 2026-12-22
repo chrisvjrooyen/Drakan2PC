@@ -55,6 +55,7 @@
 #include "temporal_presentation.h"
 #include "surface_geometry.h"
 #include "ray_pass_loader.h"
+#include "d3d11_framegen.h"
 #include "ray_water.h"
 #include "shader_compile_d3d.h"
 #include "surface_builder.h"
@@ -300,6 +301,7 @@ public:
     bool waterRenderingAvailable(std::string& status) const override;
     std::string waterRenderingStatus() const override;
     std::string rayTracingStatus() const override;
+    std::string frameGenerationStatus() const override;
     static bool waitPresentHandle(void* wait, uint32_t timeoutMs);
     struct Impl;
 
@@ -535,6 +537,25 @@ struct D3D11Backend::Impl {
     ComPtr<IDXGISwapChain1> swap;
     ComPtr<ID3D11RenderTargetView> swapRtv;
     uint32_t swapW = 0, swapH = 0;
+    // ---- frame generation (d3d11_framegen.cpp): null until the setting is turned on for the first time. While its
+    // presenter exists there is no Direct3D 11 swap chain (`swap` and `swapRtv` are null).
+    std::unique_ptr<framegen::Host> frameGen;
+    void setFrameGeneration(const framegen::Request& wanted);
+    bool frameGenShows() const { return frameGen && frameGen->presenter; } // presents go through the presenter
+    bool frameGenGuides() const { return frameGen && frameGen->guides; }   // worlds need depth and motion for it
+    void frameGenLatched(); // frame boundary, after the display was latched
+    void updateFrameGen();
+    bool startFrameGen(framegen::Generator which);
+    void stopFrameGen();
+    bool resizeFrameGen(uint32_t w, uint32_t h); // false: the Direct3D 11 swap chain is in use
+    void captureFrameGenWorld(RT& rt, const nr::guides::Textures& guides, const nr::guides::FrameConstants& constants);
+    int presentFrameGen();
+    std::string frameGenStatus() const;
+    // Depth buffers are made as readable textures: some effect reads the world's depth.
+    bool readableWorldDepth() const {
+        return upMode || neuralEnabled || modernWater || rayShadows || rayReflections || rayGlobalIllumination ||
+               cfg.ambientOcclusion != AmbientOcclusion::Off || frameGenGuides();
+    }
     std::string adapter;
     bool ok = false;
 
@@ -848,6 +869,7 @@ struct D3D11Backend::Impl {
     // ~D3D11Backend joins the prewarm threads before it releases NGX and the pools; an Impl destroyed on its own (the
     // renderer tests) still has to, or the joinable prewarmThread calls std::terminate. Joining twice is harmless.
     ~Impl() {
+        frameGen.reset(); // stops its present thread before anything it draws from is released
         joinPrewarm();
         closeSwapWait();
     }

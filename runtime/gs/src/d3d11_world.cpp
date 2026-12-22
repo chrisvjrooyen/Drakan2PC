@@ -363,13 +363,13 @@ void D3D11Backend::Impl::clearMotionTarget(RT& rt) {
 // tracked (no temporal world, or an open scope without object or mesh, which History::track refuses whatever the
 // vertices; its ordinals are never looked up).
 bool D3D11Backend::Impl::joinKeepsMotion() const {
-    const bool active = motionWorldOpen && (neuralEnabled || upMode);
+    const bool active = motionWorldOpen && (neuralEnabled || upMode || frameGenGuides());
     return !active || !objectScope.objectId || !objectScope.meshId;
 }
 
 bool D3D11Backend::Impl::prepareObjectMotion(RT& rt, const GsDrawState& s, const DrawVertex* vertices, uint32_t count,
                                              float sx, float sy) {
-    const bool active = motionWorldOpen && (neuralEnabled || upMode) && rt.neuralState == 1;
+    const bool active = motionWorldOpen && (neuralEnabled || upMode || frameGenGuides()) && rt.neuralState == 1;
     if (!active || gone())
         return false;
     if (!ensureMotionTarget(rt))
@@ -662,7 +662,9 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
     const bool wantRayScene = wantRayEffect && rayPass();
     wantNR = false;
     const bool wantSR = rt.temporalSR && combinedSr;
-    if ((!wantNR && !wantSR && !wantRayScene) || !neuralGuides)
+    const bool wantFrameGen = frameGenGuides(); // needs the guides, changes nothing in the picture
+    const bool changesWorld = wantNR || wantSR || wantRayScene;
+    if ((!changesWorld && !wantFrameGen) || !neuralGuides)
         return;
     if (wantNR && neuralLastPresent == presentCount) {
         recoverReducedWorld(rt);
@@ -746,7 +748,7 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
         traceRayScene(rt, run, textures, constants, guide, success);
     if (runtimeFlags().vertexSurfaceGpu)
         endGpuSurfaceWorld(rt);
-    if (success && (wantNR || wantSR) && nativeModels)
+    if (success && (wantNR || wantSR || wantFrameGen) && nativeModels)
         prepareModelGuides(constants, success);
     nr::guides::Size neuralSize{};
     // Evaluates NR on the given exact-size guides into t.output. Output mode runs it on the SR output (output size);
@@ -835,7 +837,7 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
             else if (!restoredDepth)
                 neuralStatusText = "Temporal output depth restoration failed: " + upStatusText;
             success = success && composed && restoredDepth;
-        } else if (!wantSR && success)
+        } else if (!wantSR && success && changesWorld)
             success = neuralGuides->composeRgb(rt.rtv.Get(), wantNR);
         else if (wantSR) {
             auto* image = snapshot(rt, nullptr);
@@ -871,14 +873,13 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
         modelMotion.commit(nativeModels);
         neuralPreviousXY[0] = rt.neuralXY[0];
         neuralPreviousXY[1] = rt.neuralXY[1];
-        rt.copyValid = false;
-        rt.dirty = true;
-        ++rt.writes;
-        rt.dy0 = 0;
-        rt.dy1 = std::min(rt.h, guide.frame.height);
+        if (wantFrameGen)
+            captureFrameGenWorld(rt, textures, constants);
         if (wantNR)
             neuralStatusText = "DLSS 5 evaluated and composed; awaiting presentation";
     }
+    if (!changesWorld)
+        return;
     rt.copyValid = false;
     rt.dirty = true;
     ++rt.writes;

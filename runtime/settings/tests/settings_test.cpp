@@ -263,6 +263,14 @@ static void testLoad() {
     f = loadAll("[video]\ndlss_neural = on\ndlss = off\n", "");
     CHECK(f.video.dlssNeural && f.video.dlss == "off");
     CHECK(f.video.dlssNeuralResolution == "output"); // default
+    // Frame generation: off by default, unknown words keep the default, "on" is the smallest amount.
+    CHECK(f.video.frameGeneration == "off" && f.video.frameGenerator == "auto" && f.video.reflex == "off");
+    f = loadAll("[video]\nframe_generation = 4X\nframe_generator = FSR\nreflex = Boost\n", "");
+    CHECK(f.video.frameGeneration == "4x" && f.video.frameGenerator == "fsr" && f.video.reflex == "boost");
+    f = loadAll("[video]\nframe_generation = on\nframe_generator = intel\nreflex = maybe\n", "");
+    CHECK(f.video.frameGeneration == "2x" && f.video.frameGenerator == "auto" && f.video.reflex == "off");
+    f = loadAll("[video]\nframe_generation = 8x\n", "");
+    CHECK(f.video.frameGeneration == "off");
     f = loadAll("[video]\ndlss_neural_resolution = Render\n", "");
     CHECK(f.video.dlssNeuralResolution == "render");
     f = loadAll("[video]\ndlss_neural_resolution = half\n", "");

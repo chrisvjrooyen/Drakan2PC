@@ -291,6 +291,8 @@ struct DrakanSettingsHost final : CommonSettingsHost {
         c.dlss = drakan_dlss::available();
         c.dlssStatus = drakan_dlss::status();
         c.dlssNvidia = g_gs && g_gs->api() == gsr::Config::Api::D3D11;
+        c.frameGeneration = c.dlssNvidia; // the Direct3D 11 renderer
+        c.frameGenerationStatus = drakan_dlss::frameGenerationStatus();
         c.terrainDetail = g_gs && g_gs->api() == gsr::Config::Api::D3D11;
         c.materialDetail = g_gs && g_gs->api() == gsr::Config::Api::D3D11;
         c.dlssNeural = drakan_dlss::neuralAvailable();
@@ -380,6 +382,8 @@ struct DrakanSettingsHost final : CommonSettingsHost {
                                                                                                                   : 0u);
         if (n.dlss != p.dlss || n.dlssPreset != p.dlssPreset || n.dlssSharpness != p.dlssSharpness)
             drakan_dlss::setMode(n.dlss, n.dlssPreset, n.dlssSharpness);
+        if (n.frameGeneration != p.frameGeneration || n.frameGenerator != p.frameGenerator || n.reflex != p.reflex)
+            drakan_dlss::setFrameGeneration(n.frameGeneration, n.frameGenerator, n.reflex);
         if (n.dlssNeuralResolution != p.dlssNeuralResolution)
             drakan_dlss::setNeuralResolution(n.dlssNeuralResolution);
         if (n.dlssNeural != p.dlssNeural)

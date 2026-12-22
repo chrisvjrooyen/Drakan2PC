@@ -42,6 +42,10 @@ void setMode(const std::string& mode, const std::string& preset,
 bool available(std::string* why = nullptr);
 // "DLSS SR Quality 1024x1024 -> 1536x1536, preset K" or the reason it is off / unavailable.
 std::string status();
+// Frame generation (gsr.h, Renderer::setFrameGeneration), live: [video] frame_generation off | 2x | 3x | 4x,
+// frame_generator auto | dlss | fsr, reflex off | on | boost. Also keeps the object motion hooks on while it runs.
+void setFrameGeneration(const std::string& amount, const std::string& generator, const std::string& reflex);
+std::string frameGenerationStatus();
 void setNeural(bool on);
 // [video] dlss_neural_resolution: "output" (default; NR on the SR output) | "render" (NR on the reduced raster
 // before SR). Anything else reads as output. Live.

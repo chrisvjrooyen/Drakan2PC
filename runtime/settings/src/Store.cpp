@@ -570,6 +570,33 @@ const std::vector<Field>& fields() {
          "DLSS 5)"},
         {"video", "dlss_sharpness", false, GETF(video.dlssSharpness, "%.2f"), SETF(video.dlssSharpness),
          "optional extra sharpening of the DLSS image, 0 .. 1"},
+        {"video", "frame_generation", false, GETS(video.frameGeneration),
+         [](Settings& s, const std::string& v) {
+             std::string u = lower(trim(v));
+             if (u == "off" || u == "2x" || u == "3x" || u == "4x")
+                 s.video.frameGeneration = u;
+             else if (u == "on")
+                 s.video.frameGeneration = "2x";
+         },
+         "frame generation: off | 2x | 3x | 4x images shown for each frame of the game. Movement looks smoother; the "
+         "game does not run faster and does not react sooner. Needs renderer = d3d11; 3x and 4x need a GeForce RTX "
+         "50 card"},
+        {"video", "frame_generator", false, GETS(video.frameGenerator),
+         [](Settings& s, const std::string& v) {
+             std::string u = lower(trim(v));
+             if (u == "auto" || u == "dlss" || u == "fsr")
+                 s.video.frameGenerator = u;
+         },
+         "what makes the extra images: auto (DLSS where the card has it, else FSR) | dlss (GeForce RTX 40 or 50) | fsr "
+         "(any recent card, 2x)"},
+        {"video", "reflex", false, GETS(video.reflex),
+         [](Settings& s, const std::string& v) {
+             std::string u = lower(trim(v));
+             if (u == "off" || u == "on" || u == "boost")
+                 s.video.reflex = u;
+         },
+         "NVIDIA Reflex while DLSS makes the extra images: off | on | boost (also keeps the card's clock high). DLSS "
+         "frame generation cannot run without it, so off acts as on"},
         {"video", "ambient_occlusion", false, GETS(video.ambientOcclusion),
          [](Settings& s, const std::string& v) {
              const std::string mode = lower(trim(v));
@@ -1031,6 +1058,9 @@ std::string settingLabel(const std::string& key) {
         {"video.dlss", "DLSS"},
         {"video.dlss_preset", "DLSS model"},
         {"video.dlss_sharpness", "DLSS sharpness"},
+        {"video.frame_generation", "Frame generation"},
+        {"video.frame_generator", "Frame generator"},
+        {"video.reflex", "NVIDIA Reflex"},
         {"video.hud_aspect_correct", "HUD aspect correction"},
         {"video.hud_scale", "HUD size"},
         {"video.smooth_menu_highlight", "Smooth menu highlight"},

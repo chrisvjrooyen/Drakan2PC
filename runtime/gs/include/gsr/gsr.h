@@ -304,7 +304,7 @@ public:
     // mutex).
     void presentLatched();
     // Blocks (without holding the renderer lock) until the swapchain can accept a new frame (frame-latency waitable
-    // object), at most timeoutMs.
+    // object; with frame generation on, a free image of its presenter), at most timeoutMs.
     bool waitForPresent(uint32_t timeoutMs);
     void setVsync(bool on); // live (see "Live settings"); vsyncEnabled() reports the requested value
     bool vsyncEnabled() const;
@@ -403,6 +403,13 @@ public:
     bool waterRenderingAvailable(std::string& status) const;
     std::string waterRenderingStatus() const;
     std::string rayTracingStatus() const;
+    // Frame generation (Direct3D 11 renderer; docs/reference/dlss.md): `multiplier` images are shown for each frame the
+    // game draws (1 = off, 2..4), made by `generator` (0 = automatic, 1 = DLSS, 2 = FSR). `reflex` is NVIDIA's low
+    // latency mode while DLSS generates (0 off, 1 on, 2 boost). Live; the window's swap chain changes at the next
+    // present. Generated images raise smoothness only: the game neither runs faster nor reacts sooner.
+    void setFrameGeneration(uint32_t multiplier, uint32_t generator, uint32_t reflex);
+    bool frameGenerationRequested() const;
+    std::string frameGenerationStatus() const; // one sentence for the settings page
     bool neuralRenderingAvailable(std::string& status) const;
     std::string neuralRenderingStatus() const;
 

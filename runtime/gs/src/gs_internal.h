@@ -4,6 +4,7 @@
 #include "gsr/vertex_batch.h"
 #include "gsr/vertex_path.h"
 #include "gsr/vertex_program.h"
+#include "framegen_policy.h"
 #include "gs_mem.h"
 #include "motion_segments.h"
 
@@ -172,6 +173,7 @@ struct LiveSettings {
         F_HWFILTER = 1u << 25,
         F_AMBIENT_OCCLUSION = 1u << 26,
         F_TONE = 1u << 27,
+        F_FRAMEGEN = 1u << 28,
     };
     uint32_t mask = 0;
     bool terrainDetail = false, terrainCliffs = false;
@@ -197,6 +199,7 @@ struct LiveSettings {
     bool neuralRender = false; // F_NEURAL_RES: NR on the reduced raster before SR
     bool modernWater = false, rayReflections = false, rayShadows = false, rayGlobalIllumination = false;
     AmbientOcclusion ambientOcclusion = AmbientOcclusion::Off;
+    framegen::Request frameGen; // F_FRAMEGEN
 };
 
 // process wide texture hash exclusion list (gsr::excludeTextureHash)
@@ -321,6 +324,7 @@ public:
     virtual bool waterRenderingAvailable(std::string& status) const = 0;
     virtual std::string waterRenderingStatus() const = 0;
     virtual std::string rayTracingStatus() const = 0;
+    virtual std::string frameGenerationStatus() const { return "Frame generation needs the Direct3D 11 renderer"; }
 };
 
 // GSR_RB_SKIP=0 turns off the readback avoidance (clean-block reads, dirty-row trimming, no-op local copies) and
@@ -407,6 +411,7 @@ public:
     bool waterRenderingAvailable(std::string& status) const;
     std::string waterRenderingStatus() const;
     std::string rayTracingStatus() const;
+    std::string frameGenerationStatus() const;
 
     Config::Api api() const { return m_kind; }
     bool deviceLost(std::string* reason = nullptr) const;

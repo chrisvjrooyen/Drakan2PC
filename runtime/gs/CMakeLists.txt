@@ -79,6 +79,10 @@ if(DRAKAN_BUILD_RUNTIME_TESTS)
   target_include_directories(gsr_test_device_loss PRIVATE src)
   target_link_libraries(gsr_test_device_loss PRIVATE drakan::gs_headers)
   add_test(NAME device_loss_policy COMMAND gsr_test_device_loss)
+  # Frame generation decisions (src/framegen_policy.h): generator, pauses, resets, rings, frame numbers.
+  add_executable(gsr_test_framegen_policy tests/test_framegen_policy.cpp)
+  target_include_directories(gsr_test_framegen_policy PRIVATE src)
+  add_test(NAME framegen_policy COMMAND gsr_test_framegen_policy)
   add_executable(gsr_test_texup tests/test_texup.cpp)
   target_link_libraries(gsr_test_texup PRIVATE drakan::texture drakan::options)
   target_include_directories(gsr_test_texup PRIVATE src)
@@ -187,6 +191,7 @@ add_library(gsr_core STATIC
   src/image_io.cpp
   src/runtime_flags.cpp src/runtime_flags.h
   src/thread_name.cpp src/thread_name.h
+  src/latency.cpp include/gsr/latency.h src/framegen_policy.h
   src/motion_history.cpp src/motion_history.h
   src/guide_camera.cpp src/guide_camera.h
   src/ray_scene.cpp src/ray_scene.h src/ray_bvh.cpp src/ray_bvh.h src/ray_normals.h src/surface_geometry.h src/surface_builder.h src/resident_scene.h
@@ -306,10 +311,11 @@ add_library(gsr_d3d11_backend STATIC
   src/temporal.cpp src/temporal.h
   src/nr_guides.cpp src/nr_guides.h src/sr_combined.cpp src/sr_combined.h
   src/ray_water.cpp src/ray_water.h
+  src/d3d11_framegen.cpp src/d3d11_framegen.h src/present12.cpp src/present12.h src/framegen_generator.h
   src/gs_mem.h src/gs_texdecode.h src/gs_shaders.h)
 target_include_directories(gsr_d3d11_backend PRIVATE src)
 target_compile_definitions(gsr_d3d11_backend PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(gsr_d3d11_backend PUBLIC gsr_core gsr_shader_compile d3d11 dxgi d3dcompiler PRIVATE drakan::texture drakan::options)
+target_link_libraries(gsr_d3d11_backend PUBLIC gsr_core gsr_shader_compile d3d11 dxgi d3dcompiler PRIVATE d3d12 drakan::texture drakan::options)
 
 # D3D11 only (its tests), and the Windows game's renderer with both backends.
 add_library(gsr STATIC src/backend_select_d3d11.cpp)
@@ -402,6 +408,32 @@ if(GSR_FSR AND EXISTS "${GSR_FSR_SDK_DIR}/api/include/dx12/ffx_api_dx12.h" AND E
   message(STATUS "gsr: FSR module ON (${GSR_FSR_SDK_DIR})")
 else()
   message(STATUS "gsr: FSR module OFF")
+endif()
+
+# Frame generation (docs/reference/dlss.md): DLSS Frame Generation through NVIDIA Streamline (headers only; the signed
+# libraries are loaded at run time) and FSR Frame Generation through the FSR module above. Each has a stub.
+set(GSR_STREAMLINE_SDK_DIR "" CACHE PATH "NVIDIA Streamline SDK folder (include/, bin/x64/); user-supplied, never vendored")
+option(GSR_STREAMLINE "Build DLSS Frame Generation when the Streamline SDK is present" OFF)
+if(GSR_STREAMLINE AND EXISTS "${GSR_STREAMLINE_SDK_DIR}/include/sl_dlss_g.h")
+  target_sources(gsr_d3d11_backend PRIVATE src/framegen_streamline.cpp src/streamline_signature.cpp src/streamline_signature.h)
+  set_source_files_properties(src/framegen_streamline.cpp src/streamline_signature.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${GSR_STREAMLINE_SDK_DIR}/include")
+  message(STATUS "gsr: DLSS Frame Generation ON (${GSR_STREAMLINE_SDK_DIR})")
+else()
+  target_sources(gsr_d3d11_backend PRIVATE src/framegen_streamline_stub.cpp)
+  message(STATUS "gsr: DLSS Frame Generation OFF")
+endif()
+if(GSR_HAVE_FSR AND EXISTS "${GSR_FSR_SDK_DIR}/framegeneration/include/ffx_framegeneration.h" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/framegen_fsr.cpp")
+  target_sources(gsr_d3d11_backend PRIVATE src/framegen_fsr.cpp)
+else()
+  target_sources(gsr_d3d11_backend PRIVATE src/framegen_fsr_stub.cpp)
+endif()
+if(GSR_BUILD_TESTS)
+  # A tool, not a ctest: opens a window and records the screen (tests/framegen_scene.cpp).
+  add_executable(gsr_framegen_scene tests/framegen_scene.cpp)
+  target_include_directories(gsr_framegen_scene PRIVATE src)
+  target_compile_definitions(gsr_framegen_scene PRIVATE NOMINMAX)
+  target_link_libraries(gsr_framegen_scene PRIVATE gsr_d3d11_backend)
 endif()
 if(MSVC)
   target_compile_options(gsr_d3d11_backend PRIVATE /MP)

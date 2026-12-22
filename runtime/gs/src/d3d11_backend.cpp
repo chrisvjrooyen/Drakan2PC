@@ -4,6 +4,8 @@
 #include "d3d11_backend_impl.h"
 #include "ray_status.h"
 
+#include <gsr/latency.h>
+
 namespace gsr::backend_hook {
 
 // Backend interface of gs_backend_api.inl.
@@ -25,6 +27,7 @@ inline void markGpuPass(D3D11Backend::Impl& s, gpupass::Pass pass, bool begin) {
     s.gpuPasses.mark(pass, begin);
 }
 inline void worldPhaseOpened(D3D11Backend::Impl& s) {
+    latency::worldStarted();
     if (s.neuralEnabled)
         s.neuralStatusText = "Waiting for a valid world camera, depth and render target.";
 }
@@ -174,6 +177,9 @@ bool D3D11Backend::upscaleAvailable(std::string& status) const {
 }
 bool D3D11Backend::neuralRenderingAvailable(std::string& status) const {
     return m_impl->neuralAvailable(status);
+}
+std::string D3D11Backend::frameGenerationStatus() const {
+    return m_impl->frameGenStatus();
 }
 std::string D3D11Backend::neuralRenderingStatus() const {
     return m_impl->neuralStatus();

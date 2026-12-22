@@ -166,6 +166,7 @@ struct Renderer::Impl {
     std::atomic<bool> hasPend{false};
     std::atomic<bool> waterRequested{false};
     std::atomic<bool> modelNeuralRequested{false}, modelSrRequested{false};
+    std::atomic<bool> frameGenRequested{false}; // its motion vectors include the models' own movement
     // The terrain's side projection reads the resident height field (terrain_detail.h); like the temporal consumers
     // it needs no models that stand still.
     std::atomic<bool> terrainGeometryRequested{false};
@@ -2876,13 +2877,14 @@ bool Renderer::waterRenderingRequested() const {
 }
 bool Renderer::sceneModelsRequested() const {
     return waterRenderingRequested() || m_impl->modelNeuralRequested.load(std::memory_order_acquire) ||
-           m_impl->modelSrRequested.load(std::memory_order_acquire) ||
+           m_impl->modelSrRequested.load(std::memory_order_acquire) || frameGenerationRequested() ||
            m_impl->terrainGeometryRequested.load(std::memory_order_acquire);
 }
 bool Renderer::sceneModelsMotionOnly() const {
     return gsr::sceneModelsMotionOnly(waterRenderingRequested(),
                                       m_impl->modelNeuralRequested.load(std::memory_order_acquire) ||
                                           m_impl->modelSrRequested.load(std::memory_order_acquire) ||
+                                          frameGenerationRequested() ||
                                           m_impl->terrainGeometryRequested.load(std::memory_order_acquire));
 }
 void Renderer::setWaterRendering(bool water, bool reflections, bool shadows, bool globalIllumination) {
@@ -2908,6 +2910,22 @@ void Renderer::setAmbientOcclusion(AmbientOcclusion mode) {
 std::string Renderer::waterRenderingStatus() const {
     std::lock_guard<std::recursive_mutex> lock(m_impl->mtx);
     return m_impl->backend->waterRenderingStatus();
+}
+void Renderer::setFrameGeneration(uint32_t multiplier, uint32_t generator, uint32_t reflex) {
+    const auto request = framegen::sanitized({multiplier, framegen::Generator(generator), framegen::Reflex(reflex)});
+    m_impl->frameGenRequested.store(request.on() && m_impl->backend->api() == Config::Api::D3D11,
+                                    std::memory_order_release);
+    m_impl->queue([&](LiveSettings& p) {
+        p.mask |= LiveSettings::F_FRAMEGEN;
+        p.frameGen = request;
+    });
+}
+bool Renderer::frameGenerationRequested() const {
+    return m_impl->frameGenRequested.load(std::memory_order_acquire);
+}
+std::string Renderer::frameGenerationStatus() const {
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->backend->frameGenerationStatus();
 }
 std::string Renderer::rayTracingStatus() const {
     std::lock_guard<std::recursive_mutex> lock(m_impl->mtx);

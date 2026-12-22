@@ -589,6 +589,31 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
              "Applies live without resetting temporal history.",
              v.dlssSharpness, 0.0f, 1.0f, "%.2f", 0.05f, caps.dlss && !portableAa && v.dlss != "off")
         .needs = portableAa ? "Needs NVIDIA DLSS (the Direct3D 11 renderer)." : "Needs DLSS SR (not Off).";
+
+    pg.sections.push_back({"Frame generation", {}});
+    b.sec = &pg.sections.back();
+    b.choice(
+         "video.frame_generation", "Frame generation",
+         "The graphics card adds images between the frames of the game, so movement looks smoother. The game itself "
+         "does not run faster and does not react sooner. 3x and 4x need a GeForce RTX 50 card.",
+         {{"off", "Off"}, {"2x", "2x"}, {"3x", "3x"}, {"4x", "4x"}}, false,
+         caps.frameGeneration || v.frameGeneration != "off")
+        .needs = "Needs the Direct3D 11 renderer.";
+    const bool generating = caps.frameGeneration && v.frameGeneration != "off";
+    if (generating && !caps.frameGenerationStatus.empty()) {
+        SettingRow& r = b.row("video.frame_generation_status", SettingKind::Info, "Status", caps.frameGenerationStatus,
+                              false, true);
+        r.text = caps.frameGenerationStatus;
+    }
+    b.choice("video.frame_generator", "Frame generator",
+             "What makes the extra images. Automatic takes DLSS on a GeForce RTX 40 or 50 card and AMD FSR on others.",
+             {{"auto", "Automatic"}, {"dlss", "NVIDIA DLSS"}, {"fsr", "AMD FSR"}}, false, generating)
+        .needs = "Needs frame generation.";
+    b.choice("video.reflex", "NVIDIA Reflex",
+             "Keeps the delay between your input and the picture short while DLSS makes the extra images. DLSS cannot "
+             "make them without it, so Off acts as On. Boost also keeps the card's clock high.",
+             {{"off", "Off"}, {"on", "On"}, {"boost", "Boost"}}, false, generating && v.frameGenerator != "fsr")
+        .needs = "Needs frame generation with NVIDIA DLSS.";
 }
 
 void audioPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& env) {

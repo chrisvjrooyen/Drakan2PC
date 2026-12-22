@@ -57,6 +57,7 @@ public:
     // second step blocks that thread until the previous commit has retired.
     static constexpr unsigned kDisplayWords = 17;
     void snapshotDisplay(uint64_t* words) const;
+    bool uncapped() const; // commitDisplay does something: every flip is a frame of its own
     void commitDisplay(const uint64_t* words);
 
     // Vertical blank: startup/field-sensitive fallback completes a frame;
