@@ -382,7 +382,9 @@ void D3D11Backend::Impl::renderViewImage(const DisplayState& d, uint32_t w, uint
     RT* rt = getRT(only->fbp, std::max(only->fbw, 1u), psm, only->dby + h);
     // The picture must be this window's pixels of this display: a resized window or another display size since the
     // world was drawn falls back to the scaled display (the next world is planned for the new size).
-    const upscale::Plan plan = upscale::plan(rt->wgeom.frameW, rt->wgeom.frameH, scale, 1.0f, false, {w, h, vpW, vpH});
+    const float ratio = float(rt->wgeom.renderW) / float(std::max(1u, rt->wgeom.resolveW));
+    const upscale::Plan plan = upscale::plan(rt->wgeom.frameW, rt->wgeom.frameH, scale, ratio, false,
+                                             {w, h, vpW, vpH, runtimeFlags().upscaleBeyondTarget});
     if (!rt->srViewSrv || !plan.windowSized || plan.resolve.width != rt->srViewW ||
         plan.resolve.height != rt->srViewH || plan.target.width != rt->srTargetW ||
         plan.target.height != rt->srTargetH || dispW != w * scale || dispH != h * scale)

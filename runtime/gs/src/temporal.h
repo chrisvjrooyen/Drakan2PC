@@ -5,6 +5,7 @@
 // by dlss_stub.cpp (returns nullptr). The core renderer only talks to `TemporalPipeline` and to a null `Upscaler`
 // pointer; with the module off (or missing) not a single code path of the core changes.
 #pragma once
+#include "upscale_render_size.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 
@@ -82,10 +83,10 @@ public:
         bool windowSized = false; // resolve is one pixel per window pixel (upscale::Plan)
         float lodBias = 0;        // texture LOD bias of the world draws (upscale::lodBias)
     };
-    // The sizes of upscale::plan (upscale_render_size.h). display / window: how the frame reaches the window, zeros
-    // when unknown (the upscaler then writes the whole target).
-    Geom geometry(uint32_t frameW, uint32_t frameH, uint32_t scale, uint32_t mode, uint32_t displayW = 0,
-                  uint32_t displayH = 0, uint32_t windowW = 0, uint32_t windowH = 0) const;
+    // The sizes of upscale::plan (upscale_render_size.h). view: how the frame reaches the window, zeros when unknown
+    // (the upscaler then writes the whole target).
+    Geom geometry(uint32_t frameW, uint32_t frameH, uint32_t scale, uint32_t mode,
+                  const upscale::View& view = {}) const;
 
     // Halton jitter in render pixels for world frame `idx` (phase count follows the upscale ratio)
     void jitter(uint32_t idx, const Geom& g, float& jx, float& jy) const;

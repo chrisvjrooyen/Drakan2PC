@@ -98,6 +98,12 @@ float4 PSTarget(VOut i):SV_Target {
     int2 q=clamp(int2(floor(source)),int2(0,0),int2(sizes.xy)-1);
     return float4(Resolved.Load(int3(r,0)).rgb,AlphaRender.Load(int3(q,0)).a);
 }
+// Both in one pass, for a picture of the target's size nobody else shows (resolveIndex is then the pixel itself).
+float4 PSDirect(VOut i):SV_Target {
+    float2 source=(float2(uint2(i.p.xy))+.5)*float2(sizes.xy)/float2(sizes.zw)+jitterFlags.xy;
+    int2 q=clamp(int2(floor(source)),int2(0,0),int2(sizes.xy)-1);
+    return float4(PSFinal(i).rgb,AlphaRender.Load(int3(q,0)).a);
+}
 )HLSL";
 struct alignas(16) Params {
     uint32_t sizes[4]{};
@@ -144,7 +150,7 @@ struct Pipeline::Impl {
     ComPtr<ID3DDeviceContextState> state;
     ComPtr<ID3D11ComputeShader> cs;
     ComPtr<ID3D11VertexShader> vs;
-    ComPtr<ID3D11PixelShader> ps, psFinal, psTarget;
+    ComPtr<ID3D11PixelShader> ps, psFinal, psTarget, psDirect;
     ComPtr<ID3D11Buffer> cb;
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11BlendState> rgbOnly, opaque;
@@ -248,7 +254,7 @@ void Pipeline::prewarm(ID3D11Device* device) {
     blob.Reset();
     if (s.compile("PSCompose", "ps_5_0", &blob))
         device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &ps);
-    for (const char* entry : {"PSFinal", "PSTarget"}) {
+    for (const char* entry : {"PSFinal", "PSTarget", "PSDirect"}) {
         blob.Reset();
         ps.Reset();
         if (s.compile(entry, "ps_5_0", &blob))
@@ -298,6 +304,10 @@ Pipeline::Pipeline(ID3D11Device* device, ID3D11DeviceContext* context) : impl(ne
     blob.Reset();
     if (!s.compile("PSTarget", "ps_5_0", &blob) ||
         FAILED(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &s.psTarget)))
+        return;
+    blob.Reset();
+    if (!s.compile("PSDirect", "ps_5_0", &blob) ||
+        FAILED(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &s.psDirect)))
         return;
     D3D11_BUFFER_DESC bd{};
     bd.ByteWidth = sizeof(Params);
@@ -537,8 +547,11 @@ bool Pipeline::composeTarget(ID3D11RenderTargetView* destination, Size target, f
     tex->GetDesc(&d);
     if (d.SampleDesc.Count != 1 || d.Width < target.width || d.Height < target.height)
         return s.fail("composition destination extent/sample mismatch");
+    // One pass writes the target itself when the picture has its size and the caller does not ask for it. The finished
+    // picture has eight bits a channel, so only a target of the same format gets the same values.
+    const bool direct = !view && same(s.config.output, target) && viewDesc.Format == DXGI_FORMAT_R8G8B8A8_UNORM;
     Impl::Final& f = s.finals[s.finalNext];
-    if (!f.tex) {
+    if (!direct && !f.tex) {
         D3D11_TEXTURE2D_DESC fd{};
         fd.Width = s.config.output.width;
         fd.Height = s.config.output.height;
@@ -577,6 +590,17 @@ bool Pipeline::composeTarget(ID3D11RenderTargetView* destination, Size target, f
     s.ctx->OMSetBlendState(s.opaque.Get(), nullptr, 0xffffffff);
     s.ctx->OMSetDepthStencilState(s.noDepth.Get(), 0);
     s.ctx->PSSetSamplers(0, 1, s.linear.GetAddressOf());
+    if (direct) {
+        ID3D11ShaderResourceView* srvs[] = {s.lastColor.Get(), nullptr, nullptr,
+                                            s.rawSr.srv.Get(), nullptr, s.lastAlpha.Get()};
+        s.ctx->PSSetShader(s.psDirect.Get(), nullptr, 0);
+        s.ctx->PSSetShaderResources(0, 6, srvs);
+        const D3D11_VIEWPORT viewport{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
+        s.ctx->RSSetViewports(1, &viewport);
+        s.ctx->OMSetRenderTargets(1, &destination, nullptr);
+        s.ctx->Draw(3, 0);
+        return true;
+    }
     // 1. the finished picture at output size
     {
         ID3D11ShaderResourceView* srvs[] = {s.lastColor.Get(), nullptr, nullptr, s.rawSr.srv.Get()};

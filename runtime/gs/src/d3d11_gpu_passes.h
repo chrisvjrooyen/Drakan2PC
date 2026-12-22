@@ -26,6 +26,8 @@ public:
 
     // From here on the GPU works for `pass`. worldBegin: the engine opens a world here.
     void mark(gpupass::Pass pass, bool worldBegin = false) {
+        if (pass == gpupass::Pass::PresentBlit) // frameBoundary returns to what the present interrupted
+            m_interrupted = m_current;
         m_current = pass;
         if (!m_on)
             return;
@@ -69,7 +71,10 @@ public:
             m_slot = (m_slot + 1) % kRing;
         }
         collect();
-        mark(m_current); // a world or its upscale can straddle a present: the pass goes on
+        // A world or its upscale can straddle a present: that pass goes on. The game flips while the next world is
+        // already being drawn, so without this most of the scene raster was booked on the overlay.
+        const bool presented = m_current == gpupass::Pass::PresentBlit || m_current == gpupass::Pass::Overlay;
+        mark(presented ? m_interrupted : m_current);
     }
 
     // Marks `pass` now and the pass that was current before when it goes out of scope.
@@ -166,6 +171,7 @@ private:
     ID3D11Device* m_device = nullptr;
     ID3D11DeviceContext* m_context = nullptr;
     bool m_on = false, m_raw = false;
+    gpupass::Pass m_interrupted = gpupass::Pass::Frame;
     gpupass::Pass m_current = gpupass::Pass::Frame;
     Slot m_ring[kRing];
     size_t m_slot = 0;

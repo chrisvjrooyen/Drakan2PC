@@ -1,4 +1,5 @@
 #include "ray_water.h"
+#include "ray_water_tiles.h"
 #include "thread_name.h"
 #ifdef GSR_HAVE_DXR_WATER
 #include "ray_water_bytecode.h"
@@ -38,6 +39,9 @@
 using Microsoft::WRL::ComPtr;
 namespace gsr::surface {
 namespace {
+constexpr uint32_t kWaterMapDebug = 8;     // GSR_WATER_COVERAGE_DEBUG: show the water map instead of the picture
+constexpr uint32_t kMinUpscaledHalf = 512; // smallest guide side whose shadows may be traced at half size
+constexpr uint32_t kTilesOff = 0, kTilesUsed = 1, kTilesShown = 2; // TileInfo.x in ray_water.hlsl
 constexpr uint32_t kLevelSurfaceMask = 32, kValidatedLevelSurfaceMask = 64;
 constexpr uint32_t kValidatedTerrainMasks = kDirectShadowMask | kValidatedGeometryMask | kValidatedLevelSurfaceMask;
 
@@ -116,7 +120,8 @@ struct RayWater::Impl {
         uint32_t timedWidth = 0, timedHeight = 0, timedEffects = 0;
         uint32_t timedRejectedTriangles = 0;
         bool timedCachedCompose = false;
-        bool timedDryCompose = false;
+        bool timedDryCompose = false, timedHalfShadows = false;
+        uint32_t timedWaterGroups = 0, timedGroups = 0; // 0 of 0: composed in one dispatch
     };
     struct TextureUpload {
         uint32_t slot = 0;
@@ -454,7 +459,9 @@ struct RayWater::Impl {
             mark = now;
         }
     };
-    PassStats passStats; // pass thread
+    PassStats passStats;   // pass thread
+    WaterTiles waterTiles; // pass thread: the groups of this pass that can show water
+    std::vector<uint8_t> constantData;
     // Materials buffer: the triangle attributes, then the texture texels from this attribute index on.
     static constexpr uint32_t kTexelOffset = kTriangleBudget * kTriangleAttributes;
     // The working state of one pass, handed from stage to stage of execute() (pass thread, on its stack).
@@ -490,6 +497,9 @@ struct RayWater::Impl {
         bool nativeOpaque = false; // the static dry world needs no any-hit test
         // recording
         bool gpuTiming = false, transportEnabled = false, useDryCompose = false;
+        // The water map: kTilesOff, kTilesUsed (compose in two dispatches: groups that may show water, the others) or
+        // kTilesShown (GSR_WATER_COVERAGE_DEBUG=8).
+        uint32_t waterTiles = 0;
     };
     void execute(Job& job);
     // The stages of execute(), in their order (ray_water.cpp).
@@ -504,6 +514,7 @@ struct RayWater::Impl {
     void uploadPass(Job& job, PassWork& w, Frame& frame);
     void uploadMaterials(Job& job, PassWork& w, Frame& frame);
     void buildParameters(Job& job, PassWork& w);
+    void mapWaterTiles(const Job& job, PassWork& w);
     void writeDiagnosticDump(Job& job, const PassWork& w);
     void recordPass(Job& job, PassWork& w, Frame& frame);
     void timestamp(const PassWork& w, Frame& frame, UINT index);
@@ -650,13 +661,15 @@ struct RayWater::Impl {
         std::fprintf(stderr,
                      "[ray-gpu] pass=%llu size=%ux%u effects=%u build=%.4fms sky=%.4fms transport=%.4fms "
                      "compose=%.4fms total=%.4fms upload_bytes=%llu dynamic_bytes=%llu dynamic_total=%llu "
-                     "rejected_frame_triangles=%u cached_compose=%u dry_compose=%u\n",
+                     "rejected_frame_triangles=%u cached_compose=%u dry_compose=%u half_shadows=%u "
+                     "water_groups=%u/%u\n",
                      static_cast<unsigned long long>(f.timedPass), f.timedWidth, f.timedHeight, f.timedEffects,
                      elapsed(0, 1), elapsed(1, 2), elapsed(2, 3), elapsed(3, 4), elapsed(0, 4),
                      static_cast<unsigned long long>(f.timedUploadBytes),
                      static_cast<unsigned long long>(f.timedDynamicBytes),
                      static_cast<unsigned long long>(f.timedDynamicTotal), f.timedRejectedTriangles,
-                     unsigned(f.timedCachedCompose), unsigned(f.timedDryCompose));
+                     unsigned(f.timedCachedCompose), unsigned(f.timedDryCompose), unsigned(f.timedHalfShadows),
+                     f.timedWaterGroups, f.timedGroups);
         const D3D12_RANGE written{0, 0};
         f.timestampReadback->Unmap(0, &written);
         f.timedPass = 0;
@@ -836,7 +849,7 @@ RayWater::RayWater(ID3D11Device* d11, ID3D11DeviceContext*) : impl(std::make_uni
         ranges[0] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 2, 0, 0};
         ranges[1] = {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 2};
         ranges[2] = {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 3, 2, 0, 3};
-        D3D12_ROOT_PARAMETER p[5]{};
+        D3D12_ROOT_PARAMETER p[6]{};
         p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
         p[0].Descriptor.ShaderRegister = 0;
         p[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -847,8 +860,10 @@ RayWater::RayWater(ID3D11Device* d11, ID3D11DeviceContext*) : impl(std::make_uni
         p[3].DescriptorTable = {3, ranges};
         p[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
         p[4].Descriptor.ShaderRegister = 1;
+        p[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV; // the water map, behind the pass constants
+        p[5].Descriptor.ShaderRegister = 1;
         D3D12_ROOT_SIGNATURE_DESC rd{};
-        rd.NumParameters = 5;
+        rd.NumParameters = 6;
         rd.pParameters = p;
         ComPtr<ID3DBlob> code, error;
         check(D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &code, &error),
@@ -1753,9 +1768,48 @@ void RayWater::Impl::uploadPass(Job& job, PassWork& w, Frame& frame) {
         s.staticVerticesFence = s.serial + 1; // this pass's completion value (submitted() below)
     }
     buildParameters(job, w);
+    mapWaterTiles(job, w);
     if (!job.diagnosticDump.empty())
         writeDiagnosticDump(job, w);
-    s.upload(frame.constants, &w.params, sizeof(w.params), frame.retired);
+    // The pass constants, then the water map (cbuffer WaterTiles): x = use, y = groups per row, then the bits.
+    const auto& words = s.waterTiles.words();
+    const uint32_t info[4] = {w.waterTiles, s.waterTiles.columns()};
+    const size_t bits = w.waterTiles != kTilesOff ? words.size() * sizeof(words[0]) : 0;
+    s.constantData.assign(sizeof(w.params) + ((sizeof(info) + bits + 255) & ~size_t(255)), 0);
+    std::memcpy(s.constantData.data(), &w.params, sizeof(w.params));
+    std::memcpy(s.constantData.data() + sizeof(w.params), info, sizeof(info));
+    if (bits)
+        std::memcpy(s.constantData.data() + sizeof(w.params) + sizeof(info), words.data(), bits);
+    s.upload(frame.constants, s.constantData.data(), s.constantData.size(), frame.retired);
+}
+
+// GSR_RAY_WATER_TILES: the groups of the composition that can show water (ray_water_tiles.h). Only when the drawn
+// water decides alone what is water: its triangles are then this frame's group 1.
+void RayWater::Impl::mapWaterTiles(const Job& job, PassWork& w) {
+    auto& s = *this;
+    w.waterTiles = kTilesOff;
+    const bool check = job.coverageDebug == kWaterMapDebug;
+    const bool on = runtimeFlags().rayWaterTiles && job.options.waterTiles;
+    if ((!on && !check) || !s.dryComposePipeline || (job.coverageDebug && !check) ||
+        !job.options.requireWaterCoverage || s.staticCounts[1] || !w.counts[1] || (w.params.effects[3] & 224u))
+        return;
+    if (dlssGpuToggledOff() && !check)
+        return;
+    const auto& positions = *w.positions;
+    const size_t first = size_t(w.counts[0]) * 3, end = first + size_t(w.counts[1]) * 3;
+    WaterTiles::Camera camera;
+    camera.projection = w.params.projection;
+    camera.right = w.params.right;
+    camera.up = w.params.up;
+    camera.forward = w.params.forward;
+    camera.nearPlane = w.params.limits[0];
+    camera.jitter[0] = w.params.jitter[0];
+    camera.jitter[1] = w.params.jitter[1];
+    if (end > positions.size() || !s.waterTiles.reset(job.width, job.height, camera))
+        return;
+    for (size_t i = first; i < end; i += 3)
+        s.waterTiles.mark(&positions[i].x, &positions[i + 1].x, &positions[i + 2].x);
+    w.waterTiles = check ? kTilesShown : kTilesUsed;
 }
 
 // Materials live in GPU memory. Layout: [static world][native models][frame triangles] attributes (frame triangles
@@ -1925,9 +1979,13 @@ void RayWater::Impl::buildParameters(Job& job, PassWork& w) {
     w.nativeOpaque = w.classifyNativeOpaque && s.staticPacked && s.staticCounts[0] &&
                      s.staticCounts[0] == s.staticSlotCount[0] && !s.staticNativeTestedCount;
     params.effects[3] |= rayDiagnosticEffects(runtimeFlags().rayDiagnostic.value_or(""));
-    // Keep full-resolution receivers for diagnostics and smaller guides.
+    // Keep full-resolution receivers for diagnostics and smaller guides. Under an upscaler the guide is small because
+    // several jittered passes make one picture, so there half of the guide's own size is enough: without it the
+    // smaller render size traced more shadow receivers than the full picture does.
+    const bool halfUpscaled = options.upscaled && runtimeFlags().rayUpscaledHalfShadows && !dlssGpuToggledOff();
     params.jitter[2] = options.shadows && runtimeFlags().rayHalfShadows && !job.coverageDebug &&
-                               !(params.effects[3] & 224u) && std::min(job.width, job.height) >= 2048
+                               !(params.effects[3] & 224u) &&
+                               std::min(job.width, job.height) >= (halfUpscaled ? kMinUpscaledHalf : 2048u)
                            ? 1.f
                            : 0.f;
     const uint64_t skyLevel = models ? models->level : 0;
@@ -2428,6 +2486,7 @@ void RayWater::Impl::recordDispatches(Job& job, PassWork& w, Frame& frame) {
     s.list->SetComputeRootShaderResourceView(2, s.materials->GetGPUVirtualAddress());
     s.list->SetComputeRootDescriptorTable(3, frame.heap->GetGPUDescriptorHandleForHeapStart());
     s.list->SetComputeRootUnorderedAccessView(4, s.sky->GetGPUVirtualAddress());
+    s.list->SetComputeRootConstantBufferView(5, frame.constants->GetGPUVirtualAddress() + sizeof(Parameters));
     timestamp(w, frame, 1);
     s.list->SetPipelineState(s.skyPipeline.Get());
     s.list->Dispatch(1, 1, 1);
@@ -2450,6 +2509,10 @@ void RayWater::Impl::recordDispatches(Job& job, PassWork& w, Frame& frame) {
     w.useDryCompose = s.dryComposePipeline && (transportEnabled || halfShadows) && !job.coverageDebug && noWaterSurface;
     s.list->SetPipelineState(w.useDryCompose ? s.dryComposePipeline.Get() : s.pipeline.Get());
     s.list->Dispatch((passW + 7) / 8, (passH + 7) / 8, 1); // 8x8 thread groups
+    if (w.waterTiles == kTilesUsed) { // the groups the dispatch above left out; no pixel is written by both
+        s.list->SetPipelineState(s.dryComposePipeline.Get());
+        s.list->Dispatch((passW + 7) / 8, (passH + 7) / 8, 1);
+    }
     timestamp(w, frame, 4);
     if (w.gpuTiming)
         s.list->ResolveQueryData(frame.timestamps.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, Impl::kGpuTimestamps,
@@ -2479,6 +2542,9 @@ void RayWater::Impl::submitPass(Job& job, PassWork& w, Frame& frame) {
         frame.timedRejectedTriangles = w.validatedFrame ? 0 : w.counts[0] + w.omittedFrameTriangles;
         frame.timedCachedCompose = w.transportEnabled && s.cachedCompose;
         frame.timedDryCompose = w.useDryCompose;
+        frame.timedHalfShadows = w.params.jitter[2] != 0.f;
+        frame.timedWaterGroups = w.waterTiles == kTilesUsed ? s.waterTiles.marked() : 0;
+        frame.timedGroups = w.waterTiles == kTilesUsed ? s.waterTiles.columns() * s.waterTiles.rows() : 0;
         frame.timedUploadBytes = w.stagingBytes;
         frame.timedDynamicBytes = 0;
         for (const auto& [first, end] : w.dynamicDirty)
@@ -2535,6 +2601,9 @@ void RayWater::Impl::submitPass(Job& job, PassWork& w, Frame& frame) {
         (s.poseRebuilds || s.poseInactive ? " (" + std::to_string(s.poseRebuilds) + " rebuilt for a changed shape, " +
                                                 std::to_string(s.poseInactive) + " stretched triangles left out)"
                                           : std::string()) +
+        (w.waterTiles == kTilesUsed ? "; water in " + std::to_string(s.waterTiles.marked()) + " of " +
+                                          std::to_string(s.waterTiles.columns() * s.waterTiles.rows()) + " groups"
+                                    : std::string()) +
         "; shadows=" +
         (options.shadows
              ? (w.params.effects[2] ? std::to_string(w.params.effects[2]) + " native lights"
