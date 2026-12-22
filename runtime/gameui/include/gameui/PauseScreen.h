@@ -193,7 +193,7 @@ public:
     TargetId hover() const { return hover_; }
     const std::vector<HitTarget>& targets() const { return targets_; }
     const std::vector<Hint>& hints() const { return hints_; }
-    std::vector<PauseRow> rows() const; // rows of the current page, in order
+    std::vector<PauseRow> rows() const { return pageRows(page_); }
     static std::vector<PauseRow> rowsOf(PausePage p, bool showIssueReporting = false);
     bool rowEnabled(PauseRow r, const PauseState& st) const;
     // The value shown for an option: the last one set from this screen until the guest reports it (or the hold time
@@ -260,6 +260,7 @@ private:
     void ageOverrides(const PauseState& st);
     void applyInput(const PauseState& st, const UiInput& in, PauseFrameOutput& out);
     void draw(const Snapshot& s, const PauseState& st, DrawList& d) const;
+    std::vector<PauseRow> pageRows(PausePage p) const;
     void drawMenu(PausePage p, bool live, const PauseState& st, DrawList& d) const;
     void drawRow(PauseRow r, const Rect& rd, bool live, const PauseState& st, DrawList& d) const;
     void drawCard(const PauseState& st, DrawList& d) const;

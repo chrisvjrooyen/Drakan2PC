@@ -166,6 +166,7 @@ struct Renderer::Impl {
     std::atomic<bool> hasPend{false};
     std::atomic<bool> waterRequested{false};
     std::atomic<bool> modelNeuralRequested{false}, modelSrRequested{false};
+    std::atomic<bool> frameGenRequested{false}; // its motion vectors include the models' own movement
     // The terrain's side projection reads the resident height field (terrain_detail.h); like the temporal consumers
     // it needs no models that stand still.
     std::atomic<bool> terrainGeometryRequested{false};
@@ -187,8 +188,9 @@ struct Renderer::Impl {
             cfg.deinterlace = std::min(ls.deinterlace, 2u);
         if (ls.mask & LiveSettings::F_FLICKER)
             cfg.flickerFilter = ls.flicker;
-        if (ls.mask & (LiveSettings::F_SCALE | LiveSettings::F_UPSCALE | LiveSettings::F_NEURAL |
-                       LiveSettings::F_WATER | LiveSettings::F_NEURAL_RES | LiveSettings::F_AMBIENT_OCCLUSION))
+        if (ls.mask &
+            (LiveSettings::F_SCALE | LiveSettings::F_UPSCALE | LiveSettings::F_UPSCALER | LiveSettings::F_NEURAL |
+             LiveSettings::F_WATER | LiveSettings::F_NEURAL_RES | LiveSettings::F_AMBIENT_OCCLUSION))
             flushBatch();
         backend->applyLive(ls);
         stats.liveApplied++;
@@ -2680,6 +2682,12 @@ void Renderer::setUpscale(uint32_t m, uint32_t pr, float sh) {
         p.upSharp = sh < 0 ? 0 : (sh > 1 ? 1 : sh);
     });
 }
+void Renderer::setUpscaler(UpscalerVendor vendor) {
+    m_impl->queue([&](LiveSettings& p) {
+        p.mask |= LiveSettings::F_UPSCALER;
+        p.upVendor = vendor;
+    });
+}
 void Renderer::setNeuralRendering(bool on) {
     m_impl->modelNeuralRequested.store(on, std::memory_order_release);
     m_impl->queue([&](LiveSettings& p) {
@@ -2687,10 +2695,17 @@ void Renderer::setNeuralRendering(bool on) {
         p.neural = on;
     });
 }
-void Renderer::setNeuralResolution(bool renderResolution) {
+void Renderer::setNeuralResolution(NeuralResolution resolution) {
     m_impl->queue([&](LiveSettings& p) {
         p.mask |= LiveSettings::F_NEURAL_RES;
-        p.neuralRender = renderResolution;
+        p.neuralResolution = resolution;
+    });
+}
+void Renderer::setNeuralLook(uint32_t style, float strength) {
+    m_impl->queue([&](LiveSettings& p) {
+        p.mask |= LiveSettings::F_NEURAL_LOOK;
+        p.neuralStyle = style;
+        p.neuralStrength = strength;
     });
 }
 bool Renderer::neuralRenderingAvailable(std::string& status) const {
@@ -2704,6 +2719,14 @@ std::string Renderer::neuralRenderingStatus() const {
 bool Renderer::upscaleAvailable(std::string& status) const {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     return m_impl->backend->upscaleAvailable(status);
+}
+bool Renderer::upscalerAvailable(UpscalerVendor vendor, std::string& status) const {
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->backend->upscalerAvailable(vendor, status);
+}
+UpscalerVendor Renderer::upscalerInUse() const {
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->backend->upscalerInUse();
 }
 std::string Renderer::upscaleStatus() const {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
@@ -2876,13 +2899,14 @@ bool Renderer::waterRenderingRequested() const {
 }
 bool Renderer::sceneModelsRequested() const {
     return waterRenderingRequested() || m_impl->modelNeuralRequested.load(std::memory_order_acquire) ||
-           m_impl->modelSrRequested.load(std::memory_order_acquire) ||
+           m_impl->modelSrRequested.load(std::memory_order_acquire) || frameGenerationRequested() ||
            m_impl->terrainGeometryRequested.load(std::memory_order_acquire);
 }
 bool Renderer::sceneModelsMotionOnly() const {
     return gsr::sceneModelsMotionOnly(waterRenderingRequested(),
                                       m_impl->modelNeuralRequested.load(std::memory_order_acquire) ||
                                           m_impl->modelSrRequested.load(std::memory_order_acquire) ||
+                                          frameGenerationRequested() ||
                                           m_impl->terrainGeometryRequested.load(std::memory_order_acquire));
 }
 void Renderer::setWaterRendering(bool water, bool reflections, bool shadows, bool globalIllumination) {
@@ -2908,6 +2932,22 @@ void Renderer::setAmbientOcclusion(AmbientOcclusion mode) {
 std::string Renderer::waterRenderingStatus() const {
     std::lock_guard<std::recursive_mutex> lock(m_impl->mtx);
     return m_impl->backend->waterRenderingStatus();
+}
+void Renderer::setFrameGeneration(uint32_t multiplier, uint32_t generator, uint32_t reflex) {
+    const auto request = framegen::sanitized({multiplier, framegen::Generator(generator), framegen::Reflex(reflex)});
+    m_impl->frameGenRequested.store(request.on() && m_impl->backend->api() == Config::Api::D3D11,
+                                    std::memory_order_release);
+    m_impl->queue([&](LiveSettings& p) {
+        p.mask |= LiveSettings::F_FRAMEGEN;
+        p.frameGen = request;
+    });
+}
+bool Renderer::frameGenerationRequested() const {
+    return m_impl->frameGenRequested.load(std::memory_order_acquire);
+}
+std::string Renderer::frameGenerationStatus() const {
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->backend->frameGenerationStatus();
 }
 std::string Renderer::rayTracingStatus() const {
     std::lock_guard<std::recursive_mutex> lock(m_impl->mtx);

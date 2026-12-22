@@ -441,6 +441,7 @@ class CheckOnlyTests(unittest.TestCase):
                     "-OotfSource",
                     "none",
                     "-EnableDlss:$false",
+                    "-EnableFsr:$false",
                     "-Cores",
                     "2",
                     "-Language",
@@ -458,6 +459,7 @@ class CheckOnlyTests(unittest.TestCase):
             self.assertEqual(options["playFolder"], str(play))
             self.assertEqual(options["ootfSource"], "")
             self.assertIs(options["enableDlss"], False)
+            self.assertIs(options["enableFsr"], False)
             self.assertEqual(options["cores"], 2)
 
             result = pwsh(f"& {quote(script)} -CheckOnly", env=env)

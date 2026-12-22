@@ -18,7 +18,10 @@ struct Handle {
     }
 };
 } // namespace
-NrInterop::NrInterop(ID3D12Device* device, UINT width, UINT height, ID3D11Device* rendererDevice) {
+NrInterop::NrInterop(ID3D12Device* device, UINT width, UINT height, ID3D11Device* rendererDevice)
+    : NrInterop(device, std::array<Extent, 4>{{{width, height}, {width, height}, {width, height}, {width, height}}},
+                rendererDevice) {}
+NrInterop::NrInterop(ID3D12Device* device, const std::array<Extent, 4>& extents, ID3D11Device* rendererDevice) {
     ComPtr<IDXGIFactory4> factory;
     check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
     ComPtr<IDXGIAdapter> adapter;
@@ -46,10 +49,10 @@ NrInterop::NrInterop(ID3D12Device* device, UINT width, UINT height, ID3D11Device
                                 DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R32_FLOAT};
     for (unsigned k = 0; k < 4; ++k) {
         D3D11_TEXTURE2D_DESC desc{};
-        desc.Width = width;
-        desc.Height = height;
+        desc.Width = extents[k].width;
+        desc.Height = extents[k].height;
         desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-        desc.Format = formats[k];
+        desc.Format = extents[k].format != DXGI_FORMAT_UNKNOWN ? extents[k].format : formats[k];
         desc.Usage = D3D11_USAGE_DEFAULT;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
@@ -73,7 +76,7 @@ NrInterop::NrInterop(ID3D12Device* device, UINT width, UINT height, ID3D11Device
     adapter->GetDesc(&adapterDesc);
     std::printf("NR interop: same-LUID D3D11Device5/Context4, four shared %ux%u textures and two shared fences created "
                 "on '%ls' (%s D3D11 device)\n",
-                width, height, adapterDesc.Description, rendererDevice ? "renderer" : "private");
+                extents[0].width, extents[0].height, adapterDesc.Description, rendererDevice ? "renderer" : "private");
 }
 void NrInterop::produce(ID3D12CommandQueue* queue, const std::array<ID3D11Texture2D*, 4>& inputs) {
     wait12(queue, produce11(inputs));

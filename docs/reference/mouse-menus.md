@@ -951,12 +951,19 @@ close), Character and Spells pages with the section switch, the new-game Equipme
 
 ## 14. Modern pause menu (host-drawn, phases 1 and 2, 2026-10-25)
 
-`[general] pause_menu = modern` (F1 > Gameplay > Pause menu: Modern / Original; env `DRAKAN_PAUSE_MENU`; default
-`native`, which leaves the game's pause page untouched; a switch applies from the next Esc, switching to Original while
-the modern pause is open restores the native page at once). Design and addresses:
+`[general] pause_menu = modern` selects the host-drawn pause menu. Change it in F1 > Gameplay > Pause menu
+or with `DRAKAN_PAUSE_MENU`. The `native` default keeps the game's pause page and adds a PC Menu button below it.
+Changes apply on the next Esc. Switching to Original while the modern pause menu is open restores the native
+page immediately. For the design and addresses, see
 `docs/journal/2026-10-25/modern-pause-menu.md`; screen: `runtime/gameui` `PauseScreen`; glue:
 `ps2xRuntime/src/lib/drakan_pause_screen.inl` (EE), `drakan_settings_host.cpp` `pauseDraw` (overlay); run notes:
 `docs/journal/2026-10-25/modern-views-integration.md`.
+
+**Original pause.** `originalShortcut` samples the button below the active pause root (0x17), P or Triangle.
+It binds `PauseScreen` in Original mode for this visit only. The game stays paused and still owns Save, Load,
+Options and Resume. The host shows objectives, stats, the F1 settings entry, optional issue reporting and the quit
+card. Back releases the host screen after consuming held input. The next Back goes to the game. The map and
+pause screens use `drakan_lifecycle::levelNameForPath` for the actual level after a multiplayer or campaign redirect.
 
 * **Binding.** The pause handler `431f00` is wrapped: message 3 binds the opened pause screen (when the option is on
   and the overlay's screen layer is up), message 6 unbinds; `pauseTick` (every PadMgr update) also unbinds when the
@@ -1047,12 +1054,20 @@ modern pause, phase 2 / 3 pages.
 
 ## 15. Modern title menu and Save / Load screens (host-drawn, 2026-10-25)
 
-`[general] title_menu = modern` and `save_menu = modern` (env `DRAKAN_TITLE_MENU` / `DRAKAN_SAVE_MENU`, F1 > Gameplay
-and the modern Options > Gameplay page; default `native`, which leaves the game's screens untouched). Screens:
+`[general] title_menu = modern` and `save_menu = modern` select the host-drawn screens. Set them in F1 > Gameplay,
+Options > Gameplay or with `DRAKAN_TITLE_MENU` and `DRAKAN_SAVE_MENU`. The `native` fallback keeps the game's widgets.
+The screens live in
 `runtime/gameui` `TitleScreen`, `SaveLoadScreen`; glue: `ps2xRuntime/src/lib/drakan_menu_screens.inl` (EE),
 `drakan_settings_host.cpp` `titleDraw` / `slotsDraw` (overlay); research:
 `docs/journal/2026-10-25/modern-save-load-title.md`; live runs:
 `docs/journal/2026-10-25/modern-save-title-settings-integration.md`.
+
+**Original title.** On the active title root (8), `OriginalBar` lays out the available buttons between the
+guest menu and copyright. The same rectangles drive EE mouse hit tests and overlay drawing. C / L1 opens
+Co-op, M / R1 opens Multiplayer, G / Select opens Switch Campaigns when installed and P / Triangle opens PC Menu.
+Only a selected page binds the title host. Direct shortcuts return to the guest on Back. A page opened inside
+PC Menu returns there first. Campaign choice still uses the plain list. The existing title and pause action
+queues handle Continue, F1, reporting and quit. Match returns use the same lobby policy as Modern.
 
 * **Binding.** Polled every PadMgr update from the active screen `*0x4fb60c`: the title (8) binds when it is active
   and stays bound while it or a child (its Options screens, a Load screen, the credits) is up; the slot screens (4 / 5)

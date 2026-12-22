@@ -107,6 +107,9 @@ public:
     Guides& operator=(const Guides&) = delete;
     bool ready() const;
     const std::string& status() const;
+    // Colour, depth and motion are made shareable with Direct3D 12 (an upscaler there reads them without a copy). A
+    // change drops the textures; the next prepare makes them again and resets the history.
+    void shareWithD3D12(bool on);
     bool prepare(const Frame&);
     // Rasterize verified native current/previous poses over camera motion.
     // Only depth-matching, opaque or alpha-tested fragments may replace it.

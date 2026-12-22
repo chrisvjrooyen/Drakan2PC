@@ -779,11 +779,9 @@ void slotsTick(uint8_t* ram, R5900Context* c, PS2Runtime* rt, RecompGuest& g, ui
 struct TitleGlue {
     uint32_t screen = 0;
     bool fallBack = false, child = false, covered = false;
-    // The title style is Original (the game's own menu) and the game card is up: only the plain game list is hosted,
-    // the native title is restored as soon as a game is picked (titleExecute SelectGame).
+    // In Original mode only the campaign list and PC-only pages are hosted.
     bool classic = false;
-    // The Switch Campaigns button of the native title asked for the plain game list although the game is pinned.
-    bool forceCard = false;
+    gameui::OriginalEntry entry = gameui::OriginalEntry::None;
     int awayFrames = 0, frames = 0;
     std::optional<gameui::TitleAction> action;
     PauseGlue exec;    // the title actions' press / wait counters (pausePress)
@@ -834,7 +832,7 @@ void titleScanSaves(gameui::TitleState& st) {
             best = t;
             st.continueSlot = n;
             st.continueQuick = n == drakan_menus::policy::kQuickSlot;
-            st.continueLocation = drakan_tab::levelDisplayName(it->path().filename().string());
+            st.continueLocation = drakan_tab::levelDisplayName(it->path().stem().string());
 #if defined(_WIN32)
             const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(t);
 #else
@@ -869,14 +867,14 @@ void titleBegin(RecompGuest& g, uint32_t screen, bool classic = false) {
     sh.titleSession.fetch_add(1);
     module().setHostScreen(true);
     (void)g;
-    menuLog(classic ? "classic game choice bound to %x" : "modern title bound to %x", screen);
+    menuLog(classic ? "Original title overlay bound to %x" : "modern title bound to %x", screen);
 }
 void titleEnd(const char* why) {
     if (!g_title.screen)
         return;
     if (g_title.action)
         menuLog("title action %s -> confirmed (%s)", gameui::titleActionName(g_title.action->kind), why);
-    menuLog("modern title ended (%s)", why);
+    menuLog("host title ended (%s)", why);
     g_title = {};
     auto& sh = drakan_menu_screens::shared();
     sh.titleActive.store(false);
@@ -900,7 +898,7 @@ void titleFallBack(const char* why) {
     sh.titleChoosing.store(false);
     sh.titleActions.clear();
     sh.titleOptionActions.clear();
-    module().setHostScreen(false);
+    module().closeHostScreen();
 }
 
 void titleFinish(gameui::Outcome o, bool reactivate = false) {
@@ -1029,6 +1027,9 @@ void titleExecute(RecompGuest& g, uint32_t active, int id) {
             if (!titleOverlayStep(g_title.overlayPhase, wait, false))
                 titleFinish(gameui::Outcome::Confirmed, true);
             return;
+        case K::ReturnToOriginal:
+            titleFinish(gameui::Outcome::Confirmed);
+            return titleFallBack("PC menu closed");
         case K::SelectGame: { // the game card (drakan_game.h): the card folder and the New Game redirect follow at once
             ++g_title.gameChoiceResult;
             g_title.gameChoiceAccepted = drakan_game::select(a.value);
@@ -1060,7 +1061,71 @@ void titleExecute(RecompGuest& g, uint32_t active, int id) {
     }
 }
 
-void titleTick(const uint8_t* ram, RecompGuest& g) {
+#if defined(PS2X_HAVE_DRAKAN_SETTINGS)
+// Sample on the EE thread, before the guest sees this frame. This works for the window and scripted input alike,
+// and a click that opens a PC page cannot also activate New Game underneath it.
+gameui::OriginalEntry originalShortcut(bool shown, bool pause) {
+    using Entry = gameui::OriginalEntry;
+    const FrameInput& f = module().frame();
+    const bool controller = f.gamepad.enabled(module().config().gamepadEnabled);
+    const uint16_t buttons = controller ? f.gamepad.buttons : 0;
+    static uint16_t held = 0;
+    const uint16_t pressed = static_cast<uint16_t>(buttons & ~held);
+    held = buttons;
+    // A connected pad can sit idle while the player uses a keyboard. Keep the hints on the last input device,
+    // including the shortcut press which happens before the host screen starts receiving input.
+    static bool padLast = controller && !f.gamepad.touchscreen;
+    static int lastX = f.cursorX, lastY = f.cursorY;
+    if (controller && (pressed || std::abs(f.gamepad.lx) > 0.5f || std::abs(f.gamepad.ly) > 0.5f))
+        padLast = !f.gamepad.touchscreen;
+    else if (f.keyPressed.any() || f.mousePressed || f.wheel ||
+             (module().menuCursorVisible() && (lastX != f.cursorX || lastY != f.cursorY)))
+        padLast = false;
+    lastX = f.cursorX;
+    lastY = f.cursorY;
+    if (!shown)
+        return Entry::None;
+    gameui::OriginalBar bar;
+    bar.pause = pause;
+    bar.coop = !pause && drakan_region::supports(drakan_region::Feature::CampaignCoop) && drakan_netplay::wanted();
+    bar.multiplayer = !pause && drakan_region::supports(drakan_region::Feature::Arena) && drakan_netplay::wanted();
+    bar.campaigns = !pause && drakan_game::games().size() > 1;
+    bar.gamepad = padLast;
+    const bool input = f.focused && !module().hostOwned();
+    if (input && f.clientW > 0 && f.clientH > 0 &&
+        ((!bar.gamepad && module().menuCursorVisible()) || (f.mousePressed & MBTN_LEFT)))
+        bar.hover = bar.hitTest(static_cast<float>(f.cursorX), static_cast<float>(f.cursorY),
+                                {0, 0, static_cast<float>(f.clientW), static_cast<float>(f.clientH)});
+    auto& sh = drakan_menu_screens::shared();
+    {
+        std::lock_guard<std::mutex> lock(sh.m);
+        sh.originalBar = bar;
+    }
+    // Existing test aid for a forced visit to the list of campaigns.
+    static const double at = [] {
+        const char* e = std::getenv("DRAKAN_DEBUG_SWITCH_CLICK");
+        return e ? std::atof(e) : -1.0;
+    }();
+    static bool done = false;
+    if (bar.campaigns && at >= 0 && !done && drakan_menu_screens::clockSeconds() >= at) {
+        done = true;
+        return Entry::Campaigns;
+    }
+    if (!input)
+        return Entry::None;
+    if (bar.coop && (f.keyPressed[0x2e] || (pressed & Pad::L1))) // C
+        return Entry::Coop;
+    if (bar.multiplayer && (f.keyPressed[0x32] || (pressed & Pad::R1))) // M
+        return Entry::Multiplayer;
+    if (bar.campaigns && (f.keyPressed[0x22] || (pressed & Pad::SELECT))) // G
+        return Entry::Campaigns;
+    if (f.keyPressed[0x19] || (pressed & Pad::TRIANGLE)) // P
+        return Entry::PcMenu;
+    return (f.mousePressed & MBTN_LEFT) ? bar.hover : Entry::None;
+}
+#endif
+
+void titleTick(uint8_t* ram, RecompGuest& g) {
     namespace gui = gameui::addr::gui;
     auto& sh = drakan_menu_screens::shared();
     const uint32_t active = g.read32(kMenuActiveScreen);
@@ -1074,21 +1139,29 @@ void titleTick(const uint8_t* ram, RecompGuest& g) {
     if (g_title.screen && g_title.fallBack && id == titleId && active == g_title.screen &&
         drakan_menu_screens::titleModern() && drakan_tab::shared().layerReady.load())
         titleEnd("modern title chosen again");
-    { // Original title menu (the game's own page): a Switch Campaigns button over it when there is a game to switch to.
-        const bool shown = id == titleId && drakan_tab::shared().layerReady.load() && drakan_game::games().size() > 1 &&
-                           (g_title.screen ? g_title.fallBack : !drakan_menu_screens::titleModern());
-        sh.switchShown.store(shown);
-        if (sh.switchRequest.exchange(false) && shown) {
-            // The same path as the start-up card: the plain game list hosts the title again, picking a game goes
-            // through titleExecute SelectGame (drakan_game::select) and hands the native menu back.
-            menuLog("title: Switch Campaigns (Original menu)");
+#if defined(PS2X_HAVE_DRAKAN_SETTINGS)
+    {
+        const bool native = id == titleId && drakan_tab::shared().layerReady.load() &&
+                            (g_title.screen ? g_title.fallBack : !drakan_menu_screens::titleModern());
+        const bool resume = native && !g_title.screen && !sh.originalBarShown.load() && drakan_netplay::resumeLobbyAtTitle();
+        const bool pause = id == static_cast<int>(gui::kScreenPause) && !drakan_pause_screen::enabled() &&
+                           !pauseHosted() && drakan_tab::shared().layerReady.load() && active == g.read32(kPauseSlot);
+        const bool shown = pause || (native && !resume && (g_title.screen || !offerInitialChoice));
+        const auto entry = resume ? gameui::OriginalEntry::PcMenu : originalShortcut(shown, pause);
+        sh.originalBarShown.store(shown && entry == gameui::OriginalEntry::None);
+        if (entry == gameui::OriginalEntry::PcMenu && pause) {
+            if (g_pause.screen)
+                pauseEnd("PC shortcut");
+            pauseBegin(ram, active, true);
+        } else if (entry != gameui::OriginalEntry::None) {
+            menuLog("title: Original shortcut %d%s", static_cast<int>(entry), resume ? " (resume lobby)" : "");
             if (g_title.screen)
-                titleEnd("switch campaigns");
+                titleEnd("PC shortcut");
             titleBegin(g, active, true);
-            g_title.forceCard = true;
-            sh.switchShown.store(false);
+            g_title.entry = entry;
         }
     }
+#endif
     if (!g_title.screen) {
         if (id == titleId && drakan_tab::shared().layerReady.load()) {
             if (drakan_menu_screens::titleModern())
@@ -1156,7 +1229,8 @@ void titleTick(const uint8_t* ram, RecompGuest& g) {
         st.canQuit = drakan_menus::titleQuit();
         st.offerGames = drakan_game::offerChoice();
         st.skipInitialGameChoice = !offerInitialChoice;
-        st.forceGameChoice = g_title.forceCard;
+        st.originalEntry = g_title.entry;
+        st.forceGameChoice = g_title.entry == gameui::OriginalEntry::Campaigns;
         st.classicGameChoice = g_title.classic;
         st.gameChoiceResult = g_title.gameChoiceResult;
         st.gameChoiceAccepted = g_title.gameChoiceAccepted;

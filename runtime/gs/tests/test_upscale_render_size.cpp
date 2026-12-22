@@ -68,6 +68,21 @@ static void planTests() {
     // pillarboxed 4:3 picture on a 4K screen, scale 6
     expectPlan(plan(512, 512, 6, quality, false, {512, 512, 2880, 2160}), 3072, 3072, 2880, 2160, 1920, 1440, true,
                "pillarboxed 4:3");
+    // a window larger than the target, when the caller allows it: what the upscaler reads must still fit the target
+    const View wide{512, 512, 3840, 2160, true}, tooWide{512, 512, 5120, 2160, true};
+    expectPlan(plan(512, 512, 5, quality, false, wide), 2560, 2560, 3840, 2160, 2560, 1440, true, "beyond: 4K quality");
+    expectPlan(plan(512, 512, 5, performance, false, wide), 2560, 2560, 3840, 2160, 1920, 1080, true,
+               "beyond: 4K performance");
+    expectPlan(plan(512, 512, 4, quality, false, wide), 2048, 2048, 2048, 2048, 1364, 1364, false,
+               "beyond: the render rectangle does not fit");
+    expectPlan(plan(512, 512, 4, performance, false, wide), 2048, 2048, 3840, 2160, 1920, 1080, true,
+               "beyond: a smaller mode does");
+    expectPlan(plan(512, 512, 5, quality, false, tooWide), 2560, 2560, 2560, 2560, 1706, 1706, false,
+               "beyond: 5120 wide quality does not fit");
+    expectPlan(plan(512, 512, 8, quality, false, {512, 512, 3840, 2160, true}), 4096, 4096, 3840, 2160, 2560, 1440,
+               true, "beyond: no change for a window inside the target");
+    expectPlan(plan(512, 512, 5, quality, true, wide), 2560, 2560, 2560, 2560, 2560, 2560, false,
+               "beyond: DLAA keeps the target");
     // LOD bias: log2(render / resolve); the owner's case keeps the standard quality bias on both axes
     expectTrue(std::fabs(lodBias(plan(512, 512, 8, quality, false, w4k)) - std::log2(2.0f / 3.0f)) < 1e-3f,
                "4K quality bias is log2(2/3)");

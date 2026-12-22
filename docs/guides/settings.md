@@ -60,6 +60,13 @@ See [HD textures, video & subtitles](extras.md) for local packs, and the [DLSS r
 
 Under Gameplay, select the **Modern** or **Original** inventory, title, pause and save/load screens where supported. The Tab inventory setting applies the next time that screen opens. Dedicated I inventory-strip and M map views are configured independently.
 
+With **Original** selected, click **PC Menu** below the title or pause menu, or press **P** (Y on Xbox,
+Triangle on PlayStation). On the title screen, you can continue your latest save, choose a campaign,
+open PC Settings or [start a multiplayer game](multiplayer.md#find-the-multiplayer-menus).
+During a pause, the page shows your location, objective and character stats. **Quit** lets you choose
+the title screen or the desktop. **Back** returns to the game's pause menu and keeps the game paused.
+**F1** still opens PC Settings directly.
+
 Dual wielding is optional. Modern bow aiming belongs to the mouse settings. See [Controls & combat](controls.md) for both.
 
 Gameplay > Developer > **Developer debug menu** unlocks the game's own debug menu, left on the disc by its developers: press **F3** during play for cheats (invincible, fly, level up, spells, health, gold), teleport and render switches. Up/Down pick an option, Left/Right change it (hold Shift for 10, Ctrl for 100), Enter runs it, PgUp/PgDn turn the page, F3 or Esc closes it. Rynn stands still while it is open. On a controller, hold **L3 + R3** (click both sticks) for half a second to open or close it; the D-pad, Cross, Square/Circle and the shoulder buttons work inside. The key can be changed under Controls (Interface > Debug menu) and the controller shortcut under Controls > Gamepad. Save first: some options can break a game in progress.

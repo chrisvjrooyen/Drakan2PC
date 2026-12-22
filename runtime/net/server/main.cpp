@@ -152,6 +152,7 @@ void usage() {
         "  --command-file FILE  run console commands written to FILE (for a server without a console)\n"
         "  --tick-rate HZ    server ticks per second (default 30)\n"
         "  --profile-hash H  require this disc: pal, usa or a profile hash in hex (default any)\n"
+        "  --theme retro|pages  window style (Order of the Flame or the Drakan PC site, default retro)\n"
         "  --game-folder DIR the Drakan PC game folder setup reads (disc image, mods folder, map pack)\n"
         "  --iso FILE        the disc image setup reads the disc profile from (only SYSTEM.CNF)\n"
         "  --setup-done yes|no  no = run the first-time setup before the server starts\n"

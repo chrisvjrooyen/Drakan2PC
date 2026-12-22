@@ -23,14 +23,15 @@ include/gameui/StripScreen.h  StripScreen: the compact "I" inventory (OotF place
 include/gameui/MapScreen.h    MapScreen: the "M" map view's objectives overlay and marker ring
 include/gameui/Objectives.h   objectives: authored tables (story/objectives.ini, data/ootf-objectives.ini), the merged list and
                               the current objective (map and pause screens)
-include/gameui/PauseScreen.h  PauseScreen: the modern Esc menu (phases 1-3), PauseAction / PauseActionQueue
+include/gameui/PauseScreen.h  PauseScreen: Modern Esc and the Original pause PC Menu, PauseAction / PauseActionQueue
 include/gameui/PauseOptions.h PauseOptionsState: the seven Audio / Controller option values, readPauseOptions(mem)
 include/gameui/SettingsSchema.h SettingsSchema: pages / sections / rows and key binding layer views (data only;
                               dsettings::buildSettingsSchema produces it, the F1 overlay and SettingsPages draw it)
 include/gameui/SettingsPages.h SettingsPages: PC Settings as modern pages (landing, categories, key bindings, cards)
 include/gameui/SaveSlots.h    SaveSlot / SaveSlotsState (the native slot list), readSaveSlots(mem, screen), date formats
 include/gameui/SaveLoadScreen.h SaveLoadScreen: the modern Save / Load slot browser, SaveLoadAction / queue
-include/gameui/TitleScreen.h  TitleScreen: the modern title menu (Options = PauseScreen's pages), TitleAction / queue
+include/gameui/TitleScreen.h  TitleScreen, OriginalBar: title menu, Original shortcuts and PC Menu, TitleAction / queue
+include/gameui/Multiplayer.h  MultiplayerScreen: co-op and arena setup, lobby, HUD, scoreboards and results
 include/gameui/UnifiedOptions.h foldGameOptions: the game's seven options folded into the PC settings' Audio / Controls
 src/Paint.h                   internal drawing helpers shared by all four screens (labels, focus / cell selection, lattice, crest,
                               ornate rule; InventoryScreen uses the free-function forms)
@@ -368,6 +369,13 @@ the PC Settings / Key Bindings rows emit `OpenPcSettings` / `OpenKeyBindings` ex
 | `Restart` (reasons) | `ISettingsHost::requestRestart(reasons)` | |
 
 ## Save / Load and title screens
+
+`OriginalBar` only draws the extra shortcuts while the native title or pause root owns input. Its `hitTest` uses
+the same viewport as its buttons. `TitleState::originalEntry` tells the host whether Back should return to the
+guest or to PC Menu. An Original pause visit reports `wantsBack` to restore the native pause without resuming.
+`ScreenConfig::original` selects the F1 window, plates, fire and lettering. The renderer resolves these commands
+from the player's skin and draws simple alternatives when the skin is unavailable. Multiplayer keeps one set
+of actions and one lobby for both styles. The co-op host form omits the competitive rows in Original.
 
 Research: `docs/journal/2026-10-25/modern-save-load-title.md`. Selected by `[general] save_menu` / `title_menu`
 (`runtime/settings`, default `native`). Wired in `ps2xRuntime/src/lib/drakan_menu_screens.inl` (EE) and

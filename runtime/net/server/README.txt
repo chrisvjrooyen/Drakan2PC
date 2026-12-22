@@ -13,7 +13,7 @@ Quick start (Windows)
 1. Unzip this folder anywhere and double-click DrakanServer.exe. The first time, the window opens on the setup (see
    First-time setup); the server starts when you press Finish and start the server. After that it starts with the
    settings in server.ini. Allow it through the Windows firewall for your private network when Windows asks.
-2. The top of the window shows "Players join at" with this PC's address and port, for example 192.168.1.20:47800.
+2. Choose a Join address at the top of the window. Copy includes the port, for example 192.168.1.20:47800.
    Players on the same network see the server in Multiplayer > Join Game; others choose Add Server and type that
    address.
 3. In the lobby every player presses Ready; the match starts when everyone is ready (or once `auto-start` players
@@ -46,9 +46,8 @@ Players     Everyone connected: id, name, team, Ready, score, kills / deaths, pi
 Match       This match: the map's picture, Start match now (also with nobody connected), End match, Restart
             match, Next map, and on the results screen Rematch and Back to lobby. Next match: choose the game type
             (co-op, deathmatch, team deathmatch or a custom game mode), the co-op campaign and the level or map
-            (with its picture; campaign levels show a card with the level's name), then Apply. In the lobby the
-            change applies at once; during a match it applies when the match is over. Match rules: kills to win,
-            match length, slots, password and the other rules a running match takes at once.
+            (a different map gets a preview), then Apply. Lobby changes take effect immediately. During a match
+            they wait for the next lobby. Edit rules opens the matching rows in Settings.
 Maps        The map rotation: tick the maps that may be played, order them with the arrows (the picture of the
             selected map shows beside the list). Next map, the map vote and nextmap only use these maps.
 Co-op       The co-op characters players may pick (tick the allowed ones; Rynn is always allowed), the campaigns
@@ -56,17 +55,16 @@ Co-op       The co-op characters players may pick (tick the allowed ones; Rynn i
             it), Start fresh, Rename, Delete and Import (Browse for a .dsave file).
 Mods        The mod packs in the mods folder with their id, version and description. Tick Required for the packs
             every player must have and Shown for the packs the server list names; Rescan reads the folder again.
-Settings    Every server.ini setting with a short explanation (hover the (?) mark). Edited fields turn gold;
+Settings    Under Appearance, preview Retro (Order of the Flame) or GitHub Pages (the Drakan PC site).
+            Choose Apply changes, then Save to file to keep the theme after closing. Undo changes cancels a preview.
+            Search by label, section or server.ini key. Hover (?) for help. Edited fields turn gold.
             Apply changes uses them. The badge on the right says when a change takes effect: "now" (also during a
             match), "next match" (in the lobby) or "restart" (stop and start the server). Settings that take a file
             or a folder (game-folder, iso, log, command-file, maps, mods-folder, saves-folder) have a Browse button
-            that opens the
-            Windows file or folder picker; a file inside the server's folder is stored as a relative path. Save to
-            file writes server.ini and keeps its comments (Browse picks another file); Reload file reads it again
-            (Browse picks the file to load).
-Server log  Everything the server reports. The line at the bottom takes the console commands below (Tab completes
-            a command, Up and Down recall earlier ones). Every button in the window runs one of these commands, so
-            the window and the console can do the same things.
+            that opens the Windows file or folder picker. Paths inside the server's folder are relative. Save to
+            file writes server.ini and keeps its comments. File offers Reload file, Save as and Load from.
+Server log  Collapse the log for more space. It keeps collecting messages. Expand to enter a command.
+            Tab completes a command. Up and Down recall earlier ones.
 Closing the window stops the server; when players are connected it asks first, then tells them.
 
 Ways to run it
@@ -161,6 +159,7 @@ option: `DrakanServer.exe --port 47801` overrides `port`. `--config FILE` reads 
 is showing, else when the current match is over); restart (server restart).
 
   key                 default        when        meaning
+  theme               retro          now         retro or pages. Only the Windows server window changes.
   game-folder         (empty)        now         the Drakan PC game folder the setup takes the disc image, mods
                                                  folder and map pack from. The server never runs the game.
   iso                 (empty)        now         the disc image; the setup reads only its SYSTEM.CNF (PAL or USA).

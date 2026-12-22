@@ -986,9 +986,10 @@ void testTitleSwitchCampaigns() {
     o = scr.frame(st, keys({UiKey::Back}), kVp);
     CHECK(scr.page() == TitlePage::Main && o.actions.empty());
     // The Original style's button: hit rect inside the viewport, drawn with the label.
-    const Rect r = TitleScreen::switchButtonRect(kVp);
+    const OriginalBar bar{true, true, true};
+    const Rect r = bar.buttonRect(OriginalEntry::Campaigns, kVp);
     CHECK(r.w > 0 && r.x >= 0 && r.right() <= kVp.w);
-    CHECK(hasText(TitleScreen::drawSwitchButton(kVp, false, ScreenConfig{}), "Switch Campaigns"));
+    CHECK(hasText(bar.draw(kVp, ScreenConfig{}), "Switch Campaigns"));
     // forceGameChoice opens the card although the game is pinned (offerGames false).
     TitleState forced = st;
     forced.forceGameChoice = true;
@@ -997,6 +998,107 @@ void testTitleSwitchCampaigns() {
     fc.open();
     fc.frame(forced, {}, kVp);
     CHECK(fc.page() == TitlePage::GameChoice);
+}
+
+void testOriginalShortcuts() {
+    using E = OriginalEntry;
+    for (const Viewport& vp : kAspects) {
+        OriginalBar pause;
+        pause.pause = true;
+        pause.gamepad = true;
+        const Rect pc = pause.buttonRect(E::PcMenu, vp);
+        CHECK(pc.y > vp.y + vp.h * 0.77f && pc.bottom() < vp.y + vp.h);
+        CHECK(pause.hitTest(pc.cx(), pc.cy(), vp) == E::PcMenu);
+        CHECK(hasText(pause.draw(vp, {}), "PC Menu") && !hasText(pause.draw(vp, {}), "Multiplayer"));
+        const OriginalBar pad{true, true, true, true};
+        const DrawList buttons = pad.draw(vp, {});
+        for (const Prompt prompt : {Prompt::PagePrev, Prompt::PageNext, Prompt::Campaigns, Prompt::Secondary})
+            CHECK(findImage(buttons, ImageKind::Prompt, static_cast<uint32_t>(prompt)) != nullptr);
+        for (const OriginalBar& bar : {OriginalBar{true, true, true}, OriginalBar{true, true, false},
+                                       OriginalBar{false, true, false}, OriginalBar{}}) {
+            const Rect band{vp.x, vp.y + vp.h * 0.7f, vp.w, vp.h * 0.18f};
+            std::vector<Rect> drawn;
+            for (E e : {E::Coop, E::Multiplayer, E::Campaigns, E::PcMenu}) {
+                const Rect r = bar.buttonRect(e, vp);
+                const bool shown = e == E::Coop          ? bar.coop
+                                   : e == E::Multiplayer ? bar.multiplayer
+                                   : e == E::Campaigns   ? bar.campaigns
+                                                         : true;
+                CHECK(shown == !r.empty());
+                if (!shown)
+                    continue;
+                CHECK(inside(r, band) && bar.hitTest(r.cx(), r.cy(), vp) == e);
+                for (const Rect& other : drawn)
+                    CHECK(!overlaps(r, other));
+                drawn.push_back(r);
+            }
+            CHECK(bar.hitTest(vp.x + vp.w / 2, vp.y + vp.h / 2, vp) == E::None);
+            const DrawList d = bar.draw(vp, {});
+            CHECK(hasText(d, "PC Menu") && hasText(d, "Co-op") == bar.coop);
+            CHECK(hasText(d, "Multiplayer") == bar.multiplayer && hasText(d, "Switch Campaigns") == bar.campaigns);
+        }
+    }
+    TitleConfig cfg;
+    cfg.screen.original = true;
+    cfg.showMultiplayer = cfg.showCoop = cfg.showSwitchCampaigns = cfg.showIssueReporting = true;
+    TitleState st = titleState();
+    st.classicGameChoice = true;
+    st.offerGames = true;
+    for (const E e : {E::Coop, E::Multiplayer}) {
+        st.originalEntry = e;
+        TitleScreen s(cfg);
+        s.open();
+        auto o = s.frame(st, {}, kVp);
+        CHECK(s.page() == TitlePage::Multiplayer && !hasText(o.draw, "New Game"));
+        CHECK(s.multiplayer().scope() == (e == E::Coop ? mp::MpScope::Coop : mp::MpScope::Versus));
+        o = s.frame(st, keys({UiKey::Back}), kVp);
+        CHECK(o.actions.size() == 1 && o.actions[0].kind == TitleActionKind::ReturnToOriginal);
+        CHECK(s.frame(st, {}, kVp).draw.size() == 0 && s.targets().empty() && s.hints().empty());
+    }
+    st.originalEntry = E::PcMenu;
+    TitleScreen s(cfg);
+    s.open();
+    auto o = s.frame(st, {}, kVp);
+    CHECK(s.page() == TitlePage::Main && titleFocused(s, TitleRow::Continue) && hasText(o.draw, "PC Menu"));
+    CHECK(hasText(o.draw, "Report an Issue") && hasText(o.draw, "Switch Campaigns") && !hasText(o.draw, "Load Game"));
+    // A resting pointer over a different button must not light a second fire.
+    UiInput idle = pointer(kVp.w * 0.5f, kVp.h * 0.5f);
+    idle.pointerMoved = false;
+    o = s.frame(st, idle, kVp);
+    int lit = 0;
+    for (const auto& cmd : o.draw.commands())
+        if (cmd.kind == DrawKind::Panel && cmd.panel == PanelStyle::PlateFocus)
+            ++lit;
+    CHECK(lit == 1 && titleFocused(s, TitleRow::Continue));
+    o = s.frame(st, keys({UiKey::Confirm}), kVp);
+    CHECK(o.actions.size() == 1 && o.actions[0].kind == TitleActionKind::Continue && o.actions[0].value == 6);
+    s.reactivate();
+    s.frame(st, keys({UiKey::Down, UiKey::Confirm}), kVp);
+    CHECK(s.page() == TitlePage::Multiplayer && s.multiplayer().scope() == mp::MpScope::Coop);
+    o = s.frame(st, keys({UiKey::Back}), kVp);
+    CHECK(o.actions.empty() && s.page() == TitlePage::Main && titleFocused(s, TitleRow::NewGameCoop));
+    o = s.frame(st, keys({UiKey::Down, UiKey::Down, UiKey::Confirm}), kVp);
+    CHECK(o.actions.size() == 1 && o.actions[0].kind == TitleActionKind::OpenPcSettings);
+    s.reactivate();
+    o = s.frame(st, keys({UiKey::Back}), kVp);
+    CHECK(o.actions.size() == 1 && o.actions[0].kind == TitleActionKind::ReturnToOriginal);
+    s.open();
+    st.multiplayer.mode = mp::GameMode::Coop;
+    st.multiplayer.conn = mp::Conn::Connected;
+    s.resumeMultiplayer(st.multiplayer);
+    s.frame(st, {}, kVp);
+    CHECK(s.page() == TitlePage::Multiplayer && s.multiplayer().page() == mp::MpPage::Lobby);
+    CHECK(s.multiplayer().scope() == mp::MpScope::Coop);
+    st.multiplayer.conn = mp::Conn::Rejected;
+    o = s.frame(st, {}, kVp);
+    CHECK(!o.mpActions.empty() && o.mpActions.front().kind == mp::MpActionKind::Leave);
+    CHECK(s.multiplayer().page() == mp::MpPage::Join);
+    s.open();
+    st.newMods = {"A new pack"};
+    o = s.frame(st, {}, kVp);
+    CHECK(s.page() == TitlePage::ModsNotice && hasText(o.draw, "New mod pack found"));
+    o = s.frame(st, keys({UiKey::Back}), kVp);
+    CHECK(s.page() == TitlePage::Main && hasText(o.draw, "PC Menu"));
 }
 
 void testTitleTouchCampaignPreview() {
@@ -1369,6 +1471,7 @@ void testTitleModsNotice() {
         scr.frame(st, {}, kVp);
         TitleFrameOutput o = scr.frame(st, keys({UiKey::Down, UiKey::Confirm}), kVp);
         CHECK(o.actions.size() == 1 && o.actions[0].kind == TitleActionKind::OpenMods && o.actions[0].value == 0);
+        CHECK(!scr.suspended());
     }
     {
         test::SettingsWorld w;
@@ -1597,6 +1700,7 @@ int main() {
     testTitleActions();
     testTitleGameChoice();
     testTitleSwitchCampaigns();
+    testOriginalShortcuts();
     testTitleTouchCampaignPreview();
     testTitleClassicGameChoice();
     testTitleModernGameCardNoBackground();

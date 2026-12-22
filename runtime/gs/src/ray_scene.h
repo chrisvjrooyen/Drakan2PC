@@ -49,6 +49,8 @@ struct RayOptions {
     const char* diagnosticDump = nullptr;
     bool requireWaterCoverage = false;
     bool globalIllumination = false, materialReflections = false;
+    bool upscaled = false;  // an upscaler builds the picture from several of these passes
+    bool waterTiles = true; // compose groups that cannot show water without the water code (ray_water_tiles.h)
 };
 using Attribute = std::array<float, 4>;
 // A native cutout's complete texture footprint has alpha > 0. Its original

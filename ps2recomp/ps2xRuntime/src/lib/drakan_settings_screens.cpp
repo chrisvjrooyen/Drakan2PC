@@ -145,8 +145,8 @@ void hostScreenDraw(const dsettings::SettingsOverlay::ScreenFrame& f) {
             }
         }
     }
-    if (switchButtonShown() && !titleShown() && !slotsShown() && !pauseShown())
-        switchButtonDraw(f);
+    if (originalBarShown() && !titleShown() && !slotsShown() && !pauseShown())
+        originalBarDraw(f);
     if (slotsShown()) {
         if (pauseShown())
             pauseDraw(f, true);

@@ -144,8 +144,8 @@ struct Shared {
 };
 Shared& shared();
 
-// "cdrom0:/English/Levels/Level 1A - Surdana/Level 1A - Surdana.lvl" -> "Surdana" (the file stem after " - ").
-std::string levelDisplayName(const std::string& path);
+// "Level 1A - Surdana" -> "Surdana" (the level name after " - ").
+std::string levelDisplayName(const std::string& level);
 
 } // namespace drakan_tab
 
@@ -160,7 +160,8 @@ void setEnabled(bool on);
 struct Shared {
     gameui::ModelExchange model; // status strip (stats, quests), read outside screen 0x15
     gameui::PauseActionQueue actions;
-    std::atomic<bool> active{false};      // bound to the open pause screen 0x17 (EE writes)
+    std::atomic<bool> original{false}, closeOriginal{false}; // the PC Menu opened from the native pause
+    std::atomic<bool> active{false};                         // bound to the open pause screen 0x17 (EE writes)
     std::atomic<bool> childUp{false};     // a native child (Save, Load, Options tree, Quit box) is on top
     std::atomic<uint32_t> session{0};     // incremented on every bind: the overlay opens the screen
     std::atomic<uint32_t> reactivated{0}; // incremented when the pause is the active screen again after a child
@@ -207,9 +208,9 @@ struct Shared {
     std::atomic<bool> titleChoosing{false}; // the host submitted a campaign choice and is covering the handoff
     std::atomic<uint32_t> titleSession{0}, titleReactivated{0};
     std::atomic<uint64_t> titleDrawn{0};
-    // Original title menu with more than one game installed: the native title is up and the host draws a Switch
-    // Campaigns button over it (EE writes `switchShown`, the overlay sets `switchRequest` when it is pressed).
-    std::atomic<bool> switchShown{false}, switchRequest{false};
+    // Native title controls are sampled with the guest input. The overlay only paints the shortcuts.
+    std::atomic<bool> originalBarShown{false};
+    gameui::OriginalBar originalBar; // protected by m
     gameui::TitleActionQueue titleActions;
     gameui::PauseActionQueue titleOptionActions; // the embedded Options pages (pause stage 2 executor)
     // ---- save / load (screens 4 / 5) ----
@@ -236,6 +237,10 @@ struct Shared {
     gameui::TitleState titleState() const {
         std::lock_guard<std::mutex> l(m);
         return title;
+    }
+    gameui::OriginalBar barState() const {
+        std::lock_guard<std::mutex> l(m);
+        return originalBar;
     }
     gameui::SaveSlotsState slotsState() const {
         std::lock_guard<std::mutex> l(m);

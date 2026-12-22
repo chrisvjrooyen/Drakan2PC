@@ -3,6 +3,9 @@
 #include "drakan_text.h"
 #include "drakan_config.h"
 #include "ps2_perf.h"
+#if defined(PS2X_HAVE_GSR)
+#include <gsr/latency.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -89,6 +92,14 @@ int ncpu() {
     return n;
 }
 
+uint64_t generatedFrames() {
+#if defined(PS2X_HAVE_GSR)
+    return gsr::latency::generatedFrames();
+#else
+    return 0;
+#endif
+}
+
 constexpr int kRing = 512;
 struct State {
     std::mutex m;
@@ -97,7 +108,8 @@ struct State {
     int64_t lastPresent = 0;
     int64_t winStart = 0;
     uint64_t winPresents = 0;
-    uint64_t flips0 = 0, worlds0 = 0;
+    uint64_t flips0 = 0, worlds0 = 0, generated0 = 0;
+    double generatedFps = 0; // images a frame generator showed between the game's own
     double ee0 = 0, gs0 = 0, proc0 = 0;
     double presentedFps = 0, gameFps = 0, worldFps = 0, avgMs = 0, worstMs = 0, low1Ms = 0, cpuProc = 0, cpuEe = -1,
            cpuGs = -1;
@@ -115,7 +127,10 @@ void rebuild(int mode) {
     char b[160];
     std::snprintf(b, sizeof b, "World %5.1f fps", g.worldFps);
     g.out.emplace_back(b);
-    std::snprintf(b, sizeof b, "Present %5.1f fps  %5.2f ms", g.presentedFps, g.avgMs);
+    if (g.generatedFps > 0)
+        std::snprintf(b, sizeof b, "Present %5.1f fps  (%.1f generated)", g.presentedFps, g.generatedFps);
+    else
+        std::snprintf(b, sizeof b, "Present %5.1f fps  %5.2f ms", g.presentedFps, g.avgMs);
     g.out.emplace_back(b);
     if (mode >= 2) {
         std::snprintf(b, sizeof b, "Flip events %5.1f /s", g.gameFps);
@@ -220,6 +235,7 @@ void onPresent() {
         g.ringCount = g.ringPos = 0;
         g.flips0 = ps2perf::g_flips.load(std::memory_order_relaxed);
         g.worlds0 = worldFrames();
+        g.generated0 = generatedFrames();
         g.ee0 = threadCpu(g_ee.load());
         g.gs0 = threadCpu(g_gs.load());
         g.proc0 = procCpu();
@@ -234,7 +250,10 @@ void onPresent() {
     const double el = (double)(now - g.winStart) / f;
     if (el < 0.5)
         return;
-    g.presentedFps = (double)g.winPresents / el;
+    const uint64_t generated = generatedFrames();
+    g.generatedFps = (double)(generated - g.generated0) / el;
+    g.generated0 = generated;
+    g.presentedFps = (double)g.winPresents / el + g.generatedFps;
     const uint64_t fl = ps2perf::g_flips.load(std::memory_order_relaxed);
     g.gameFps = (double)(fl - g.flips0) / el;
     g.flips0 = fl;

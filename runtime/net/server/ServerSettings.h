@@ -19,6 +19,7 @@ enum class SettingApply {
 };
 
 enum class SettingKind {
+    Theme, // the local Windows server window only
     Text,
     Secret,
     Number,

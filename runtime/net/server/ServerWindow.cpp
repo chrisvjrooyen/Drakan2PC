@@ -8,10 +8,14 @@
 #include "ModFolder.h"
 #include "ServerHost.h"
 #include "ServerSetup.h"
+#include "ServerTheme.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <d3d11.h>
+#include <d2d1_3.h>
+#include <shlwapi.h>
+#include <wrl/client.h>
 #include <windows.h>
 #include <shobjidl.h>
 #include <wincodec.h>
@@ -45,29 +49,8 @@ namespace drakan::server {
 
 namespace {
 
-#include "gelasio/gelasio_bold.inc"
-#include "gelasio/gelasio_regular.inc"
-
-// ---- palette: the game's dark leather and brass
-const ImVec4 kGold(0.89f, 0.72f, 0.31f, 1.0f);
-const ImVec4 kGoldDim(0.62f, 0.49f, 0.20f, 1.0f);
-const ImVec4 kCream(0.93f, 0.87f, 0.73f, 1.0f);
-const ImVec4 kMuted(0.62f, 0.56f, 0.45f, 1.0f);
-const ImVec4 kBgDeep(0.060f, 0.046f, 0.034f, 1.0f);
-const ImVec4 kPanel(0.110f, 0.084f, 0.060f, 1.0f);
-const ImVec4 kPanelHi(0.175f, 0.132f, 0.092f, 1.0f);
-const ImVec4 kPanelAct(0.280f, 0.205f, 0.115f, 1.0f);
-const ImVec4 kRed(0.90f, 0.36f, 0.28f, 1.0f);
-const ImVec4 kGreen(0.52f, 0.80f, 0.40f, 1.0f);
-const ImVec4 kAmber(0.95f, 0.66f, 0.22f, 1.0f);
-
-struct Fonts {
-    ImFont* body = nullptr;
-    ImFont* bold = nullptr;
-    ImFont* title = nullptr;
-    ImFont* big = nullptr;
-    ImFont* mono = nullptr;
-};
+// The application owns one ImGui context. Only the window thread ever reads or changes its theme.
+ServerTheme g_theme;
 
 struct ModeOption {
     std::string label, arg; // arg: what `mode` takes
@@ -77,7 +60,13 @@ struct ModeOption {
 struct Window {
     ServerHost& host;
     HWND hwnd = nullptr;
-    Fonts fonts;
+    Fonts fonts, retroFonts, pagesFonts;
+    std::string tab = "players";
+    std::string joinAddress;
+    double copiedUntil = 0;
+    bool compactLog = false;
+    char search[96] = {};
+    bool resetFilterScroll = false;
     float scale = 1.0f;
     HostSnapshot snap;
 
@@ -244,6 +233,70 @@ const Picture* mapPicture(const std::string& mapName) {
     if (it == g_pictures.end())
         it = g_pictures.emplace(key, hasPictureResource(key) ? decodePicture(key) : Picture{}).first;
     return it->second.view ? &it->second : nullptr;
+}
+
+// Rasterise the site's embedded artwork once. Direct2D's SVG support is optional. All status and controls
+// remain legible with a plain background on machines without ID2D1DeviceContext5.
+Picture siteImage(int id, UINT width, UINT height) {
+    using Microsoft::WRL::ComPtr;
+    HMODULE mod = GetModuleHandleW(nullptr);
+    HRSRC res = FindResourceW(mod, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));
+    HGLOBAL mem = res ? LoadResource(mod, res) : nullptr;
+    const char* bytes = mem ? static_cast<const char*>(LockResource(mem)) : nullptr;
+    if (!bytes)
+        return {};
+    // Direct2D expects the SVG 1.1 spelling for local references, while the website uses SVG 2.
+    std::string svg(bytes, SizeofResource(mod, res));
+    if (svg.find(" href=") != std::string::npos) {
+        const size_t root = svg.find("<svg ");
+        if (root == std::string::npos)
+            return {};
+        svg.insert(root + 5, "xmlns:xlink=\"http://www.w3.org/1999/xlink\" ");
+        for (size_t i = svg.find(" href="); i != std::string::npos; i = svg.find(" href=", i + 7))
+            svg.insert(i + 1, "xlink:");
+    }
+    ComPtr<IStream> stream;
+    stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(svg.data()), static_cast<UINT>(svg.size())));
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<IDXGISurface> surface;
+    ComPtr<ID2D1DeviceContext> base;
+    ComPtr<ID2D1DeviceContext5> context;
+    ComPtr<ID2D1SvgDocument> doc;
+    Picture pic;
+    if (!stream || FAILED(g_device->CreateTexture2D(&desc, nullptr, &texture)) || FAILED(texture.As(&surface)) ||
+        FAILED(D2D1CreateDeviceContext(surface.Get(), nullptr, &base)) || FAILED(base.As(&context)) ||
+        FAILED(context->CreateSvgDocument(stream.Get(), {float(width), float(height)}, &doc)))
+        return {};
+    context->BeginDraw();
+    context->Clear(D2D1::ColorF(0, 0.0f));
+    context->DrawSvgDocument(doc.Get());
+    if (FAILED(context->EndDraw()) || FAILED(g_device->CreateShaderResourceView(texture.Get(), nullptr, &pic.view)))
+        return {};
+    pic.width = static_cast<int>(width);
+    pic.height = static_cast<int>(height);
+    return pic;
+}
+
+void loadArtwork() {
+    g_pictures[".title"] = siteImage(201, 658, 128);
+    g_pictures[".dusk"] = siteImage(202, 1600, 760);
+    g_pictures[".flight"] = siteImage(203, 900, 520);
+    g_pictures[".mark"] = siteImage(204, 128, 128);
+}
+
+bool artwork(const char* key, ImVec2 a, ImVec2 b, ImU32 tint = IM_COL32_WHITE) {
+    const Picture& picture = g_pictures.at(key);
+    if (!picture.view)
+        return false;
+    ImGui::GetWindowDrawList()->AddImage(static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(picture.view)), a, b,
+                                         {0, 0}, {1, 1}, tint);
+    return true;
 }
 
 void releasePictures() {
@@ -439,7 +492,7 @@ std::string quoteArg(const std::string& s) {
 
 void helpMarker(const char* text) {
     ImGui::SameLine();
-    ImGui::TextColored(kGoldDim, "(?)");
+    ImGui::TextColored(g_theme.bronze, "(?)");
     if (ImGui::BeginItemTooltip()) {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0f);
         ImGui::TextUnformatted(text);
@@ -460,21 +513,25 @@ void tooltip(const char* text) {
 bool button(const char* label, bool enabled = true, const char* why = nullptr, ImVec2 size = ImVec2(0, 0)) {
     ImGui::BeginDisabled(!enabled);
     const bool pressed = ImGui::Button(label, size);
+    g_theme.bevel();
     ImGui::EndDisabled();
     if (why)
         tooltip(why);
     return pressed && enabled;
 }
 
+void panelSurface(const Window& w) {
+    const ImVec2 p = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+    g_theme.surface(p, {p.x + size.x, p.y + size.y}, w.scale);
+}
+
+void beginPanel(const Window& w, const char* id, ImVec2 size, ImGuiWindowFlags flags = 0) {
+    ImGui::BeginChild(id, size, ImGuiChildFlags_Borders, flags);
+    panelSurface(w);
+}
+
 void heading(Window& w, const char* text) {
-    ImGui::PushFont(w.fonts.bold);
-    ImGui::TextColored(kGold, "%s", text);
-    ImGui::PopFont();
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddLine(p, ImVec2(p.x + ImGui::GetContentRegionAvail().x, p.y),
-                                        ImGui::GetColorU32(ImVec4(kGoldDim.x, kGoldDim.y, kGoldDim.z, 0.45f)),
-                                        std::max(1.0f, w.scale));
-    ImGui::Dummy(ImVec2(0, 4 * w.scale));
+    g_theme.heading(w.fonts, w.scale, text);
 }
 
 std::string settingValue(const HostSnapshot& s, const std::string& key) {
@@ -651,7 +708,7 @@ bool packListCombo(const char* id, std::vector<std::string>& chosen, const std::
                 tip += "\n\n" + p.description;
             tooltip(tip.c_str());
             ImGui::SameLine();
-            ImGui::TextColored(kMuted, "%s", p.id.c_str());
+            ImGui::TextColored(g_theme.muted, "%s", p.id.c_str());
             ImGui::PopID();
         }
         // Entries that name no pack of the folder (typed by hand, or a pack since removed) can still be cleared.
@@ -670,103 +727,14 @@ bool packListCombo(const char* id, std::vector<std::string>& chosen, const std::
                 break;
             }
             ImGui::SameLine();
-            ImGui::TextColored(kAmber, "not in the mods folder");
+            ImGui::TextColored(g_theme.amber, "not in the mods folder");
             ImGui::PopID();
         }
         if (!any && chosen.empty())
-            ImGui::TextColored(kMuted, "No mod packs in the mods folder.");
+            ImGui::TextColored(g_theme.muted, "No mod packs in the mods folder.");
         ImGui::EndCombo();
     }
     return changed;
-}
-
-// ---- style -----------------------------------------------------------------------------------------------------
-
-void applyStyle(float scale) {
-    ImGuiStyle& st = ImGui::GetStyle();
-    st = ImGuiStyle();
-    st.WindowPadding = ImVec2(14, 12);
-    st.FramePadding = ImVec2(9, 5);
-    st.ItemSpacing = ImVec2(10, 7);
-    st.ItemInnerSpacing = ImVec2(7, 5);
-    st.CellPadding = ImVec2(8, 5);
-    st.ScrollbarSize = 13;
-    st.WindowRounding = 0;
-    st.ChildRounding = 4;
-    st.FrameRounding = 3;
-    st.PopupRounding = 4;
-    st.GrabRounding = 3;
-    st.TabRounding = 3;
-    st.ScrollbarRounding = 6;
-    st.WindowBorderSize = 0;
-    st.ChildBorderSize = 1;
-    st.FrameBorderSize = 1;
-    st.TabBorderSize = 0;
-    st.ScaleAllSizes(scale);
-    ImVec4* c = st.Colors;
-    c[ImGuiCol_Text] = kCream;
-    c[ImGuiCol_TextDisabled] = ImVec4(0.45f, 0.40f, 0.33f, 1.0f);
-    c[ImGuiCol_WindowBg] = kBgDeep;
-    c[ImGuiCol_ChildBg] = kPanel;
-    c[ImGuiCol_PopupBg] = ImVec4(0.10f, 0.075f, 0.055f, 0.98f);
-    c[ImGuiCol_Border] = ImVec4(0.36f, 0.27f, 0.14f, 0.65f);
-    c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_FrameBg] = ImVec4(0.075f, 0.057f, 0.040f, 1.0f);
-    c[ImGuiCol_FrameBgHovered] = kPanelHi;
-    c[ImGuiCol_FrameBgActive] = kPanelAct;
-    c[ImGuiCol_TitleBg] = kPanel;
-    c[ImGuiCol_TitleBgActive] = kPanelHi;
-    c[ImGuiCol_MenuBarBg] = kPanel;
-    c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0.15f);
-    c[ImGuiCol_ScrollbarGrab] = ImVec4(0.36f, 0.27f, 0.14f, 0.8f);
-    c[ImGuiCol_ScrollbarGrabHovered] = kGoldDim;
-    c[ImGuiCol_ScrollbarGrabActive] = kGold;
-    c[ImGuiCol_CheckMark] = kGold;
-    c[ImGuiCol_SliderGrab] = kGoldDim;
-    c[ImGuiCol_SliderGrabActive] = kGold;
-    c[ImGuiCol_Button] = ImVec4(0.25f, 0.18f, 0.10f, 1.0f);
-    c[ImGuiCol_ButtonHovered] = ImVec4(0.40f, 0.29f, 0.14f, 1.0f);
-    c[ImGuiCol_ButtonActive] = ImVec4(0.52f, 0.38f, 0.16f, 1.0f);
-    c[ImGuiCol_Header] = ImVec4(0.25f, 0.18f, 0.10f, 0.8f);
-    c[ImGuiCol_HeaderHovered] = ImVec4(0.36f, 0.26f, 0.13f, 0.9f);
-    c[ImGuiCol_HeaderActive] = ImVec4(0.45f, 0.33f, 0.15f, 1.0f);
-    c[ImGuiCol_Separator] = ImVec4(0.36f, 0.27f, 0.14f, 0.6f);
-    c[ImGuiCol_Tab] = ImVec4(0.14f, 0.105f, 0.072f, 1.0f);
-    c[ImGuiCol_TabHovered] = ImVec4(0.40f, 0.29f, 0.14f, 1.0f);
-    c[ImGuiCol_TabSelected] = ImVec4(0.30f, 0.22f, 0.11f, 1.0f);
-    c[ImGuiCol_TabSelectedOverline] = kGold;
-    c[ImGuiCol_TableHeaderBg] = ImVec4(0.16f, 0.12f, 0.08f, 1.0f);
-    c[ImGuiCol_TableBorderStrong] = ImVec4(0.36f, 0.27f, 0.14f, 0.7f);
-    c[ImGuiCol_TableBorderLight] = ImVec4(0.28f, 0.21f, 0.12f, 0.5f);
-    c[ImGuiCol_TableRowBg] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_TableRowBgAlt] = ImVec4(1, 0.9f, 0.7f, 0.03f);
-    c[ImGuiCol_TextSelectedBg] = ImVec4(0.55f, 0.40f, 0.15f, 0.5f);
-    c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0.55f);
-    c[ImGuiCol_NavCursor] = kGold;
-}
-
-void loadFonts(Fonts& f, float scale) {
-    ImGuiIO& io = ImGui::GetIO();
-    io.Fonts->Clear();
-    ImFontConfig cfg;
-    cfg.OversampleH = 2;
-    f.body = io.Fonts->AddFontFromMemoryCompressedBase85TTF(GelasioRegular_compressed_data_base85, 17.0f * scale, &cfg);
-    f.bold = io.Fonts->AddFontFromMemoryCompressedBase85TTF(GelasioBold_compressed_data_base85, 17.0f * scale, &cfg);
-    f.big = io.Fonts->AddFontFromMemoryCompressedBase85TTF(GelasioBold_compressed_data_base85, 21.0f * scale, &cfg);
-    f.title = io.Fonts->AddFontFromMemoryCompressedBase85TTF(GelasioBold_compressed_data_base85, 30.0f * scale, &cfg);
-    // The log lines up its columns: a fixed width face (Consolas ships with Windows).
-    char windir[MAX_PATH] = {};
-    GetWindowsDirectoryA(windir, MAX_PATH);
-    const std::string consolas = std::string(windir) + "\\Fonts\\consola.ttf";
-    f.mono = GetFileAttributesA(consolas.c_str()) != INVALID_FILE_ATTRIBUTES
-                 ? io.Fonts->AddFontFromFileTTF(consolas.c_str(), 15.0f * scale)
-                 : nullptr;
-    if (!f.mono) {
-        ImFontConfig d;
-        d.SizePixels = 13.0f * scale;
-        f.mono = io.Fonts->AddFontDefault(&d);
-    }
-    io.FontDefault = f.body;
 }
 
 // ---- panels ----------------------------------------------------------------------------------------------------
@@ -782,9 +750,27 @@ void splitLevelTitle(const std::string& title, std::string& code, std::string& p
     }
 }
 
-void centeredText(ImDrawList* dl, ImFont* font, float x0, float x1, float y, ImU32 col, const std::string& text) {
+// Fit arbitrary server names and level titles without allowing them to paint over nearby controls.
+void fitLine(ImFont* font, ImVec2 p, float width, ImVec4 color, const std::string& value) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
     const float size = font->FontSize;
-    const ImVec2 ts = font->CalcTextSizeA(size, x1 - x0, 0.0f, text.c_str());
+    const char* begin = value.c_str();
+    if (font->CalcTextSizeA(size, FLT_MAX, 0, begin).x <= width) {
+        dl->AddText(font, size, p, ImGui::GetColorU32(color), begin);
+        return;
+    }
+    const char* end = begin;
+    font->CalcTextSizeA(size, std::max(0.0f, width - font->CalcTextSizeA(size, FLT_MAX, 0, "...").x), 0, begin, nullptr,
+                        &end);
+    dl->AddText(font, size, p, ImGui::GetColorU32(color), (std::string(begin, end) + "...").c_str());
+    if (ImGui::IsMouseHoveringRect(p, {p.x + width, p.y + size}))
+        ImGui::SetTooltip("%s", begin);
+}
+
+void centeredText(ImDrawList* dl, ImFont* font, float x0, float x1, float y, ImU32 col, const std::string& text) {
+    const float full = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, text.c_str()).x;
+    const float size = font->FontSize * std::clamp((x1 - x0) / std::max(full, 1.0f), 0.65f, 1.0f);
+    const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text.c_str());
     dl->AddText(font, size, ImVec2(x0 + std::max(0.0f, (x1 - x0 - ts.x) * 0.5f), y), col, text.c_str());
 }
 
@@ -793,10 +779,11 @@ void centeredText(ImDrawList* dl, ImFont* font, float x0, float x1, float y, ImU
 // name. `kicker` is a small line above the name ("Next match", "Co-op campaign").
 void mapCard(Window& w, const std::string& title, const std::string& kicker, float width, bool campaign,
              const std::string& footer = {}) {
-    const float h = std::floor(width * 9.0f / 16.0f);
+    const float h = std::max(campaign ? 145 * w.scale : 0.0f, std::floor(width * 9.0f / 16.0f));
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 p0 = ImGui::GetCursorScreenPos(), p1(p0.x + width, p0.y + h);
-    const float r = 5 * w.scale, pad = 12 * w.scale;
+    const float r = (g_theme.pages ? 5 : 0) * w.scale, pad = 12 * w.scale;
+    dl->PushClipRect(p0, p1, true);
     const Picture* pic = campaign ? nullptr : mapPicture(title);
     if (pic) {
         // Cover the 16:9 frame (the pictures are 16:9 already; crop if not).
@@ -814,27 +801,17 @@ void mapCard(Window& w, const std::string& title, const std::string& kicker, flo
         dl->AddRectFilledMultiColor(ImVec2(p0.x, p1.y - band), p1, IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0),
                                     IM_COL32(8, 6, 4, 230), IM_COL32(8, 6, 4, 230));
         float y = p1.y - pad - footH - w.fonts.big->FontSize;
-        dl->AddText(w.fonts.big, w.fonts.big->FontSize, ImVec2(p0.x + pad, y), ImGui::GetColorU32(kCream),
-                    title.c_str());
+        fitLine(w.fonts.big, {p0.x + pad, y}, width - 2 * pad, g_theme.text, title);
         if (!kicker.empty())
-            dl->AddText(w.fonts.bold, w.fonts.bold->FontSize, ImVec2(p0.x + pad, y - w.fonts.bold->FontSize - 2),
-                        ImGui::GetColorU32(kGold), kicker.c_str());
+            fitLine(w.fonts.bold, {p0.x + pad, y - w.fonts.bold->FontSize - 2}, width - 2 * pad, g_theme.gold, kicker);
         if (!footer.empty())
-            dl->AddText(w.fonts.body, w.fonts.body->FontSize, ImVec2(p0.x + pad, p1.y - pad - w.fonts.body->FontSize),
-                        ImGui::GetColorU32(kMuted), footer.c_str());
+            fitLine(w.fonts.body, {p0.x + pad, p1.y - pad - w.fonts.body->FontSize}, width - 2 * pad, g_theme.muted,
+                    footer);
     } else {
-        // Leather card with a brass inner frame.
-        dl->AddRectFilledMultiColor(p0, p1, IM_COL32(52, 39, 25, 255), IM_COL32(44, 32, 21, 255),
-                                    IM_COL32(18, 14, 10, 255), IM_COL32(22, 17, 12, 255));
-        const ImU32 brass = ImGui::GetColorU32(ImVec4(kGoldDim.x, kGoldDim.y, kGoldDim.z, 0.55f));
-        const float in = 7 * w.scale;
-        dl->AddRect(ImVec2(p0.x + in, p0.y + in), ImVec2(p1.x - in, p1.y - in), brass, r, 0, std::max(1.0f, w.scale));
-        // corner diamonds
-        const float d = 4 * w.scale;
-        for (const ImVec2 c : {ImVec2(p0.x + in, p0.y + in), ImVec2(p1.x - in, p0.y + in), ImVec2(p0.x + in, p1.y - in),
-                               ImVec2(p1.x - in, p1.y - in)})
-            dl->AddQuadFilled(ImVec2(c.x, c.y - d), ImVec2(c.x + d, c.y), ImVec2(c.x, c.y + d), ImVec2(c.x - d, c.y),
-                              ImGui::GetColorU32(kGoldDim));
+        artwork(".dusk", p0, p1);
+        dl->AddRectFilledMultiColor(p0, p1, IM_COL32(10, 9, 15, 126), IM_COL32(10, 9, 15, 126),
+                                    IM_COL32(10, 9, 15, 237), IM_COL32(10, 9, 15, 237));
+        const float in = 5 * w.scale;
         std::string code, place;
         if (campaign)
             splitLevelTitle(title, code, place);
@@ -847,19 +824,20 @@ void mapCard(Window& w, const std::string& title, const std::string& kicker, flo
                       (kicker.empty() ? 0 : w.fonts.bold->FontSize + 6 * w.scale);
         float y = p0.y + (h - total) * 0.5f;
         if (!kicker.empty()) {
-            centeredText(dl, w.fonts.bold, p0.x, p1.x, y, ImGui::GetColorU32(kGoldDim), kicker);
+            centeredText(dl, w.fonts.bold, p0.x, p1.x, y, ImGui::GetColorU32(g_theme.bronze), kicker);
             y += w.fonts.bold->FontSize + 6 * w.scale;
         }
         if (!code.empty()) {
-            centeredText(dl, w.fonts.title, p0.x, p1.x, y, ImGui::GetColorU32(kGold), code);
+            centeredText(dl, w.fonts.title, p0.x, p1.x, y, ImGui::GetColorU32(g_theme.gold), code);
             y += w.fonts.title->FontSize + 4 * w.scale;
         }
-        centeredText(dl, w.fonts.big, p0.x + pad, p1.x - pad, y, ImGui::GetColorU32(kCream), place);
+        centeredText(dl, w.fonts.big, p0.x + pad, p1.x - pad, y, ImGui::GetColorU32(g_theme.text), place);
         if (!footer.empty())
             centeredText(dl, w.fonts.body, p0.x + pad, p1.x - pad, p1.y - in - pad - w.fonts.body->FontSize,
-                         ImGui::GetColorU32(kMuted), footer);
+                         ImGui::GetColorU32(g_theme.muted), footer);
     }
-    dl->AddRect(p0, p1, ImGui::GetColorU32(ImVec4(0.45f, 0.34f, 0.16f, 0.9f)), r, 0, std::max(1.0f, w.scale));
+    dl->PopClipRect();
+    g_theme.trim(p0, p1, w.scale);
     ImGui::Dummy(ImVec2(width, h));
 }
 
@@ -911,112 +889,143 @@ void cardFor(Window& w, const std::string& mode, const std::string& level, const
                 : std::string());
 }
 
+void drawBanner(Window& w, const std::string& name, const std::string& detail) {
+    const float u = w.scale;
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const ImVec2 b(a.x + width, a.y + 88 * u);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImU32 bg = ImGui::GetColorU32(g_theme.panel);
+    dl->AddRectFilled(a, b, bg);
+    dl->PushClipRect(a, b, true);
+    // Keep the skyline out of the text at the minimum size. The two ends fade into the controls.
+    const float sky = std::min(width * 0.42f, 510 * u);
+    const float right = b.x - (w.setup ? 0 : 94 * u);
+    const float x = right - sky * 0.42f;
+    const float y = (a.y + b.y) * 0.5f;
+    const ImU32 clear = bg & ~IM_COL32_A_MASK;
+    artwork(".dusk", {x - sky * 0.70f, y - sky * 0.21f}, {x + sky * 0.30f, y + sky * 0.265f},
+            g_theme.pages ? IM_COL32_WHITE : IM_COL32(255, 205, 147, 230));
+    artwork(".flight", {x - 88 * u, y - 42 * u}, {x + 88 * u, y + 60 * u});
+    dl->AddRectFilledMultiColor({x - sky * 0.71f, a.y}, {x - sky * 0.15f, b.y}, bg, clear, clear, bg);
+    dl->AddRectFilledMultiColor({x + sky * 0.13f, a.y}, {x + sky * 0.31f, b.y}, clear, bg, bg, clear);
+    g_theme.surface(a, b, u);
+    const float left = a.x + 21 * u;
+    if (!g_theme.pages) {
+        if (!artwork(".title", {left, a.y + 14 * u}, {left + 168 * u, a.y + 47 * u}))
+            centeredText(dl, w.fonts.title, left, left + 168 * u, a.y + 15 * u, ImGui::GetColorU32(g_theme.gold),
+                         "DRAKAN");
+        centeredText(dl, w.fonts.bold, left, left + 168 * u, a.y + 52 * u, ImGui::GetColorU32(g_theme.gold),
+                     "S E R V E R");
+        for (float dx : {0.0f, 134.0f})
+            dl->AddLine({left + dx * u, a.y + 61 * u}, {left + (dx + 34) * u, a.y + 61 * u},
+                        ImGui::GetColorU32(g_theme.bronze), u);
+    } else {
+        artwork(".mark", {left, a.y + 19 * u}, {left + 48 * u, a.y + 67 * u});
+        dl->AddText(w.fonts.big, w.fonts.big->FontSize, {left + 56 * u, a.y + 19 * u}, ImGui::GetColorU32(g_theme.text),
+                    "DRAKAN");
+        dl->AddText(w.fonts.bold, w.fonts.bold->FontSize, {left + 56 * u, a.y + 47 * u},
+                    ImGui::GetColorU32(g_theme.gold), "Server");
+    }
+    const float div = a.x + 210 * u;
+    dl->AddLine({div, a.y + 16 * u}, {div, b.y - 16 * u}, ImGui::GetColorU32(g_theme.border), u);
+    const float avail = x - 110 * u - (div + 20 * u);
+    fitLine(w.fonts.big, {div + 20 * u, a.y + 18 * u}, avail, g_theme.text, name);
+    fitLine(w.fonts.body, {div + 20 * u, a.y + 49 * u}, avail, g_theme.muted, detail);
+    dl->PopClipRect();
+    g_theme.trim(a, b, u);
+    ImGui::Dummy({width, b.y - a.y});
+}
+
 void drawHeader(Window& w) {
     const HostSnapshot& s = w.snap;
-    const float pad = 14 * w.scale;
-    ImGui::BeginChild("header", ImVec2(0, 84 * w.scale), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
-    ImGui::SetCursorPos(ImVec2(pad, 8 * w.scale));
-    ImGui::BeginGroup();
-    ImGui::PushFont(w.fonts.title);
-    ImGui::TextColored(kGold, "Drakan Server");
-    ImGui::PopFont();
-    const std::string name = settingValue(s, "name");
-    ImGui::TextColored(kMuted, "%s", name.empty() ? "(no name)" : name.c_str());
-    ImGui::EndGroup();
-
-    // State plate
-    ImGui::SameLine(0, 36 * w.scale);
-    ImGui::BeginGroup();
-    ImGui::Dummy(ImVec2(0, 4 * w.scale));
-    ImGui::PushFont(w.fonts.big);
+    const float u = w.scale;
+    const ImVec2 pos = ImGui::GetCursorPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    std::string detail = s.listening ? s.modeText : s.listenError;
     if (s.listening) {
-        ImGui::TextColored(kGreen, "Running");
-        ImGui::SameLine();
+        if (!detail.empty())
+            detail[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(detail[0])));
+        if (!s.modeId.empty())
+            detail += " (" + s.modeId + ")";
+        detail += "  /  " + s.level;
+    } else if (detail.empty()) {
+        detail = "Start the server to accept players.";
+    }
+    drawBanner(w, settingValue(s, "name"), detail);
+    const float after = ImGui::GetCursorPosY();
+    const float bw = 132 * u;
+    ImGui::SetCursorPos({pos.x + width - bw - 19 * u, pos.y + 28 * u});
+    ImGui::PushStyleColor(ImGuiCol_Button,
+                          s.listening ? ImVec4(0.36f, 0.13f, 0.11f, 1) : ImVec4(0.16f, 0.31f, 0.13f, 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                          s.listening ? ImVec4(0.54f, 0.20f, 0.14f, 1) : ImVec4(0.22f, 0.43f, 0.16f, 1));
+    if (button(s.listening ? "Stop server" : "Start server", true,
+               s.listening ? "Disconnect everyone and close the port. The window stays open."
+                           : "Open the server with the current settings.",
+               {bw, 32 * u}))
+        w.post(s.listening ? "server stop" : "server start");
+    ImGui::PopStyleColor(2);
+    ImGui::SetCursorPos({pos.x, after});
+
+    // One selectable, copyable endpoint for every network adapter, including VPNs.
+    ImGui::AlignTextToFramePadding();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const ImVec4 state = s.listening ? g_theme.green : g_theme.red;
+    ImGui::GetWindowDrawList()->AddCircleFilled({p.x + 7 * u, p.y + ImGui::GetFrameHeight() / 2}, 4 * u,
+                                                ImGui::GetColorU32(state));
+    ImGui::SetCursorPosX(pos.x + 20 * u);
+    ImGui::PushFont(w.fonts.bold);
+    ImGui::TextColored(state, "%s", s.listening ? "Running" : "Stopped");
+    ImGui::PopFont();
+    if (s.listening) {
         std::string phase = s.phase;
         if (!phase.empty())
             phase[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(phase[0])));
-        ImGui::TextColored(kCream, "  %s", phase.c_str());
-    } else {
-        ImGui::TextColored(kRed, "Stopped");
-    }
-    ImGui::PopFont();
-    if (s.listening) {
+        ImGui::SameLine(0, 16 * u);
+        ImGui::TextColored(g_theme.text, "%s", phase.c_str());
+        ImGui::SameLine(0, 16 * u);
+        ImGui::TextColored(g_theme.text, "%zu / %u players", s.playerCount, s.maxPlayers);
+        ImGui::SameLine(0, 16 * u);
         const unsigned long long sec = s.uptimeMs / 1000;
-        std::string what = s.modeText;
-        if (!s.modeId.empty())
-            what += " (" + s.modeId + ")";
-        ImGui::TextColored(kMuted, "%s on %s   |   %zu / %u players   |   up %llu:%02llu:%02llu", what.c_str(),
-                           s.level.c_str(), s.playerCount, s.maxPlayers, sec / 3600, sec / 60 % 60, sec % 60);
-    } else {
-        ImGui::TextColored(kMuted, "%s",
-                           s.listenError.empty() ? "Press Start to open the server." : s.listenError.c_str());
-    }
-    ImGui::EndGroup();
-
-    // Start / stop, right aligned
-    const float bw = 150 * w.scale;
-    ImGui::SameLine(ImGui::GetWindowWidth() - bw - pad);
-    ImGui::BeginGroup();
-    ImGui::Dummy(ImVec2(0, 10 * w.scale));
-    if (s.listening) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.14f, 0.10f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.20f, 0.14f, 1.0f));
-        if (ImGui::Button("Stop server", ImVec2(bw, 34 * w.scale)))
-            w.post("server stop");
-        ImGui::PopStyleColor(2);
-        tooltip("Tells the players and closes the port. The window stays open; Start opens it again.");
-    } else {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.34f, 0.14f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.46f, 0.18f, 1.0f));
-        if (ImGui::Button("Start server", ImVec2(bw, 34 * w.scale)))
-            w.post("server start");
-        ImGui::PopStyleColor(2);
-        tooltip("Opens the server with the current settings.");
-    }
-    ImGui::EndGroup();
-    ImGui::EndChild();
-
-    // Join line
-    ImGui::Dummy(ImVec2(0, 2 * w.scale));
-    if (s.listening) {
-        ImGui::TextColored(kMuted, "Players join at");
+        ImGui::TextColored(g_theme.muted, "Up %llu:%02llu:%02llu", sec / 3600, sec / 60 % 60, sec % 60);
         if (s.addresses.empty()) {
+            ImGui::SameLine(pos.x + width - 225 * u);
+            ImGui::TextColored(g_theme.muted, "This PC's address, port %u", s.port);
+        } else {
+            if (std::find(s.addresses.begin(), s.addresses.end(), w.joinAddress) == s.addresses.end()) {
+                w.joinAddress = s.addresses.front();
+                w.copiedUntil = 0;
+            }
+            const float addrW = 215 * u, copyW = 78 * u;
+            const float start = pos.x + width - copyW - addrW - 2 * ImGui::GetStyle().ItemSpacing.x;
+            ImGui::SameLine(start - ImGui::CalcTextSize("Join address").x);
+            ImGui::TextColored(g_theme.muted, "Join address");
             ImGui::SameLine();
-            ImGui::TextColored(kCream, "this PC's address, port %u", s.port);
-        }
-        // Three fit on the line; the rest are in the tooltip of "more".
-        const size_t shown = std::min<size_t>(s.addresses.size(), 3);
-        for (size_t i = 0; i < shown; ++i) {
+            ImGui::SetNextItemWidth(addrW);
+            if (ImGui::BeginCombo("##address", w.joinAddress.c_str())) {
+                for (const auto& address : s.addresses) {
+                    if (ImGui::Selectable(address.c_str(), w.joinAddress == address)) {
+                        w.joinAddress = address;
+                        w.copiedUntil = 0;
+                    }
+                }
+                ImGui::EndCombo();
+            }
             ImGui::SameLine();
-            ImGui::PushID(static_cast<int>(i));
-            ImGui::PushFont(w.fonts.bold);
-            ImGui::TextColored(kGold, "%s", s.addresses[i].c_str());
-            ImGui::PopFont();
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Copy"))
-                ImGui::SetClipboardText(s.addresses[i].c_str());
-            tooltip("Copy the address. Players type it in Multiplayer > Join Game > Add Server. Players on the same "
-                    "network also find the server in the LAN list.");
-            ImGui::PopID();
+            if (button(ImGui::GetTime() < w.copiedUntil ? "Copied###copy" : "Copy###copy", true,
+                       "Copy this address for Multiplayer > Join Game > Add Server.", {copyW, 0})) {
+                ImGui::SetClipboardText(w.joinAddress.c_str());
+                w.copiedUntil = ImGui::GetTime() + 2;
+            }
         }
-        if (shown < s.addresses.size()) {
-            ImGui::SameLine();
-            ImGui::TextColored(kMuted, "+%zu more", s.addresses.size() - shown);
-            std::string rest;
-            for (size_t i = shown; i < s.addresses.size(); ++i)
-                rest += s.addresses[i] + "\n";
-            tooltip(("Other addresses of this PC (VPN, virtual network cards):\n" + rest).c_str());
-        }
-        if (s.changesWaiting) {
-            ImGui::SameLine(0, 24 * w.scale);
-            ImGui::TextColored(kAmber, "New match settings apply when this match is over.");
-        }
-        if (s.restartNeeded) {
-            ImGui::SameLine(0, 24 * w.scale);
-            ImGui::TextColored(kAmber, "Stop and start the server to use the new port or network settings.");
-        }
+        if (s.changesWaiting || s.restartNeeded)
+            ImGui::TextColored(g_theme.amber, "%s%s",
+                               s.changesWaiting ? "Match settings take effect at the next lobby.  " : "",
+                               s.restartNeeded ? "Restart the server to use the new network settings." : "");
     } else {
-        ImGui::TextColored(kMuted, "The server is not open to players.");
+        ImGui::SameLine();
+        ImGui::TextColored(g_theme.muted, "The server is closed to players.");
     }
 }
 
@@ -1024,10 +1033,34 @@ void drawPlayers(Window& w) {
     const HostSnapshot& s = w.snap;
     const bool coop = s.modeText == "co-op";
     if (s.players.empty()) {
-        ImGui::Dummy(ImVec2(0, 20 * w.scale));
-        ImGui::TextColored(kMuted, s.listening
-                                       ? "No players yet. Players join from Multiplayer > Join Game in the game."
-                                       : "The server is stopped.");
+        if (s.listening) {
+            const ImVec2 avail = ImGui::GetContentRegionAvail();
+            const float width =
+                std::floor(std::clamp((avail.y - 64 * w.scale) * 16 / 9, 200 * w.scale, avail.x * 0.44f));
+            const float offset = std::max(0.0f, (avail.x - width - 394 * w.scale) * 0.5f);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offset);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
+                                 std::max(0.0f, (avail.y - 52 * w.scale - width * 9 / 16) * 0.5f));
+            cardFor(w, s.modeText, s.level, "", width, s.campaign);
+            ImGui::SameLine(0, 28 * w.scale);
+            ImGui::BeginGroup();
+            ImGui::Dummy({0, std::max(0.0f, (width * 9 / 16 - 130 * w.scale) / 2)});
+            ImGui::PushFont(w.fonts.big);
+            ImGui::TextColored(g_theme.gold, "Waiting for players");
+            ImGui::PopFont();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 350 * w.scale);
+            ImGui::TextUnformatted(
+                "Open Multiplayer > Join Game on a PC on this network, or share the join address above.");
+            ImGui::TextColored(g_theme.muted, "Players can enter it with Add Server.");
+            ImGui::PopTextWrapPos();
+            if (button("Match settings", true, nullptr, {150 * w.scale, 0}))
+                w.tab = "match";
+            ImGui::EndGroup();
+        } else {
+            heading(w, "Server stopped");
+            ImGui::TextColored(g_theme.muted, "Start the server to open a lobby.");
+        }
+        return;
     } else {
         const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
                                       ImGuiTableFlags_BordersOuter | ImGuiTableFlags_SizingStretchProp |
@@ -1050,7 +1083,7 @@ void drawPlayers(Window& w) {
                 ImGui::TableNextRow(0, 30 * w.scale);
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(kMuted, "%u", p.id);
+                ImGui::TextColored(g_theme.muted, "%u", p.id);
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
                 ImGui::PushFont(w.fonts.bold);
@@ -1061,7 +1094,7 @@ void drawPlayers(Window& w) {
                 ImGui::TextUnformatted(p.team.c_str());
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
-                ImGui::TextColored(p.ready ? kGreen : kMuted, p.ready ? "Ready" : "Not ready");
+                ImGui::TextColored(p.ready ? g_theme.green : g_theme.muted, p.ready ? "Ready" : "Not ready");
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
                 ImGui::Text("%d", p.score);
@@ -1071,15 +1104,18 @@ void drawPlayers(Window& w) {
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
                 if (p.pingMs == net::kPingUnknown)
-                    ImGui::TextColored(kMuted, "...");
+                    ImGui::TextColored(g_theme.muted, "...");
                 else
-                    ImGui::TextColored(p.pingMs < 80 ? kGreen : p.pingMs < 180 ? kAmber : kRed, "%u ms", p.pingMs);
+                    ImGui::TextColored(p.pingMs < 80    ? g_theme.green
+                                       : p.pingMs < 180 ? g_theme.amber
+                                                        : g_theme.red,
+                                       "%u ms", p.pingMs);
                 ImGui::TableNextColumn();
                 ImGui::AlignTextToFramePadding();
                 std::string role = p.host ? "Host" : "";
                 if (p.worldOwner)
                     role += role.empty() ? "World owner" : ", world owner";
-                ImGui::TextColored(kGoldDim, "%s", role.c_str());
+                ImGui::TextColored(g_theme.bronze, "%s", role.c_str());
                 if (!role.empty())
                     tooltip(coop
                                 ? "Host: connected the longest. World owner: runs the level's creatures for everybody; "
@@ -1101,7 +1137,7 @@ void drawPlayers(Window& w) {
     // Message to everybody
     ImGui::Dummy(ImVec2(0, 4 * w.scale));
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(kMuted, "Message to every player");
+    ImGui::TextColored(g_theme.muted, "Message to every player");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 90 * w.scale);
     const bool enter = ImGui::InputTextWithHint("##say", "Type a message and press Enter", w.message, sizeof w.message,
@@ -1122,10 +1158,10 @@ void drawMatch(Window& w) {
     const bool coop = s.modeText == "co-op";
     const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
 
-    ImGui::BeginChild("now", ImVec2(half, 0), ImGuiChildFlags_Borders);
+    beginPanel(w, "now", ImVec2(half, 0));
     heading(w, "This match");
     if (!on) {
-        ImGui::TextColored(kMuted, "The server is stopped.");
+        ImGui::TextColored(g_theme.muted, "The server is stopped.");
     } else {
         cardFor(w, s.modeText, s.level, coop ? "Co-op campaign" : "", cardWidth(w), s.campaign);
         ImGui::SameLine(0, 14 * w.scale);
@@ -1133,20 +1169,20 @@ void drawMatch(Window& w) {
         ImGui::PushFont(w.fonts.big);
         std::string phase = s.phase;
         phase[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(phase[0])));
-        ImGui::TextColored(kCream, "%s", phase.c_str());
+        ImGui::TextColored(g_theme.text, "%s", phase.c_str());
         ImGui::PopFont();
         if (!s.countdown.empty())
-            ImGui::TextColored(kAmber, "%s", s.countdown.c_str());
+            ImGui::TextColored(g_theme.amber, "%s", s.countdown.c_str());
         std::string type = s.modeText;
         if (!type.empty())
             type[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(type[0])));
-        ImGui::TextColored(kMuted, "Game type");
+        ImGui::TextColored(g_theme.muted, "Game type");
         if (!s.modeId.empty())
             type += " (" + s.modeId + ")";
         if (s.teamCount > 0)
             type += ", " + std::to_string(s.teamCount) + " teams";
         ImGui::TextWrapped("%s", type.c_str());
-        ImGui::TextColored(kMuted, "Players");
+        ImGui::TextColored(g_theme.muted, "Players");
         ImGui::Text("%zu of %u%s", s.playerCount, s.maxPlayers, s.playerCount == 0 && playing ? "  (runs empty)" : "");
         ImGui::EndGroup();
         ImGui::Dummy(ImVec2(0, 6 * w.scale));
@@ -1176,7 +1212,7 @@ void drawMatch(Window& w) {
     ImGui::EndChild();
 
     ImGui::SameLine();
-    ImGui::BeginChild("next", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    beginPanel(w, "next", ImVec2(0, 0));
     heading(w, "Next match");
     // What the settings say now (the editor follows them until the admin picks something).
     std::string curMode = settingValue(s, "game-mode");
@@ -1192,33 +1228,18 @@ void drawMatch(Window& w) {
         w.nextGroup = w.nextGroupBase = settingValue(s, "arena-group");
         w.nextInit = true;
     }
-    {
-        const bool c = w.nextMode == "coop";
-        cardFor(w, w.nextMode, resolveLevel(s, w.nextMode, w.nextLevel, w.nextCampaign, w.nextGroup),
-                c ? "Co-op campaign" : "", cardWidth(w), w.nextCampaign);
-        ImGui::SameLine(0, 14 * w.scale);
-        ImGui::BeginGroup();
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(kMuted, "%s",
-                           !on     ? "Used when the server starts."
-                           : lobby ? "Changes apply to the lobby immediately."
-                                   : "Changes apply at the next match.");
-        if (c && !w.snap.launchSave.empty() && w.nextMode == w.nextModeBase)
-            ImGui::TextColored(kGold, "Starts from the save \"%s\" (Co-op tab).", w.snap.launchSave.c_str());
-        else
-            ImGui::TextColored(kMuted, c ? "Choose a save in Co-op. Set player slots in Settings."
-                                         : "Set teams and limits in Settings. Choose the rotation in Maps.");
-        ImGui::PopTextWrapPos();
-        ImGui::EndGroup();
-        ImGui::Dummy(ImVec2(0, 2 * w.scale));
-    }
+    ImGui::TextColored(g_theme.muted, "%s",
+                       !on     ? "These settings apply when the server starts."
+                       : lobby ? "Changes apply to this lobby immediately."
+                               : "Changes apply when the current match ends.");
+    ImGui::Dummy({0, 2 * w.scale});
     const std::vector<ModeOption> modes = modeOptions(s);
     std::string modeLabel = w.nextMode;
     for (const ModeOption& m : modes)
         if (m.arg == w.nextMode)
             modeLabel = m.label;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(kMuted, "Game type");
+    ImGui::TextColored(g_theme.muted, "Game type");
     ImGui::SameLine(130 * w.scale);
     ImGui::SetNextItemWidth(-1);
     if (ImGui::BeginCombo("##mode", modeLabel.c_str())) {
@@ -1241,7 +1262,7 @@ void drawMatch(Window& w) {
     if (nextCoop) {
         const auto* camp = findCampaign(s, w.nextCampaign);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(kMuted, "Campaign");
+        ImGui::TextColored(g_theme.muted, "Campaign");
         ImGui::SameLine(130 * w.scale);
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo("##campaign", camp ? camp->name.c_str() : w.nextCampaign.c_str())) {
@@ -1259,7 +1280,7 @@ void drawMatch(Window& w) {
     }
     if (!nextCoop) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(kMuted, "Arena group");
+        ImGui::TextColored(g_theme.muted, "Arena group");
         ImGui::SameLine(130 * w.scale);
         ImGui::SetNextItemWidth(-1);
         if (arenaGroupPicker(s, w.nextGroup))
@@ -1267,7 +1288,7 @@ void drawMatch(Window& w) {
     }
     const auto levels = s.levelOptions(w.nextMode, w.nextCampaign, w.nextGroup, settingValue(s, "teams"), s.rotation);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(kMuted, nextCoop ? "Start level" : "Map");
+    ImGui::TextColored(g_theme.muted, nextCoop ? "Start level" : "Map");
     ImGui::SameLine(130 * w.scale);
     ImGui::SetNextItemWidth(-1);
     const std::string levelLabel =
@@ -1281,7 +1302,7 @@ void drawMatch(Window& w) {
         ImGui::EndCombo();
     }
     if (!nextCoop && levels.empty())
-        ImGui::TextColored(kRed, "No map fits this game type.");
+        ImGui::TextColored(g_theme.red, "No map fits this game type.");
     ImGui::Dummy(ImVec2(0, 4 * w.scale));
     const bool changed = w.nextMode != w.nextModeBase || w.nextLevel != w.nextLevelBase ||
                          (nextCoop ? w.nextCampaign != w.nextCampaignBase : w.nextGroup != w.nextGroupBase);
@@ -1296,16 +1317,65 @@ void drawMatch(Window& w) {
     ImGui::SameLine();
     if (button("Undo", changed, nullptr, ImVec2(120 * w.scale, 32 * w.scale)))
         w.nextInit = false;
+
+    ImGui::Dummy({0, 6 * w.scale});
+    const std::string upcoming = resolveLevel(s, w.nextMode, w.nextLevel, w.nextCampaign, w.nextGroup);
+    const auto* map = nextCoop ? nullptr : findMap(s, upcoming);
+    const bool same = on && nextCoop == coop && (!coop || w.nextCampaign == s.campaign) &&
+                      sameText(s.level, map ? map->name : upcoming);
+    if (!same && !upcoming.empty()) {
+        const float previewW = std::min(ImGui::GetContentRegionAvail().x * 0.52f, 284 * w.scale);
+        cardFor(w, w.nextMode, upcoming, "", previewW, w.nextCampaign);
+        ImGui::SameLine(0, 14 * w.scale);
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(g_theme.gold, "Next %s", nextCoop ? "level" : "map");
+        ImGui::TextUnformatted(map ? map->name.c_str() : upcoming.c_str());
+        if (map && !map->description.empty())
+            ImGui::TextColored(g_theme.muted, "%s", map->description.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+    } else if (nextCoop) {
+        heading(w, "Campaign progress");
+        if (s.launchSave.empty() || w.nextCampaign != curCampaign)
+            ImGui::TextWrapped("Choose a save or start fresh on the Co-op tab.");
+        else
+            ImGui::TextWrapped("The next match starts from the save \"%s\".", s.launchSave.c_str());
+        if (button("Manage co-op saves"))
+            w.tab = "coop";
+    } else {
+        // Avoid repeating the same map picture. These are server defaults, which custom modes can override.
+        heading(w, "Match defaults");
+        const auto rule = [&](const char* label, const char* key, const char* unit) {
+            const std::string v = settingValue(s, key);
+            ImGui::TextColored(g_theme.muted, "%s", label);
+            ImGui::SameLine(154 * w.scale);
+            ImGui::TextUnformatted(v == "0" ? "No limit" : (v + unit).c_str());
+        };
+        rule("Kills to win", "frag-limit", "");
+        rule("Match length", "time-limit", " s");
+        rule("Respawn delay", "respawn-ms", " ms");
+        if (w.nextMode != "dm" && w.nextMode != "tdm")
+            ImGui::TextColored(g_theme.muted, "Custom modes can override these limits.");
+        if (button("Edit rules", true, "Open Match rules in Settings.", {120 * w.scale, 0})) {
+            std::snprintf(w.search, sizeof w.search, "Match rules");
+            w.resetFilterScroll = true;
+            w.tab = "settings";
+        }
+        ImGui::SameLine();
+        if (button("Map rotation", true, nullptr, {120 * w.scale, 0}))
+            w.tab = "maps";
+    }
     ImGui::EndChild();
 }
 
 void drawMaps(Window& w) {
     const HostSnapshot& s = w.snap;
     const float left = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.58f;
-    ImGui::BeginChild("rotation", ImVec2(left, 0), ImGuiChildFlags_Borders);
+    beginPanel(w, "rotation", ImVec2(left, 0));
     heading(w, "Map rotation");
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(kMuted, "%s",
+    ImGui::TextColored(g_theme.muted, "%s",
                        s.rotation.empty()
                            ? "No rotation: every map that fits the game type is played in turn. Tick maps to make a "
                              "rotation; then Next map, the map vote and nextmap only use the ticked maps, in order."
@@ -1348,16 +1418,16 @@ void drawMaps(Window& w) {
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
             if (in)
-                ImGui::TextColored(kGoldDim, "%zu", i + 1);
+                ImGui::TextColored(g_theme.bronze, "%zu", i + 1);
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
             if (ImGui::Selectable(m.name.c_str(), w.selectedMap == m.name,
                                   ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap))
                 w.selectedMap = m.name;
             ImGui::TableNextColumn();
-            ImGui::TextColored(kMuted, "%u", m.maxPlayers);
+            ImGui::TextColored(g_theme.muted, "%u", m.maxPlayers);
             ImGui::TableNextColumn();
-            ImGui::TextColored(kMuted, "%s", m.rules.empty() ? "standard" : m.rules.c_str());
+            ImGui::TextColored(g_theme.muted, "%s", m.rules.empty() ? "standard" : m.rules.c_str());
             ImGui::TableNextColumn();
             if (in) {
                 if (button("^", i > 0, "Earlier in the rotation", ImVec2(28 * w.scale, 0)))
@@ -1373,7 +1443,7 @@ void drawMaps(Window& w) {
     ImGui::EndChild();
 
     ImGui::SameLine();
-    ImGui::BeginChild("mapinfo", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    beginPanel(w, "mapinfo", ImVec2(0, 0));
     const HostSnapshot::MapChoice* m = findMap(s, w.selectedMap);
     heading(w, m ? m->name.c_str() : "Map");
     if (m) {
@@ -1385,7 +1455,7 @@ void drawMaps(Window& w) {
             ImGui::PopTextWrapPos();
         }
         const auto row = [&](const char* k, const std::string& v) {
-            ImGui::TextColored(kMuted, "%s", k);
+            ImGui::TextColored(g_theme.muted, "%s", k);
             ImGui::SameLine(120 * w.scale);
             ImGui::TextWrapped("%s", v.c_str());
         };
@@ -1409,7 +1479,7 @@ void drawMaps(Window& w) {
 void drawCoop(Window& w) {
     const HostSnapshot& s = w.snap;
     const float avail = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2;
-    ImGui::BeginChild("campaign", ImVec2(std::floor(avail * 0.28f), 0), ImGuiChildFlags_Borders);
+    beginPanel(w, "campaign", ImVec2(std::floor(avail * 0.28f), 0));
     heading(w, "Campaign");
     const std::string chosen = settingValue(s, "campaign");
     const auto* camp = findCampaign(s, chosen);
@@ -1434,7 +1504,7 @@ void drawCoop(Window& w) {
         ImGui::PushTextWrapPos(0);
         if (!camp->description.empty())
             ImGui::TextUnformatted(camp->description.c_str());
-        ImGui::TextColored(kMuted, "%s",
+        ImGui::TextColored(g_theme.muted, "%s",
                            camp->id.empty() ? "Every player has it."
                                             : "Every player needs this mod pack; it is required while the campaign "
                                               "is chosen. The change applies at the next match.");
@@ -1443,16 +1513,16 @@ void drawCoop(Window& w) {
     ImGui::EndChild();
 
     ImGui::SameLine();
-    ImGui::BeginChild("characters", ImVec2(std::floor(avail * 0.27f), 0), ImGuiChildFlags_Borders);
-    heading(w, "Characters players may pick");
+    beginPanel(w, "characters", ImVec2(std::floor(avail * 0.27f), 0));
+    heading(w, "Allowed characters");
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(kMuted, "Players choose a stand-in character in the co-op lobby; their game only offers the "
-                               "ticked ones. Rynn is always allowed. Applies at once.");
+    ImGui::TextColored(g_theme.muted, "Changes apply in the lobby immediately. Rynn is always available.");
     ImGui::PopTextWrapPos();
     if (button("Allow all", true, nullptr, ImVec2(110 * w.scale, 0)))
         w.post("characters all");
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * w.scale, 2 * w.scale));
-    if (ImGui::BeginTable("chars", 2, ImGuiTableFlags_SizingStretchSame)) {
+    const int cols = ImGui::GetContentRegionAvail().x >= 285 * w.scale ? 2 : 1;
+    if (ImGui::BeginTable("chars", cols, ImGuiTableFlags_SizingStretchSame)) {
         for (const auto& c : s.characters) {
             ImGui::TableNextColumn();
             ImGui::PushID(c.id);
@@ -1469,22 +1539,24 @@ void drawCoop(Window& w) {
     ImGui::EndChild();
 
     ImGui::SameLine();
-    ImGui::BeginChild("saves", ImVec2(0, 0), ImGuiChildFlags_Borders);
-    heading(w, "Co-op saves on this server");
+    beginPanel(w, "saves", ImVec2(0, 0));
+    heading(w, "Server saves");
     const bool keep = settingValue(s, "server-saves") != "no";
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(keep ? kMuted : kAmber, "%s",
-                       keep ? "The server keeps co-op saves per campaign. Launch one to start the next co-op match "
-                              "from it. This version of the game does not send or load server saves yet: import "
-                              "saves here, and a launched save starts the match at its level."
-                            : "server-saves is off: the server keeps no new saves (Settings, Co-op saves).");
+    ImGui::TextColored(
+        keep ? g_theme.muted : g_theme.amber, "%s",
+        keep ? "Launch a save to resume the campaign next match. Start fresh returns to the selected level."
+             : "Enable server saves under Settings > Co-op saves to accept new saves.");
     ImGui::PopTextWrapPos();
     if (!s.launchSave.empty())
-        ImGui::TextColored(kGold, "The next co-op match starts from \"%s\".", s.launchSave.c_str());
+        ImGui::TextColored(g_theme.gold, "The next co-op match starts from \"%s\".", s.launchSave.c_str());
     const bool sel = !w.selectedSave.empty() && std::any_of(s.saves.begin(), s.saves.end(), [&](const SaveInfo& v) {
         return v.name == w.selectedSave;
     });
-    const ImVec2 bs(std::floor((ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 4) / 5), 0);
+    const bool twoRows = ImGui::GetContentRegionAvail().x < 475 * w.scale;
+    const int perRow = twoRows ? 3 : 5;
+    const ImVec2 bs(
+        std::floor((ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * (perRow - 1)) / perRow), 0);
     if (button("Launch", sel, "The next co-op match starts from this save (its level, the world as saved).", bs))
         w.post("saves launch " + quoteArg(w.selectedSave));
     ImGui::SameLine();
@@ -1495,7 +1567,8 @@ void drawCoop(Window& w) {
         std::snprintf(w.renameTo, sizeof w.renameTo, "%s", w.selectedSave.c_str());
         w.openRename = true;
     }
-    ImGui::SameLine();
+    if (!twoRows)
+        ImGui::SameLine();
     if (button("Delete", sel, nullptr, bs))
         w.openDelete = true;
     ImGui::SameLine();
@@ -1507,7 +1580,7 @@ void drawCoop(Window& w) {
                                   ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY;
     if (s.saves.empty()) {
         ImGui::Dummy(ImVec2(0, 10 * w.scale));
-        ImGui::TextColored(kMuted, "No saves for this campaign yet.");
+        ImGui::TextColored(g_theme.muted, "No saves for this campaign yet.");
     } else if (ImGui::BeginTable("savelist", 4, flags, ImVec2(0, 0))) {
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("Save", ImGuiTableColumnFlags_WidthStretch, 2.4f);
@@ -1521,7 +1594,7 @@ void drawCoop(Window& w) {
             ImGui::TableNextColumn();
             const bool launch = v.name == s.launchSave;
             if (launch)
-                ImGui::PushStyleColor(ImGuiCol_Text, kGold);
+                ImGui::PushStyleColor(ImGuiCol_Text, g_theme.gold);
             if (ImGui::Selectable(v.name.c_str(), w.selectedSave == v.name, ImGuiSelectableFlags_SpanAllColumns))
                 w.selectedSave = v.name;
             if (launch)
@@ -1531,9 +1604,9 @@ void drawCoop(Window& w) {
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(v.level.c_str());
             ImGui::TableNextColumn();
-            ImGui::TextColored(kMuted, "%s", v.players.c_str());
+            ImGui::TextColored(g_theme.muted, "%s", v.players.c_str());
             ImGui::TableNextColumn();
-            ImGui::TextColored(kMuted, "%llu KB", static_cast<unsigned long long>((v.bytes + 1023) / 1024));
+            ImGui::TextColored(g_theme.muted, "%llu KB", static_cast<unsigned long long>((v.bytes + 1023) / 1024));
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -1545,9 +1618,13 @@ void drawMods(Window& w) {
     const HostSnapshot& s = w.snap;
     const std::string folder = settingValue(s, "mods-folder");
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(kMuted, "Mods folder");
+    ImGui::TextColored(g_theme.muted, "Mods folder");
     ImGui::SameLine();
-    ImGui::TextColored(kCream, "%s", folder.empty() ? "mods" : folder.c_str());
+    const float folderWidth = ImGui::GetContentRegionAvail().x - 194 * w.scale;
+    const auto here = ImGui::GetCursorScreenPos();
+    fitLine(w.fonts.body, {here.x, here.y + ImGui::GetStyle().FramePadding.y}, folderWidth, g_theme.text,
+            folder.empty() ? "mods" : folder);
+    ImGui::Dummy({folderWidth, ImGui::GetFrameHeight()});
     ImGui::SameLine();
     if (button("Browse...", !g_picker.busy, "Choose the folder with the mod packs."))
         browse(w, Picker::Kind::Folder, "set mods-folder {}", L"Mods folder", {}, L"", folder);
@@ -1555,11 +1632,9 @@ void drawMods(Window& w) {
     if (button("Rescan", true, "Read the mods folder again (after adding or removing packs)."))
         w.post("mods rescan");
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(kMuted, "Tick Required for the packs every player must have turned on; a player without one is "
-                               "refused with a message naming it. Tick Shown for the packs the server list names, so "
-                               "players know what to install (none ticked = the required ones). Folder scans read "
-                               "only manifests. Select packs under Settings > Map packs to use their arenas. "
-                               "Required changes apply at once to new players.");
+    ImGui::TextColored(g_theme.muted,
+                       "Required packs must be enabled to join. Shown packs appear in the server list. "
+                       "Leave Shown empty to list the required packs. Choose arenas under Settings > Map packs.");
     ImGui::PopTextWrapPos();
     const std::vector<std::string> required = splitCommas(settingValue(s, "required-mods"));
     const std::vector<std::string> shownMods = splitCommas(settingValue(s, "mods"));
@@ -1567,7 +1642,7 @@ void drawMods(Window& w) {
                                   ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY;
     if (s.modPacks.empty()) {
         ImGui::Dummy(ImVec2(0, 14 * w.scale));
-        ImGui::TextColored(kMuted,
+        ImGui::TextColored(g_theme.muted,
                            "No mod packs in this folder. Put mod pack zip files or folders there, then Rescan.");
         return;
     }
@@ -1618,17 +1693,17 @@ void drawMods(Window& w) {
             ImGui::TextUnformatted(m.error.empty() ? m.name.c_str() : m.file.c_str());
             ImGui::PopFont();
             if (m.error.empty())
-                ImGui::TextColored(kMuted, "%s", m.id.c_str());
+                ImGui::TextColored(g_theme.muted, "%s", m.id.c_str());
             ImGui::TableNextColumn();
-            ImGui::TextColored(kMuted, "%s", m.version == "0" ? "" : m.version.c_str());
+            ImGui::TextColored(g_theme.muted, "%s", m.version == "0" ? "" : m.version.c_str());
             ImGui::TableNextColumn();
-            ImGui::TextColored(kGoldDim, "%s", m.campaign.c_str());
+            ImGui::TextColored(g_theme.bronze, "%s", m.campaign.c_str());
             ImGui::TableNextColumn();
             ImGui::PushTextWrapPos(0);
             if (!m.error.empty())
-                ImGui::TextColored(kRed, "Cannot be read: %s", m.error.c_str());
+                ImGui::TextColored(g_theme.red, "Cannot be read: %s", m.error.c_str());
             else
-                ImGui::TextColored(kCream, "%s", m.description.c_str());
+                ImGui::TextColored(g_theme.text, "%s", m.description.c_str());
             ImGui::PopTextWrapPos();
             ImGui::PopID();
         }
@@ -1653,58 +1728,79 @@ void drawSettings(Window& w) {
         if (w.edit[key] != value)
             changed.push_back(key);
 
-    // Toolbar
-    if (button("Apply changes", !changed.empty(),
-               "Use the edited settings. Each one applies now, at the next match "
-               "or after a restart, as its badge says.",
-               ImVec2(150 * w.scale, 0))) {
+    // Fixed actions remain reachable even at minimum width. Filtering never discards (or hides the count of) edits.
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    const float searchW = std::min(285 * w.scale, ImGui::GetContentRegionAvail().x - 570 * w.scale - 6 * gap);
+    ImGui::SetNextItemWidth(searchW);
+    bool resetScroll = ImGui::InputTextWithHint("##filter", "Find a setting", w.search, sizeof w.search,
+                                                ImGuiInputTextFlags_EscapeClearsAll);
+    ImGui::SameLine();
+    if (button("Clear", w.search[0] != 0, "Show all settings", {58 * w.scale, 0})) {
+        w.search[0] = 0;
+        resetScroll = true;
+    }
+    ImGui::SameLine();
+    if (button("Apply changes", !changed.empty(), "Apply all edited settings, including rows hidden by the filter.",
+               {126 * w.scale, 0})) {
         ServerHost::Changes edits;
         for (const std::string& k : changed)
             edits.emplace_back(k, w.edit[k]);
         w.host.postSettings(std::move(edits));
     }
     ImGui::SameLine();
-    if (button("Undo changes", !changed.empty(), nullptr, ImVec2(140 * w.scale, 0)))
+    if (button("Undo changes", !changed.empty(), "Discard all edits and the theme preview.", {120 * w.scale, 0}))
         for (const std::string& k : changed)
             w.edit[k] = settingValue(s, k);
     ImGui::SameLine();
     if (button("Save to file", changed.empty(),
-               changed.empty() ? "Write these settings to the settings file, keeping "
-                                 "its comments."
-                               : "Apply or undo the edits first.",
-               ImVec2(130 * w.scale, 0)))
+               changed.empty() ? "Save settings and preserve the file's comments." : "Apply or undo the edits first.",
+               {102 * w.scale, 0}))
         w.post("save");
     ImGui::SameLine();
-    if (button("Reload file", true, "Read the settings file again (edits not saved are lost).",
-               ImVec2(120 * w.scale, 0)))
-        w.post("load");
-    ImGui::SameLine();
-    if (button("Save as...", changed.empty() && !g_picker.busy,
-               "Write these settings to another file (for example a second set of rules).", ImVec2(110 * w.scale, 0)))
-        browse(w, Picker::Kind::SaveFile, "save {}", L"Save the server settings",
-               {{L"Server settings (*.ini)", L"*.ini"}}, L"ini");
-    ImGui::SameLine();
-    if (button("Load from...", !g_picker.busy, "Read the settings from another file and apply them.",
-               ImVec2(120 * w.scale, 0)))
-        browse(w, Picker::Kind::OpenFile, "load {}", L"Load server settings", {{L"Server settings (*.ini)", L"*.ini"}});
+    if (button("File...", true, "Reload, save as or load from a file.", {60 * w.scale, 0}))
+        ImGui::OpenPopup("files");
+    if (ImGui::BeginPopup("files")) {
+        if (ImGui::MenuItem("Reload file", nullptr, false, changed.empty()))
+            w.post("load");
+        if (ImGui::MenuItem("Save as...", nullptr, false, changed.empty() && !g_picker.busy))
+            browse(w, Picker::Kind::SaveFile, "save {}", L"Save the server settings",
+                   {{L"Server settings (*.ini)", L"*.ini"}}, L"ini");
+        if (ImGui::MenuItem("Load from...", nullptr, false, changed.empty() && !g_picker.busy))
+            browse(w, Picker::Kind::OpenFile, "load {}", L"Load server settings",
+                   {{L"Server settings (*.ini)", L"*.ini"}});
+        if (!changed.empty())
+            ImGui::TextColored(g_theme.muted, "Apply or undo the edits first.");
+        ImGui::EndPopup();
+    }
     ImGui::SameLine();
     if (button("Run setup...", !g_picker.busy,
                "The first-time setup again: game folder, disc, mod packs, map packs and the basics. The server keeps "
                "running until you finish it.",
-               ImVec2(120 * w.scale, 0))) {
+               ImVec2(104 * w.scale, 0))) {
         w.setup = true;
         w.setupInit = false;
         w.setupCancel = true;
     }
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(s.unsaved ? kAmber : kMuted, "%s%s", s.configPath.empty() ? "server.ini" : s.configPath.c_str(),
-                       s.unsaved ? "  (not saved)" : "");
+    const std::string path = s.configPath.empty() ? "server.ini" : s.configPath;
+    const std::string status = !changed.empty() ? std::to_string(changed.size()) + " pending  /  "
+                               : s.unsaved      ? "Unsaved  /  "
+                                                : "";
+    fitLine(w.fonts.body, ImGui::GetCursorScreenPos(), ImGui::GetContentRegionAvail().x,
+            status.empty() ? g_theme.muted : g_theme.amber, status + path);
+    ImGui::Dummy({0, ImGui::GetTextLineHeight()});
 
-    ImGui::BeginChild("settings", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    beginPanel(w, "settings", ImVec2(0, 0));
+    if (resetScroll || w.resetFilterScroll) {
+        ImGui::SetScrollY(0);
+        w.resetFilterScroll = false;
+    }
     std::string group;
-    const float labelW = 250 * w.scale;
+    const std::string query = lowerText(w.search);
+    const float labelW = 275 * w.scale;
     for (const SettingInfo& info : serverSettings()) {
+        if (!query.empty() &&
+            lowerText(std::string(info.group) + " " + info.label + " " + info.key).find(query) == std::string::npos)
+            continue;
         if (group != info.group) {
             if (!group.empty())
                 ImGui::Dummy(ImVec2(0, 8 * w.scale));
@@ -1719,7 +1815,7 @@ void drawSettings(Window& w) {
         std::string& v = w.edit[info.key];
         const bool dirty = v != settingValue(s, info.key);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(dirty ? kGold : kCream, "%s", info.label);
+        ImGui::TextColored(dirty ? g_theme.gold : g_theme.text, "%s", info.label);
         helpMarker(
             (std::string(info.help) + "\n\nserver.ini: " + info.key + "    console: set " + info.key + " <value>")
                 .c_str());
@@ -1731,6 +1827,14 @@ void drawSettings(Window& w) {
         char buf[512];
         std::snprintf(buf, sizeof buf, "%s", v.c_str());
         switch (info.kind) {
+            case SettingKind::Theme: {
+                if (ImGui::RadioButton("Retro (Order of the Flame)", v == "retro"))
+                    v = "retro";
+                ImGui::SameLine(0, 24 * w.scale);
+                if (ImGui::RadioButton("GitHub Pages", v == "pages"))
+                    v = "pages";
+                break;
+            }
             case SettingKind::Switch: {
                 bool b = v == "yes" || v == "1" || v == "true" || v == "on";
                 if (ImGui::Checkbox("##v", &b))
@@ -1876,9 +1980,9 @@ void drawSettings(Window& w) {
         }
         ImGui::SameLine(badgeX);
         ImGui::AlignTextToFramePadding();
-        const ImVec4 badge = info.apply == SettingApply::Restart ? kAmber
-                             : info.apply == SettingApply::Now   ? kGreen
-                                                                 : kGoldDim;
+        const ImVec4 badge = info.apply == SettingApply::Restart ? g_theme.amber
+                             : info.apply == SettingApply::Now   ? g_theme.green
+                                                                 : g_theme.bronze;
         ImGui::TextColored(badge, "%s",
                            info.apply == SettingApply::Restart ? "restart"
                            : info.apply == SettingApply::Now   ? "now"
@@ -1889,6 +1993,8 @@ void drawSettings(Window& w) {
                                                       "else when the current match is over.");
         ImGui::PopID();
     }
+    if (group.empty())
+        ImGui::TextColored(g_theme.muted, "No matching settings. Clear the search to see all settings.");
     ImGui::EndChild();
 }
 
@@ -1932,17 +2038,38 @@ void drawConsole(Window& w, float height) {
         if (w.lines.size() > 4000)
             w.lines.pop_front();
     }
-    ImGui::BeginChild("console", ImVec2(0, height), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
+    beginPanel(w, "console", ImVec2(0, height), ImGuiWindowFlags_NoScrollbar);
+    if (w.compactLog)
+        ImGui::AlignTextToFramePadding();
     ImGui::PushFont(w.fonts.bold);
-    ImGui::TextColored(kGold, "Server log");
+    ImGui::TextColored(g_theme.gold, "Server log");
     ImGui::PopFont();
     ImGui::SameLine();
-    ImGui::TextColored(kMuted, "  Type a command below (help lists them, Tab completes, Up / Down recall).");
-    ImGui::SameLine(ImGui::GetWindowWidth() - 90 * w.scale);
+    if (w.compactLog) {
+        if (button("Expand", true, nullptr, {90 * w.scale, 0}))
+            w.compactLog = false;
+        if (!w.lines.empty()) {
+            ImGui::SameLine();
+            const LogLine& line = w.lines.back();
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            p.y += ImGui::GetStyle().FramePadding.y;
+            fitLine(w.fonts.mono, p, ImGui::GetContentRegionAvail().x,
+                    line.kind == LogLine::Error ? g_theme.red : g_theme.muted, line.text);
+        }
+        ImGui::EndChild();
+        return;
+    }
+    ImGui::TextColored(g_theme.muted, "Type help for commands. Tab completes, Up and Down recall.");
+    const float actions = ImGui::CalcTextSize("Clear").x + ImGui::CalcTextSize("Collapse").x +
+                          ImGui::GetStyle().FramePadding.x * 4 + ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SameLine(ImGui::GetWindowWidth() - actions - ImGui::GetStyle().WindowPadding.x);
     if (ImGui::SmallButton("Clear"))
         w.lines.clear();
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Collapse"))
+        w.compactLog = true;
     const float inputH = ImGui::GetFrameHeightWithSpacing() + 4 * w.scale;
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.035f, 0.027f, 0.020f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, g_theme.log);
     ImGui::BeginChild("log", ImVec2(0, -inputH), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     ImGui::PushFont(w.fonts.mono);
     ImGuiListClipper clip;
@@ -1950,10 +2077,10 @@ void drawConsole(Window& w, float height) {
     while (clip.Step())
         for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
             const LogLine& l = w.lines[static_cast<size_t>(i)];
-            const ImVec4 col = l.kind == LogLine::Error   ? kRed
-                               : l.kind == LogLine::Echo  ? kGold
-                               : l.kind == LogLine::Reply ? kCream
-                                                          : ImVec4(0.78f, 0.73f, 0.62f, 1.0f);
+            const ImVec4 col = l.kind == LogLine::Error   ? g_theme.red
+                               : l.kind == LogLine::Echo  ? g_theme.gold
+                               : l.kind == LogLine::Reply ? g_theme.text
+                                                          : g_theme.muted;
             ImGui::PushStyleColor(ImGuiCol_Text, col);
             ImGui::TextUnformatted(l.text.c_str());
             ImGui::PopStyleColor();
@@ -2001,13 +2128,13 @@ void drawPopups(Window& w) {
         ImGui::Text("Remove ");
         ImGui::SameLine(0, 0);
         ImGui::PushFont(w.fonts.bold);
-        ImGui::TextColored(kGold, "%s", w.kickName.c_str());
+        ImGui::TextColored(g_theme.gold, "%s", w.kickName.c_str());
         ImGui::PopFont();
         ImGui::SameLine(0, 0);
         ImGui::Text(" from the server?");
-        ImGui::TextColored(kMuted, "They can join again; set a password to keep people out.");
+        ImGui::TextColored(g_theme.muted, "They can join again; set a password to keep people out.");
         ImGui::Dummy(ImVec2(0, 4 * w.scale));
-        ImGui::TextColored(kMuted, "Reason (optional, every player sees it)");
+        ImGui::TextColored(g_theme.muted, "Reason (optional, every player sees it)");
         ImGui::SetNextItemWidth(-1);
         ImGui::InputText("##reason", w.kickReason, sizeof w.kickReason);
         ImGui::Dummy(ImVec2(0, 6 * w.scale));
@@ -2032,7 +2159,7 @@ void drawPopups(Window& w) {
     }
     ImGui::SetNextWindowSize(ImVec2(460 * w.scale, 0));
     if (ImGui::BeginPopupModal("Rename save", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(kMuted, "Letters, digits, spaces, - and _ (up to 48).");
+        ImGui::TextColored(g_theme.muted, "Letters, digits, spaces, - and _ (up to 48).");
         ImGui::SetNextItemWidth(-1);
         const bool enter =
             ImGui::InputText("##to", w.renameTo, sizeof w.renameTo, ImGuiInputTextFlags_EnterReturnsTrue);
@@ -2124,13 +2251,13 @@ bool inputString(const char* id, std::string& v, const char* hint, float width, 
 
 void setupLabel(const char* label, float labelW) {
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(kCream, "%s", label);
+    ImGui::TextColored(g_theme.text, "%s", label);
     ImGui::SameLine(labelW);
 }
 
 void setupStatus(bool ok, const std::string& text) {
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(ok ? kGreen : kAmber, "%s", text.c_str());
+    ImGui::TextColored(ok ? g_theme.green : g_theme.amber, "%s", text.c_str());
     ImGui::PopTextWrapPos();
 }
 
@@ -2155,30 +2282,12 @@ void drawSetup(Window& w) {
     }
     SetupChoices& c = w.setupC;
     const float pad = 14 * w.scale;
-
-    ImGui::BeginChild("setupHeader", ImVec2(0, 84 * w.scale), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar);
-    ImGui::SetCursorPos(ImVec2(pad, 8 * w.scale));
-    ImGui::BeginGroup();
-    ImGui::PushFont(w.fonts.title);
-    ImGui::TextColored(kGold, "Drakan Server");
-    ImGui::PopFont();
-    ImGui::TextColored(kMuted, w.setupCancel ? "Setup" : "First-time setup");
-    ImGui::EndGroup();
-    ImGui::SameLine(0, 36 * w.scale);
-    ImGui::BeginGroup();
-    ImGui::Dummy(ImVec2(0, 4 * w.scale));
-    ImGui::PushFont(w.fonts.big);
-    ImGui::TextColored(kCream, "%s", w.snap.listening ? "The server is running" : "The server has not started");
-    ImGui::PopFont();
-    ImGui::TextColored(kMuted, "%s",
-                       w.snap.listening
-                           ? "Finish applies the answers; a new port needs a restart."
-                           : "Choose where the game and its packs are; the server starts when you finish.");
-    ImGui::EndGroup();
-    ImGui::EndChild();
+    drawBanner(w, w.setupCancel ? "Server setup" : "First-time setup",
+               w.snap.listening ? "Running. Restart after changing the port."
+                                : "The server stays offline until you finish.");
 
     const float footerH = ImGui::GetFrameHeightWithSpacing() + 14 * w.scale;
-    ImGui::BeginChild("setupBody", ImVec2(0, -footerH), ImGuiChildFlags_Borders);
+    beginPanel(w, "setupBody", ImVec2(0, -footerH));
     const float labelW = 230 * w.scale;
     const float browseW = 100 * w.scale;
     const float fieldW = std::min(
@@ -2198,7 +2307,7 @@ void drawSetup(Window& w) {
     // 1. Game folder
     heading(w, "1   The game");
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(kMuted,
+    ImGui::TextColored(g_theme.muted,
                        "The Drakan PC folder you start the game from (the one with drakan.exe). The server takes "
                        "the disc image, the mods folder and your own map pack from it. It never runs or reads "
                        "the game itself. Optional: skip it and choose each one below.");
@@ -2226,8 +2335,9 @@ void drawSetup(Window& w) {
     // 2. Disc
     heading(w, "2   The disc");
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(kMuted, "The game's disc image. Only its SYSTEM.CNF is read, to tell which disc it is. Players "
-                               "whose game was built from another disc can be refused.");
+    ImGui::TextColored(g_theme.muted,
+                       "The game's disc image. Only its SYSTEM.CNF is read, to tell which disc it is. Players "
+                       "whose game was built from another disc can be refused.");
     ImGui::PopTextWrapPos();
     setupLabel("Disc image", labelW);
     inputString("##iso", c.iso, "(none)", fieldW);
@@ -2254,7 +2364,7 @@ void drawSetup(Window& w) {
     // 3. Mod packs
     heading(w, "3   Mod packs");
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(kMuted,
+    ImGui::TextColored(g_theme.muted,
                        "This folder scan reads only each pack's description (its manifest). Required packs must be "
                        "turned on by every player; the shown ones are named in the server list.");
     ImGui::PopTextWrapPos();
@@ -2278,7 +2388,7 @@ void drawSetup(Window& w) {
     if (readable == 0)
         setupStatus(false, "No mod packs in this folder.");
     else
-        ImGui::TextColored(kMuted, "%zu mod pack(s) in this folder.", readable);
+        ImGui::TextColored(g_theme.muted, "%zu mod pack(s) in this folder.", readable);
     setupLabel("Required mod packs", labelW);
     ImGui::SetNextItemWidth(fieldW);
     packListCombo("##required", c.requiredMods, packs, false, "none (players need no mod pack)");
@@ -2287,21 +2397,21 @@ void drawSetup(Window& w) {
     packListCombo("##shown", c.shownMods, packs, true, "the required packs");
     if (!w.setupGame.enabledMods.empty()) {
         ImGui::SetCursorPosX(labelW);
-        ImGui::TextColored(kMuted, "Turned on in your game: %s", joinComma(w.setupGame.enabledMods).c_str());
+        ImGui::TextColored(g_theme.muted, "Turned on in your game: %s", joinComma(w.setupGame.enabledMods).c_str());
     }
     ImGui::Dummy(ImVec2(0, 8 * w.scale));
 
     // 4. Map packs
     heading(w, "4   Map packs");
     ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(kMuted,
+    ImGui::TextColored(g_theme.muted,
                        "Add mp_maps.ini files or ZIP packs with maps/*.ini. Versus players need each selected pack.");
     ImGui::PopTextWrapPos();
     setupLabel("Map pack files", labelW);
     ImGui::BeginGroup();
     if (ImGui::BeginListBox("##maps", ImVec2(fieldW, 4.5f * ImGui::GetTextLineHeightWithSpacing()))) {
         if (c.mapPacks.empty())
-            ImGui::TextColored(kMuted, "None: only the built-in maps.");
+            ImGui::TextColored(g_theme.muted, "None: only the built-in maps.");
         for (const std::string& f : c.mapPacks)
             if (ImGui::Selectable(f.c_str(), f == w.selectedMapPack))
                 w.selectedMapPack = f;
@@ -2378,8 +2488,9 @@ void drawSetup(Window& w) {
     }
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextColored(kMuted, "Saved to %s. Settings > Run setup opens this again.",
-                       w.snap.configPath.empty() ? "server.ini" : w.snap.configPath.c_str());
+    const ImVec2 here = ImGui::GetCursorScreenPos();
+    fitLine(w.fonts.body, {here.x, here.y + ImGui::GetStyle().FramePadding.y}, ImGui::GetContentRegionAvail().x,
+            g_theme.muted, "Save to " + (w.snap.configPath.empty() ? std::string("server.ini") : w.snap.configPath));
 }
 
 void selfTest(Window& w) {
@@ -2398,7 +2509,6 @@ void selfTest(Window& w) {
 }
 
 void drawFrame(Window& w) {
-    w.snap = w.host.snapshot();
     collectPicker(w);
     selfTest(w);
     const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -2407,60 +2517,53 @@ void drawFrame(Window& w) {
     ImGui::Begin("Drakan Server", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoBringToFrontOnFocus);
+    const float gap = ImGui::GetStyle().ItemSpacing.y;
+    const float consoleH = w.compactLog ? ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().WindowPadding.y
+                           : w.setup    ? std::max(126 * w.scale, ImGui::GetContentRegionAvail().y * 0.18f)
+                                        : std::max(150 * w.scale, ImGui::GetContentRegionAvail().y * 0.235f);
     if (w.setup) {
-        const float logH = std::max(120 * w.scale, ImGui::GetContentRegionAvail().y * 0.18f);
-        ImGui::BeginChild("setupPage", ImVec2(0, -logH - ImGui::GetStyle().ItemSpacing.y), ImGuiChildFlags_None);
+        ImGui::BeginChild("setupPage", ImVec2(0, -consoleH - gap), ImGuiChildFlags_None);
         drawSetup(w);
         ImGui::EndChild();
-        drawConsole(w, logH);
-        drawPopups(w);
-        ImGui::End();
-        return;
-    }
-    drawHeader(w);
-    ImGui::Dummy(ImVec2(0, 2 * w.scale));
-    const float consoleH = std::max(155 * w.scale, ImGui::GetContentRegionAvail().y * 0.28f);
-    ImGui::BeginChild("body", ImVec2(0, -consoleH - ImGui::GetStyle().ItemSpacing.y), ImGuiChildFlags_None);
-    if (ImGui::BeginTabBar("tabs")) {
-        char playersTab[48];
-        std::snprintf(playersTab, sizeof playersTab, "Players (%zu)###players", w.snap.players.size());
-        if (ImGui::BeginTabItem(playersTab)) {
-            ImGui::Dummy(ImVec2(0, 2 * w.scale));
-            drawPlayers(w);
-            ImGui::EndTabItem();
-        }
-        const auto pick = [&](const char* tab) {
-            return w.testTab == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+    } else {
+        drawHeader(w);
+        struct Tab {
+            const char* id;
+            const char* label;
+            void (*draw)(Window&);
         };
-        if (ImGui::BeginTabItem("Match", nullptr, pick("match"))) {
-            ImGui::Dummy(ImVec2(0, 2 * w.scale));
-            drawMatch(w);
-            ImGui::EndTabItem();
+        char players[48];
+        std::snprintf(players, sizeof players, "Players (%zu)", w.snap.players.size());
+        const Tab tabs[] = {{"players", players, drawPlayers}, {"match", "Match", drawMatch},
+                            {"maps", "Maps", drawMaps},        {"coop", "Co-op", drawCoop},
+                            {"mods", "Mods", drawMods},        {"settings", "Settings", drawSettings}};
+        const float spacing = 3 * w.scale;
+        const float tabW =
+            std::floor((ImGui::GetContentRegionAvail().x - spacing * (std::size(tabs) - 1)) / std::size(tabs));
+        ImGui::PushFont(w.fonts.bold);
+        for (const Tab& tab : tabs) {
+            if (&tab != &tabs[0])
+                ImGui::SameLine(0, spacing);
+            ImGui::PushID(tab.id);
+            const float width = &tab == &tabs[std::size(tabs) - 1] ? ImGui::GetContentRegionAvail().x : tabW;
+            if (g_theme.tab(tab.label, w.tab == tab.id, {width, 35 * w.scale}, w.scale) || w.testTab == tab.id)
+                w.tab = tab.id;
+            ImGui::PopID();
         }
-        if (ImGui::BeginTabItem("Maps", nullptr, pick("maps"))) {
-            ImGui::Dummy(ImVec2(0, 2 * w.scale));
-            drawMaps(w);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Co-op", nullptr, pick("coop"))) {
-            ImGui::Dummy(ImVec2(0, 2 * w.scale));
-            drawCoop(w);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Mods", nullptr, pick("mods"))) {
-            ImGui::Dummy(ImVec2(0, 2 * w.scale));
-            drawMods(w);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Settings", nullptr, pick("settings"))) {
-            ImGui::Dummy(ImVec2(0, 2 * w.scale));
-            drawSettings(w);
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
+        ImGui::PopFont();
         w.testTab.clear();
+        for (const Tab& tab : tabs) {
+            if (w.tab != tab.id)
+                continue;
+            const bool framed = w.tab == "players" || w.tab == "mods";
+            ImGui::BeginChild(tab.id, {0, -consoleH - gap}, framed ? ImGuiChildFlags_Borders : ImGuiChildFlags_None);
+            if (framed)
+                panelSurface(w);
+            tab.draw(w);
+            ImGui::EndChild();
+            break;
+        }
     }
-    ImGui::EndChild();
     drawConsole(w, consoleH);
     drawPopups(w);
     ImGui::End();
@@ -2557,11 +2660,12 @@ bool createDevice(HWND hwnd) {
     sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
     D3D_FEATURE_LEVEL got;
-    HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 2,
-                                               D3D11_SDK_VERSION, &sd, &g_swap, &g_device, &got, &g_context);
+    HRESULT hr =
+        D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                      levels, 2, D3D11_SDK_VERSION, &sd, &g_swap, &g_device, &got, &g_context);
     if (hr == DXGI_ERROR_UNSUPPORTED) // no GPU driver (a server PC, a remote session): the software renderer
-        hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, levels, 2, D3D11_SDK_VERSION, &sd,
-                                           &g_swap, &g_device, &got, &g_context);
+        hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                           levels, 2, D3D11_SDK_VERSION, &sd, &g_swap, &g_device, &got, &g_context);
     if (FAILED(hr))
         return false;
     createTarget();
@@ -2714,10 +2818,12 @@ int runServerWindow(ServerHost& host, bool setup) {
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    applyStyle(w.scale);
-    loadFonts(w.fonts, w.scale);
+    loadFonts(w.retroFonts, w.pagesFonts, w.scale);
+    w.fonts = w.retroFonts;
+    g_theme.apply(false, w.scale, w.fonts);
     ImGui_ImplWin32_Init(w.hwnd);
     ImGui_ImplDX11_Init(g_device, g_context);
+    loadArtwork();
     w.testStart = ImGui::GetTime();
 
     bool done = false;
@@ -2752,12 +2858,20 @@ int runServerWindow(ServerHost& host, bool setup) {
             if (++c.phase == 2)
                 w.testClicks.erase(w.testClicks.begin());
         }
+        w.snap = host.snapshot();
+        // Preview a dirty theme like any other edit. Undo, console changes and reload follow the host again.
+        const bool preview = w.edit.count("theme") && w.edit["theme"] != w.editBase["theme"];
+        const bool pages = (preview ? w.edit["theme"] : settingValue(w.snap, "theme")) == "pages";
+        if (g_theme.pages != pages) {
+            w.fonts = pages ? w.pagesFonts : w.retroFonts;
+            g_theme.apply(pages, w.scale, w.fonts);
+        }
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
         drawFrame(w);
         ImGui::Render();
-        const float clear[4] = {kBgDeep.x, kBgDeep.y, kBgDeep.z, 1.0f};
+        const float clear[4] = {g_theme.background.x, g_theme.background.y, g_theme.background.z, 1.0f};
         g_context->OMSetRenderTargets(1, &g_rtv, nullptr);
         g_context->ClearRenderTargetView(g_rtv, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

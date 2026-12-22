@@ -5,6 +5,12 @@
 
 1 ICON "../../../ps2recomp/ps2xRuntime/src/res/drakan.ico"
 
+// The same hand-drawn assets as the project site, with no network or game-folder dependency.
+201 RCDATA "../../../docs/site/assets/title.svg"
+202 RCDATA "../../../docs/site/assets/dusk.svg"
+203 RCDATA "../../../docs/site/assets/flight.svg"
+204 RCDATA "../../../docs/site/assets/mark.svg"
+
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 1, 0, 0, 0
 PRODUCTVERSION 1, 0, 0, 0
