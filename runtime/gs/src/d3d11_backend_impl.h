@@ -37,6 +37,7 @@
 #include "model_motion.h"
 #include "nr_guides.h"
 #include "sr_combined.h"
+#include "dlssnr_capture.h"
 #include "dlssnr_ngx.h"
 #include "upscale_render_size.h"
 #include "d3d11_gpu_passes.h"
@@ -500,6 +501,7 @@ struct D3D11Backend::Impl {
     std::unique_ptr<dlssnr::Session> neuralSession;
     dlssnr::Tuning neuralTuning; // the options and their GSR_NR_* overrides
     dlssnr::FailureGate neuralFailures;
+    dlssnr::Capture neuralCapture; // GSR_NR_CAPTURE
     bool neuralEnabled = false;
     bool neuralAtRender = false; // NR on the reduced raster before SR (cfg.neuralAtRenderResolution / live setting)
     std::string neuralStatusText = "DLSS 5 neural rendering off";

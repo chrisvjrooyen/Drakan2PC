@@ -1098,8 +1098,10 @@ bool D3D11Backend::Impl::evaluateNeural(ID3D11Texture2D* color, ID3D11Texture2D*
     f.output = output;
     f.reset = reset || neuralReset || !neuralHistoryValid;
     dumpTemporalStage("neural-in", color);
-    const bool ok = neuralSession->evaluate(f, neuralTuning, neuralStatusText);
-    if (ok) {
+    neuralCapture.before(ctx.Get(), color);
+    const bool evaluated = neuralSession->evaluate(f, neuralTuning, neuralStatusText);
+    neuralCapture.after(ctx.Get(), output, evaluated);
+    if (evaluated) {
         neuralFailures.succeeded();
         dumpTemporalStage("neural-out", output);
         return true;
