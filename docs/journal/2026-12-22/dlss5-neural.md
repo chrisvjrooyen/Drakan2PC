@@ -71,7 +71,7 @@ own textures:
 | 1280x1280 | 3.38 | 1.93 | 405 / 340 MB |
 
 The old 310.8 model took 12.5 ms at 3840x2160, so preset A costs what the old model did and preset B a little over half.
-Creating the feature takes 0.1 to 0.4 s, the first time in a process 2 to 3.5 s. The evaluate call takes 0.2 to 0.8 ms
+Creating the feature takes 0.1 to 0.4 s, starting the runtime before it 1 to 4 s. The evaluate call takes 0.2 to 0.8 ms
 of CPU time.
 
 The cost has a fixed part: about 1.1 ms at 640x360, 1.8 ms at 1280x720, then about 0.7 ms per million pixels (preset B).
@@ -144,12 +144,29 @@ before and after (2 or 3 pairs per row). No other game and no compiler was runni
   112 at half size, 153 off again.
 - Keeping the game's colours costs about 0.3 ms of GPU time at output size and 2560x2560 (two runs, 12.8 against 13.1 ms
   per frame). At half size it costs nothing measurable, because that size needs the pass anyway.
-- **Hand-over.** The renderer's worker thread spends 0.35 to 0.7 ms per frame on it. The rest of its time in the call (up
-  to 7 ms) is waiting for a graphics card that is still busy with earlier frames.
+- **Hand-over.** The renderer's worker thread spends 0.35 to 1.4 ms per frame on it. The rest of its time in the call (up
+  to 9 ms) is waiting for a graphics card that is still busy with earlier frames.
 - **Video memory** (what appears on creation, with the shared textures): 770 to 850 MB at 2560x2560, 265 MB at half size,
   450 MB at 1706x1706. The compose pass adds about 105 MB at output size and 2560x2560 (two pictures of 8 bytes per pixel,
   calculated).
-- **Switching on** stops the game for 2 to 3.5 s the first time in a session, later changes of size for 0.1 to 0.2 s.
+- **Switching on** stops the game for 0.8 to 4.2 s, every time and not only the first time in a session, because switching
+  off unloads the runtime and gives its memory back (three times in one session: 1.9, 1.7 and 1.7 s). A change of size
+  takes 0.1 to 0.2 s.
+
+**Other scenes and preset A**, 4K window, world 2560x2560, build d4dd7b5d, same method:
+
+| Scene | DLSS | Preset | off | output | half | Added per frame, output and half |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ravenshold | off | B | 128 (87 to 165) | 71 (70 to 73) | 99 (95 to 101) | 6.3 and 2.4 ms |
+| Ravenshold | performance | B | 178 (172 to 193) | 87 (86 to 88) | 131 (128 to 134) | 6.0 and 2.1 ms |
+| Surdana | off | A | 116 (108 to 140) | 58 (56 to 60) | 93 (91 to 96) | 8.8 and 2.0 ms |
+| Wartok Canyons (converted) | off | B | 50 (46 to 62) | 50 (47 to 58) | 54 (49 to 62) | inside the spread |
+
+- Ravenshold costs what Surdana costs.
+- Preset A takes 9.8 ms at 2560x2560 and 3.4 ms at 1280x1280. B, which auto picks, takes 5.6 and 2.0 ms.
+- In Wartok Canyons NR takes no measurable frames, although the model takes the same 5.6 ms: the processor holds that level
+  at about 50 fps (the VU1 worker thread is busy 81 to 100 % of the time), and the graphics card does it in time it had
+  to spare.
 
 **What it leaves.** NR only ever takes frames away. To stay above a frame rate at 4K, the game without NR has to reach:
 
@@ -158,7 +175,7 @@ before and after (2 or 3 pairs per row). No other game and no compiler was runni
 | 60 fps | 96 fps | 71 fps |
 | 120 fps | 470 fps, not reachable | 171 fps |
 
-In this scene that means: above 60 with every setting, above 120 at 4K only with NR at half or render size and DLSS
+In Surdana that means: above 60 with every setting, above 120 at 4K only with NR at half or render size and DLSS
 Performance (122 to 125 fps), and at 1080p with every setting.
 
 **Recommended size:** half at 4K, output at 1080p. Half size gives an equally strong effect for 40 % of the cost, and its
@@ -243,6 +260,25 @@ model on and off.
 more contrast. Close-ups of consecutive frames of the turn show no trail or halo around hair, arms and legs, at output
 and at half size. The half-size change, made four times as strong, does show a hairline along some edges.
 
+## Together with frame generation: not ready yet
+
+FSR frame generation 2x and NR run at the same time, at output, render and half size and with DLSS SR off, quality and
+performance (`GSR_FRAMEGEN_ALWAYS`, 4K window, build d4dd7b5d). There was no crash and no lost device, and with the game
+held at 30 fps the log counts 30 generated frames a second beside it.
+
+But **switching frame generation on froze the game for 21 s in 2 of 7 starts**, and afterwards modern water and ray shadows
+were off for the session. The other five starts took 49 to 63 ms. NR was on in five of the seven, both freezes among them,
+and off in the other two (1080p window, 30 fps), so these runs do not say whether it is needed for the freeze. The stacks of the stalled threads point to the swap chain change and the ray pass:
+
+- the window thread is in `startFrameGen`, in a Direct3D 11 call that waits for the graphics card;
+- the card waits for a ray pass that Direct3D 11 was already told to wait for;
+- the ray pass thread cannot submit it: it waits in Direct3D 12 for a lock of the driver.
+
+The watchdog of the ray pass ends it after 21 s. This is an inference from stacks, not yet proven by a fix. The likely fix
+is to let the ray pass thread finish (`RayWater::finish`) before the swap chain is released.
+
+The frame rates of the run with frame generation are left out, because after the freeze it ran without ray effects.
+
 ## Proposed text for the reference docs and the guide
 
 ### `docs/reference/dlss.md`, in place of "Enable neural rendering", "Live integration" and "Neural rendering resolution"
@@ -259,7 +295,7 @@ and at half size. The half-size change, made four times as strong, does show a h
 >
 > | Key | Values (default first) | Meaning |
 > | --- | --- | --- |
-> | `dlss_neural` | 0, 1 | off, on. The first time in a session the game stops for 2 to 3.5 s |
+> | `dlss_neural` | 0, 1 | off, on. Each time it is switched on the game stops for 1 to 4 s |
 > | `dlss_neural_resolution` | `output`, `render`, `half` | the finished 3D picture; the reduced picture before DLSS SR (the same as output with SR off); half the width and height, of which only the change is added to the full picture |
 > | `dlss_neural_keep_colors` | 1, 0 | 1: only its change of brightness is used and the hues stay the game's; 0: its own colours too (brown cloth turns purple, skin pink) |
 > | `dlss_neural_style` | `natural`, `standard`, `cinematic` | how it treats light and contrast. Standard darkens faces |
