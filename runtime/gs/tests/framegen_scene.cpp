@@ -8,6 +8,11 @@
 //
 // "<slow>,<fast>" as game fps: only the pacing. The game runs at the slow rate for 2 s, then it could make the fast one
 // (0 = as fast as it can); the rate it really gets is printed for every half second.
+//
+// Options behind these: --screen covers the whole screen without a frame, as the game does; --driven numbers and marks
+// the frames as the game's threads do; --lose=<microseconds> removes the Direct3D 12 device that long after a running
+// frame began, and checks that the presenter ends with a reason, that Direct3D 11 can take the window back and that
+// frame generation can be switched on again or says why not.
 #include "present12.h"
 
 #include <gsr/latency.h>
@@ -242,6 +247,20 @@ int measure(const std::vector<Shot>& shots, uint32_t w, const std::string& folde
 } // namespace
 
 int main(int argc, char** argv) {
+    bool wholeScreen = false, driven = false;
+    int loseUs = -1;
+    for (int i = 1; i < argc; ++i) {
+        const std::string option = argv[i];
+        if (option.rfind("--", 0) != 0)
+            continue;
+        wholeScreen |= option == "--screen";
+        driven |= option == "--driven";
+        if (option.rfind("--lose=", 0) == 0)
+            loseUs = std::atoi(option.c_str() + 7);
+        std::rotate(argv + i, argv + i + 1, argv + argc);
+        --argc;
+        --i;
+    }
     if (argc < 5) {
         std::printf("gsr_framegen_scene dlss|fsr <multiplier> <game fps> <seconds> [folder for pictures]\n");
         return 2;
@@ -285,9 +304,12 @@ int main(int argc, char** argv) {
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"gsr_framegen_scene";
     RegisterClassW(&wc);
-    uint32_t w = 1280, h = 720;
-    HWND window = CreateWindowExW(WS_EX_TOPMOST, wc.lpszClassName, L"frame generation scene", WS_POPUP, 80, 80, int(w),
-                                  int(h), nullptr, nullptr, wc.hInstance, nullptr);
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    uint32_t w = wholeScreen ? uint32_t(GetSystemMetrics(SM_CXSCREEN)) : 1280,
+             h = wholeScreen ? uint32_t(GetSystemMetrics(SM_CYSCREEN)) : 720;
+    const int corner = wholeScreen ? 0 : 80;
+    HWND window = CreateWindowExW(wholeScreen ? 0 : WS_EX_TOPMOST, wc.lpszClassName, L"frame generation scene",
+                                  WS_POPUP, corner, corner, int(w), int(h), nullptr, nullptr, wc.hInstance, nullptr);
     const HWND before = GetForegroundWindow(); // gets the focus back at the end
     ShowWindow(window, SW_SHOW);
     // DLSS generates only for the window with the focus. A background program may take it only while it shares the
@@ -356,6 +378,10 @@ int main(int argc, char** argv) {
                 CloseHandle(wait);
             }
             ++frame;
+            if (driven) { // the flip: the frame goes to the renderer and the next one begins
+                gsr::latency::simulationDone();
+                gsr::latency::simulationNext();
+            }
             const auto start = Clock::now();
             Constants c{wallAt(frame),
                         boxAt(frame),
@@ -415,12 +441,22 @@ int main(int argc, char** argv) {
             ID3D11RenderTargetView* image = presenter.windowImage();
             if (!image) {
                 ++dropped;
-                continue;
+                if (presenter.failure().empty())
+                    continue;
+            }
+            if (!image) { // lost: no image comes back
+                result = 1;
+                break;
             }
             c.hud = 1;
             draw(psColor.Get(), {image}, {w, h});
             GeneratorFrame out;
-            out.number = frameNumber(number, 0, false, false);
+            uint64_t latched = 0;
+            if (driven) {
+                gsr::latency::worldStarted();
+                latched = gsr::latency::frameRendered();
+            }
+            out.number = frameNumber(number, latched, driven, false);
             number = out.number.value;
             out.generate = presenter.world(epoch) != nullptr;
             out.multiplier = multiplier;
@@ -475,16 +511,42 @@ int main(int argc, char** argv) {
             return result;
         }
         play(*presenter, 1.0, false);
-        play(*presenter, seconds, true);
-        w = 1600, h = 900;
-        SetWindowPos(window, nullptr, 0, 0, int(w), int(h), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        t0 = Clock::now();
-        const bool resized = presenter->resize({w, h}, status);
-        std::printf("resize: %s (%.0f ms)\n", resized ? "ok" : status.c_str(), ms());
-        play(*presenter, 1.0, false);
-        t0 = Clock::now();
-        presenter.reset();
-        std::printf("released (%.0f ms)\n", ms());
+        if (loseUs >= 0) {
+            ComPtr<ID3D12Device5> lost;
+            generator->device()->QueryInterface(IID_PPV_ARGS(&lost));
+            std::thread remover([&] {
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                const auto until = Clock::now() + std::chrono::microseconds(loseUs);
+                while (Clock::now() < until)
+                    std::this_thread::yield();
+                lost->RemoveDevice();
+            });
+            t0 = Clock::now();
+            play(*presenter, 3.0, false); // ends by itself at the failure
+            const double noticed = ms() - 300;
+            remover.join();
+            lost.Reset();
+            const std::string why = presenter->failure();
+            t0 = Clock::now();
+            presenter.reset();
+            std::printf("device lost: noticed after %.0f ms (%s), released in %.0f ms, Direct3D 11 0x%08lx\n", noticed,
+                        why.c_str(), ms(), static_cast<unsigned long>(device->GetDeviceRemovedReason()));
+            result =
+                !why.empty() && noticed < 1000 && ms() < 3000 && SUCCEEDED(device->GetDeviceRemovedReason()) ? 0 : 1;
+        } else {
+            play(*presenter, seconds, true);
+        }
+        if (presenter && !wholeScreen) {
+            w = 1600, h = 900;
+            SetWindowPos(window, nullptr, 0, 0, int(w), int(h), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            t0 = Clock::now();
+            const bool resized = presenter->resize({w, h}, status);
+            std::printf("resize: %s (%.0f ms)\n", resized ? "ok" : status.c_str(), ms());
+            play(*presenter, 1.0, false);
+            t0 = Clock::now();
+            presenter.reset();
+            std::printf("released (%.0f ms)\n", ms());
+        }
     }
     // Off and on again: the window must take a Direct3D 11 flip-model swap chain in between.
     {
@@ -503,7 +565,10 @@ int main(int argc, char** argv) {
         context->ClearState();
         context->Flush();
     }
-    if (auto presenter = create())
+    generator = library->generator(status);
+    if (!generator && loseUs >= 0)
+        std::printf("not again: %s\n", status.c_str());
+    else if (auto presenter = generator ? create() : nullptr)
         play(*presenter, 1.0, false);
     else
         result = 1;

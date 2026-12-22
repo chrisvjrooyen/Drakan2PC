@@ -59,6 +59,9 @@ public:
     // After the presenter released its last reference to the swap chain.
     virtual void swapChainReleased() {}
 
+    // Windows' own swap chain behind the vendor's replacement, for diagnosis.
+    virtual Microsoft::WRL::ComPtr<IDXGISwapChain3> nativeChain(IDXGISwapChain3* chain) const { return chain; }
+
     virtual void setReflex(Reflex mode) = 0; // any thread
     // Before the command list of the frame is recorded, and into it (before the back buffer copy).
     virtual void begin(const GeneratorFrame& frame) = 0;

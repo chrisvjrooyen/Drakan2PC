@@ -7,12 +7,14 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <utility>
 
 using Microsoft::WRL::ComPtr;
 
 namespace gsr::framegen {
 namespace {
+constexpr const char* kDeviceLost = "the graphics device stopped";
 constexpr DXGI_FORMAT kWindowFormat = DXGI_FORMAT_R8G8B8A8_UNORM; // as the Direct3D 11 swap chain
 
 struct Handle {
@@ -124,6 +126,8 @@ bool Presenter12::start(const Desc& desc, std::string& status) {
         return false;
     }
     m_thread = std::thread([this] { presentLoop(); });
+    if (std::getenv("GSR_FRAMEGEN_DISPLAY"))
+        m_watch = std::thread([this] { watchDisplay(); });
     return true;
 }
 
@@ -149,6 +153,9 @@ bool Presenter12::openBackBuffers() {
 }
 
 Presenter12::~Presenter12() {
+    m_stopWatch = true;
+    if (m_watch.joinable())
+        m_watch.join();
     waitIdle();
     if (m_thread.joinable()) {
         {
@@ -280,7 +287,7 @@ bool Presenter12::present(GeneratorFrame frame, uint64_t worldEpoch, bool vsync)
     m_context11->Flush();
     if (FAILED(hr)) {
         m_done12->Signal(job.done); // nothing will be shown: the images are free again
-        fail(withCode("the graphics device stopped", hr));
+        fail(withCode(kDeviceLost, hr));
         return false;
     }
     {
@@ -347,6 +354,10 @@ void Presenter12::run(const Job& job) {
         m_done12->Signal(job.done);
         fail(withCode(what, hr));
     };
+    // The vendor libraries go on for a while after the device is lost and say that all is well: ask the device.
+    ID3D12Device* device = m_generator.device();
+    if (const HRESULT lost = device->GetDeviceRemovedReason(); FAILED(lost))
+        return give(kDeviceLost, lost);
     m_generator.begin(job.frame);
     HRESULT hr = window.allocator->Reset();
     if (SUCCEEDED(hr))
@@ -371,15 +382,66 @@ void Presenter12::run(const Job& job) {
     queue->Wait(m_ready12.Get(), job.ready);
     ID3D12CommandList* const lists[] = {window.list.Get()};
     queue->ExecuteCommandLists(1, lists);
-    const PresentResult result = m_generator.present(
-        m_chain.Get(), job.vsync ? 1u : 0u, !job.vsync && m_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0u, job.frame);
+    PresentResult result;
+    try { // a vendor library may throw when the device is lost inside it
+        result = m_generator.present(m_chain.Get(), job.vsync ? 1u : 0u,
+                                     !job.vsync && m_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0u, job.frame);
+    } catch (...) {
+        result.hr = E_UNEXPECTED;
+    }
+    if (const HRESULT lost = device->GetDeviceRemovedReason(); FAILED(lost))
+        return give(kDeviceLost, lost);
     if (FAILED(result.hr))
         return give("the Direct3D 12 present failed", result.hr);
     // The generator's own GPU work for this present sits before this signal on the same queue.
     if (FAILED(queue->Signal(m_done12.Get(), job.done)))
-        return give("the graphics device stopped", m_generator.device()->GetDeviceRemovedReason());
+        return give(kDeviceLost, device->GetDeviceRemovedReason());
     if (result.shown > 1)
         latency::addGenerated(result.shown - 1);
+}
+
+// Diagnosis (GSR_FRAMEGEN_DISPLAY=1): which presents the screen really showed. The generators count what they present;
+// two presents within one refresh of the screen are one visible image. DXGI names the last present that was shown and
+// the refresh it was shown at, so looking often enough sees every one.
+void Presenter12::watchDisplay() {
+    nameCurrentThread(L"GSR display watch");
+    const ComPtr<IDXGISwapChain3> chain = m_generator.nativeChain(m_chain.Get());
+    DXGI_FRAME_STATISTICS last{}, now{};
+    UINT lastCalls = 0;
+    unsigned shown = 0, skipped = 0, errors = 0, looks = 0;
+    HRESULT error = S_OK;
+    UINT firstRefresh = 0;
+    chain->GetLastPresentCount(&lastCalls);
+    auto begin = std::chrono::steady_clock::now();
+    while (!m_stopWatch.load(std::memory_order_relaxed)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        ++looks;
+        if (const HRESULT hr = chain->GetFrameStatistics(&now); FAILED(hr)) {
+            ++errors;
+            error = hr;
+        } else if (now.PresentCount != last.PresentCount) {
+            if (last.PresentCount && now.PresentRefreshCount != last.PresentRefreshCount) {
+                ++shown;
+                skipped += now.PresentCount - last.PresentCount - 1;
+            }
+            last = now;
+        }
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+        if (seconds < 2)
+            continue;
+        UINT calls = 0;
+        chain->GetLastPresentCount(&calls);
+        std::fprintf(stderr,
+                     "[framegen] screen: %.1f images/s shown, %.1f presents/s, %.1f presents/s never shown, %.1f "
+                     "refreshes/s (%u looks, %u without an answer, 0x%08lx)\n",
+                     shown / seconds, (calls - lastCalls) / seconds, skipped / seconds,
+                     firstRefresh ? (last.SyncRefreshCount - firstRefresh) / seconds : 0.0, looks, errors,
+                     static_cast<unsigned long>(error));
+        lastCalls = calls;
+        firstRefresh = last.SyncRefreshCount;
+        shown = skipped = errors = looks = 0;
+        begin = std::chrono::steady_clock::now();
+    }
 }
 
 void Presenter12::fail(std::string why) {

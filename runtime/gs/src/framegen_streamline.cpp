@@ -208,6 +208,16 @@ public:
         g_sl.freeResources(sl::kFeatureDLSS_G, kViewport);
     }
     void swapChainReleased() override { latency::detach(); }
+    ComPtr<IDXGISwapChain3> nativeChain(IDXGISwapChain3* chain) const override {
+        void* native = nullptr;
+        ComPtr<IDXGISwapChain3> result;
+        if (g_sl.getNativeInterface(chain, &native) == sl::Result::eOk && native) {
+            ComPtr<IUnknown> owned;
+            owned.Attach(static_cast<IUnknown*>(native));
+            owned.As(&result);
+        }
+        return result ? result : chain;
+    }
 
     void setReflex(Reflex mode) override {
         if (m_reflex.exchange(mode) != mode)
@@ -452,6 +462,10 @@ public:
     Generator12* generator(std::string& status) override {
         if (!m_generator)
             status = "Streamline did not start";
+        else if (FAILED(m_generator->device()->GetDeviceRemovedReason())) {
+            status = "the graphics device was lost. Restart the game to use DLSS Frame Generation again";
+            return nullptr;
+        }
         return m_generator.get();
     }
     void shutdown() override {
