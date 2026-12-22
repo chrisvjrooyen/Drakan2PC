@@ -67,7 +67,7 @@ RuntimeFlags parse() {
     f.rayHalfShadows = firstCharNotZeroDefaultOn("GSR_RAY_HALF_SHADOWS");
     f.upscaleBeyondTarget = setAndNotZero("GSR_UPSCALE_BEYOND_TARGET");
     f.upscaleDirectCompose = firstCharNotZeroDefaultOn("GSR_UPSCALE_DIRECT_COMPOSE");
-    f.rayUpscaledHalfShadows = setAndNotZero("GSR_RAY_UPSCALED_HALF_SHADOWS");
+    f.rayUpscalingHalfShadows = firstCharNotZeroDefaultOn("GSR_RAY_UPSCALED_HALF_SHADOWS");
     f.rayWaterTiles = firstCharNotZeroDefaultOn("GSR_RAY_WATER_TILES");
     f.rayNativeOpaque = firstCharNotZeroDefaultOn("GSR_RAY_NATIVE_OPAQUE");
     f.rayCachedCompose = firstCharNotZeroDefaultOn("GSR_RAY_CACHED_COMPOSE");

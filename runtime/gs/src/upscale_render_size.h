@@ -111,4 +111,13 @@ constexpr uint32_t resolveIndex(uint32_t targetIndex, uint32_t targetSize, uint3
                       : 0u;
 }
 
+// Whether a pass traces its shadow receivers at half its size and filters them (sampleShadowMap in ray_water.hlsl). A
+// large picture always does. Under an upscaler the pass is smaller than the picture it stands for: it takes half-size
+// shadows exactly when the picture without the upscaler would, or the smaller pass would trace more shadow rays than
+// the full one. A 1536 pixel picture (a 1080p screen) keeps full-size receivers either way.
+constexpr uint32_t kHalfShadowPicture = 2048, kHalfShadowUpscaledPass = 512;
+constexpr bool rayHalfShadows(uint32_t passSide, uint32_t pictureSide) {
+    return passSide >= kHalfShadowPicture || (pictureSide >= kHalfShadowPicture && passSide >= kHalfShadowUpscaledPass);
+}
+
 } // namespace gsr::upscale

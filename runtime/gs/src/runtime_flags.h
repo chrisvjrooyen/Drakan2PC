@@ -62,7 +62,7 @@ struct RuntimeFlags {
     bool rayHalfShadows = true;          // GSR_RAY_HALF_SHADOWS=0: trace DXR shadows at guide resolution
     bool upscaleBeyondTarget = false;    // GSR_UPSCALE_BEYOND_TARGET=1: DLSS writes a window larger than the target
     bool upscaleDirectCompose = true;    // GSR_UPSCALE_DIRECT_COMPOSE=0: two passes from the upscaler to the target
-    bool rayUpscaledHalfShadows = false; // GSR_RAY_UPSCALED_HALF_SHADOWS=1: half-size shadow receivers under DLSS
+    bool rayUpscalingHalfShadows = true; // GSR_RAY_UPSCALED_HALF_SHADOWS=0: full-size shadow receivers under DLSS
     bool rayWaterTiles = true;           // GSR_RAY_WATER_TILES=0: look for water in every group of the composition
     bool rayNativeOpaque = true;         // GSR_RAY_NATIVE_OPAQUE=0: test every resident terrain hit in the shader
     bool rayCachedCompose = true;        // GSR_RAY_CACHED_COMPOSE=0: fetch each transport sample directly

@@ -2,8 +2,10 @@
 // always used, the view rule the upscaler's own input size for the picture that reaches the screen.
 #include "upscale_render_size.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string>
 #include <utility>
 
 static int g_fail = 0;
@@ -114,6 +116,23 @@ static void planTests() {
     expectTrue(resolveIndex(5, 0, 16) == 0 && resolveIndex(5, 16, 0) == 0, "degenerate sizes do not divide by zero");
 }
 
+// The ray shadows of an upscaled picture take half-size receivers exactly when the plain picture does (rayHalfShadows).
+static void shadowTests() {
+    using gsr::upscale::rayHalfShadows;
+    for (const uint32_t scale : {1u, 2u, 3u, 4u, 5u, 6u, 8u}) {
+        const uint32_t picture = 512 * scale;
+        bool same = true;
+        for (const float ratio : {1.0f / 1.5f, 1.0f / 1.724f, 0.5f}) {
+            const auto pass = gsr::upscale::renderSize(picture, picture, ratio, false);
+            same &= rayHalfShadows(std::min(pass.width, pass.height), picture) == rayHalfShadows(picture, 0);
+        }
+        expectTrue(same, ("ray shadow size as without the upscaler, scale " + std::to_string(scale)).c_str());
+    }
+    expectTrue(!rayHalfShadows(1536, 0) && !rayHalfShadows(1024, 1536), "a 1080p screen keeps full-size ray shadows");
+    expectTrue(rayHalfShadows(2560, 0) && rayHalfShadows(1706, 2560), "a 4K screen has half-size ray shadows");
+    expectTrue(!rayHalfShadows(2047, 0) && rayHalfShadows(2048, 0), "without an upscaler the pass alone decides");
+}
+
 int main() {
     using gsr::upscale::renderSize;
     const float quality = 1.0f / 1.5f, balanced = 1.0f / 1.724f, performance = 0.5f;
@@ -136,6 +155,7 @@ int main() {
     expectSize(renderSize(2048, 2048, quality, false, 3840, 1080), 1364, 720, "one axis limited by each");
     expectSize(renderSize(4096, 4096, quality, false, 0, 2160), 2730, 2730, "an unknown view is the plain rule");
     planTests();
+    shadowTests();
     std::printf("%s\n", g_fail ? "FAILED" : "all ok");
     return g_fail ? 1 : 0;
 }

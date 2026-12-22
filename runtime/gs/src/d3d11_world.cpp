@@ -996,6 +996,7 @@ void D3D11Backend::Impl::traceRayScene(RT& rt, RaySceneRun& run, const nr::guide
     }
     // The interop pass snapshots the input before it queues the result copy back to the guide.
     gpuPasses.mark(gpupass::Pass::RayWait);
+    const uint32_t pictureSide = rt.temporalSR ? std::min(rt.wgeom.outW, rt.wgeom.outH) : 0;
     const bool traced =
         waterRenderer->ready() &&
         waterRenderer->submit(textures.color.texture, textures.depth.texture, textures.color.texture, constants,
@@ -1004,7 +1005,7 @@ void D3D11Backend::Impl::traceRayScene(RT& rt, RaySceneRun& run, const nr::guide
                                                   motionEpoch == runtimeFlags().raySceneDumpEpoch
                                                       ? cstr(runtimeFlags().raySceneDump)
                                                       : nullptr,
-                                                  true, rayGlobalIllumination, rayReflections, rt.temporalSR},
+                                                  true, rayGlobalIllumination, rayReflections, pictureSide},
                               gpuBuilt ? &gpuTriangles : nullptr);
     gpuPasses.mark(gpupass::Pass::Guides);
     if (traced) {
