@@ -14,7 +14,7 @@
 
 namespace dsettings {
 
-// Shown in the PC settings whenever DLSS is available (NVIDIA RTX SDKs licence attribution).
+// Shown in the PC settings whenever DLSS is in use (NVIDIA RTX SDKs licence attribution).
 inline constexpr const char* kNvidiaDlssCredit =
     "Uses NVIDIA DLSS. NVIDIA, RTX and DLSS are trademarks of NVIDIA Corporation.";
 

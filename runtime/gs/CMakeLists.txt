@@ -303,7 +303,7 @@ add_library(gsr_d3d11_backend STATIC
   src/d3d11_backend.cpp src/d3d11_backend_impl.h src/gs_backend_shared.h src/gs_texture_cache.inl src/gs_draw.inl src/gs_targets.inl src/gs_backend_api.inl src/gs_present.inl src/gs_images.inl src/gs_pipeline_state.h
   src/d3d11_device.cpp src/d3d11_device_loss.cpp src/d3d11_textures.cpp src/d3d11_targets.cpp src/d3d11_world.cpp src/d3d11_images.cpp src/d3d11_terrain.cpp src/d3d11_material.cpp src/d3d11_vertex_program.cpp
   src/d3d11_draw.cpp src/d3d11_present.cpp src/d3d11_capture.cpp
-  src/temporal.cpp src/temporal.h
+  src/temporal.cpp src/temporal.h src/upscaler_factory.cpp src/upscaler_factory.h
   src/nr_guides.cpp src/nr_guides.h src/sr_combined.cpp src/sr_combined.h
   src/ray_water.cpp src/ray_water.h
   src/gs_mem.h src/gs_texdecode.h src/gs_shaders.h)
@@ -394,13 +394,14 @@ endif()
 set(GSR_FSR_SDK_DIR "" CACHE PATH "AMD FSR SDK folder (api/, upscalers/, framegeneration/, signedbin/); user-supplied, never vendored")
 option(GSR_FSR "Build the AMD FSR modules when the SDK is present" OFF)
 if(GSR_FSR AND EXISTS "${GSR_FSR_SDK_DIR}/api/include/dx12/ffx_api_dx12.h" AND EXISTS "${GSR_FSR_SDK_DIR}/upscalers/include/ffx_upscale.h")
-  target_sources(gsr_d3d11_backend PRIVATE src/fsr_runtime.cpp src/signed_module.cpp src/nr_interop.cpp)
+  target_sources(gsr_d3d11_backend PRIVATE src/fsr_runtime.cpp src/fsr_upscaler.cpp src/signed_module.cpp src/nr_interop.cpp)
   target_include_directories(gsr_d3d11_backend SYSTEM PRIVATE "${GSR_FSR_SDK_DIR}")
   target_compile_definitions(gsr_d3d11_backend PRIVATE GSR_HAVE_FSR=1)
   target_link_libraries(gsr_d3d11_backend PRIVATE d3d12 wintrust crypt32)
   set(GSR_HAVE_FSR ON)
   message(STATUS "gsr: FSR module ON (${GSR_FSR_SDK_DIR})")
 else()
+  target_sources(gsr_d3d11_backend PRIVATE src/fsr_stub.cpp)
   message(STATUS "gsr: FSR module OFF")
 endif()
 if(MSVC)
@@ -457,7 +458,19 @@ if(GSR_BUILD_TESTS)
     add_test(NAME fsr_runtime COMMAND gsr_test_fsr_runtime)
     set_tests_properties(fsr_runtime PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
       ENVIRONMENT "DRAKAN_FSR_DIR=${GSR_FSR_SDK_DIR}/signedbin")
+    # Signs of jitter and motion, reset and the copy path on a synthetic picture with a known answer.
+    add_executable(gsr_test_fsr_upscaler tests/test_fsr_upscaler.cpp)
+    target_include_directories(gsr_test_fsr_upscaler PRIVATE src)
+    target_link_libraries(gsr_test_fsr_upscaler PRIVATE gsr d3d11)
+    target_compile_definitions(gsr_test_fsr_upscaler PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    add_test(NAME fsr_upscaler COMMAND gsr_test_fsr_upscaler)
+    set_tests_properties(fsr_upscaler PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180
+      ENVIRONMENT "DRAKAN_FSR_DIR=${GSR_FSR_SDK_DIR}/signedbin")
   endif()
+  add_executable(gsr_test_upscaler_choice tests/test_upscaler_choice.cpp)
+  target_include_directories(gsr_test_upscaler_choice PRIVATE include)
+  target_compile_options(gsr_test_upscaler_choice PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>)
+  add_test(NAME upscaler_choice COMMAND gsr_test_upscaler_choice)
   add_executable(gsr_test_surface_builder tests/test_surface_builder.cpp)
   target_include_directories(gsr_test_surface_builder PRIVATE src include)
   target_link_libraries(gsr_test_surface_builder PRIVATE gsr)
@@ -529,7 +542,7 @@ if(GSR_BUILD_TESTS)
   target_compile_definitions(gsr_test_vertex_program_history PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   target_link_libraries(gsr_test_vertex_program_history PRIVATE d3d11 d3dcompiler dxgi)
   add_executable(gsr_test_sr_sharpness tests/test_sr_sharpness.cpp src/sr_combined.cpp)
-  target_include_directories(gsr_test_sr_sharpness PRIVATE src)
+  target_include_directories(gsr_test_sr_sharpness PRIVATE src include)
   target_compile_definitions(gsr_test_sr_sharpness PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   target_link_libraries(gsr_test_sr_sharpness PRIVATE d3d11 d3dcompiler gsr_shader_compile)
   add_executable(gsr_test_alpha_pipeline tests/test_alpha_pipeline.cpp)

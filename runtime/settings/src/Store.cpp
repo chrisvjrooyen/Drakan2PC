@@ -548,6 +548,15 @@ const std::vector<Field>& fields() {
          "where the 3D shapes of the game are worked out: cpu = on the processor, as the game always did | gpu = on "
          "the graphics card | auto = the graphics card where it is proven to give the same picture, the processor "
          "elsewhere. Both give the same picture; applies while the game runs"},
+        {"video", "upscaler", false, GETS(video.upscaler),
+         [](Settings& s, const std::string& v) {
+             std::string u = lower(trim(v));
+             if (u == "auto" || u == "dlss" || u == "fsr")
+                 s.video.upscaler = u;
+         },
+         "who upscales the 3D world when dlss is not off (renderer = d3d11): auto = NVIDIA DLSS on an RTX card, AMD FSR "
+         "on every other one | dlss | fsr. FSR runs on any Direct3D 12 GPU and needs AMD's amd_fidelityfx_*.dll next to "
+         "the exe; the driver picks the FSR version"},
         {"video", "dlss", false, GETS(video.dlss),
          [](Settings& s, const std::string& v) {
              std::string u = lower(trim(v));
@@ -556,10 +565,10 @@ const std::vector<Field>& fields() {
              else if (u == "on")
                  s.video.dlss = "quality";
          },
-         "NVIDIA DLSS Super Resolution for the 3D world (the HUD stays native): off | dlaa | quality | balanced | "
-         "performance. Needs an RTX GPU, nvngx_dlss.dll next to the exe and renderer = d3d11; on the other renderers "
-         "any "
-         "value but off runs a temporal anti-aliasing pass at full resolution instead (no upscaling)"},
+         "upscaling of the 3D world with NVIDIA DLSS or AMD FSR (see upscaler; the HUD stays native): off | dlaa "
+         "(full resolution, anti-aliasing only) | quality | balanced | performance. DLSS needs an RTX GPU and "
+         "nvngx_dlss.dll next to the exe; both need renderer = d3d11; on the other renderers any value but off runs a "
+         "temporal anti-aliasing pass at full resolution instead (no upscaling)"},
         {"video", "dlss_preset", false, GETS(video.dlssPreset),
          [](Settings& s, const std::string& v) {
              std::string u = lower(trim(v));
@@ -569,7 +578,7 @@ const std::vector<Field>& fields() {
          "DLSS model preset: auto (SDK default for the mode) | j | k | l | m (SR hints; runtime support varies; not "
          "DLSS 5)"},
         {"video", "dlss_sharpness", false, GETF(video.dlssSharpness, "%.2f"), SETF(video.dlssSharpness),
-         "optional extra sharpening of the DLSS image, 0 .. 1"},
+         "optional extra sharpening of the upscaled image, 0 .. 1"},
         {"video", "ambient_occlusion", false, GETS(video.ambientOcclusion),
          [](Settings& s, const std::string& v) {
              const std::string mode = lower(trim(v));
@@ -1028,9 +1037,10 @@ std::string settingLabel(const std::string& key) {
         {"video.vertex_processing", "Vertex processing"},
         {"video.draw_distance", "Object draw distance"},
         {"video.draw_distance_taper", "Keep large objects at their distance"},
-        {"video.dlss", "DLSS"},
+        {"video.upscaler", "Upscaler"},
+        {"video.dlss", "Upscaling"},
         {"video.dlss_preset", "DLSS model"},
-        {"video.dlss_sharpness", "DLSS sharpness"},
+        {"video.dlss_sharpness", "Upscaling sharpness"},
         {"video.hud_aspect_correct", "HUD aspect correction"},
         {"video.hud_scale", "HUD size"},
         {"video.smooth_menu_highlight", "Smooth menu highlight"},

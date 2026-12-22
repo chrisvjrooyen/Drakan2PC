@@ -82,7 +82,8 @@ struct VideoSettings {
     bool smoothMenuHighlight = true; // smooth_menu_highlight: soften the fire-automaton highlight of the menu entries
     int showFps = 0;                 // show_fps: 0 off, 1 simple, 2 detailed (F2 cycles it for the session)
     std::string fpsPosition = "top-left"; // fps_position: top-left | top-right | bottom-left | bottom-right
-    std::string dlss = "off"; // dlss: off | dlaa | quality | balanced | performance (NVIDIA DLSS Super Resolution
+    std::string upscaler = "auto";        // upscaler: auto | dlss | fsr (who upscales: NVIDIA DLSS or AMD FSR)
+    std::string dlss = "off"; // dlss: off | dlaa | quality | balanced | performance (quality mode of the upscaler,
                               // applied to the 3D world only; the HUD stays native)
     std::string dlssPreset = "auto"; // dlss_preset: auto | j | k | l | m (transformer model presets of the DLSS SDK;
                                      // auto = the SDK default for the mode)

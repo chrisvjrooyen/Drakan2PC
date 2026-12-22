@@ -2,9 +2,12 @@
 //
 // Nothing in here is DLSS specific except dlss_ngx.cpp: `Upscaler` is the abstract interface, `createDlssUpscaler` is
 // provided either by dlss_ngx.cpp (NVIDIA NGX, Windows / NVIDIA only, built when GSR_DLSS=ON and the SDK is present) or
-// by dlss_stub.cpp (returns nullptr). The core renderer only talks to `TemporalPipeline` and to a null `Upscaler`
+// by dlss_stub.cpp (returns nullptr); AMD FSR is the same in fsr_upscaler.h. The renderer creates either one through
+// upscaler_factory.h. The core renderer only talks to `TemporalPipeline` and to a null `Upscaler`
 // pointer; with the module off (or missing) not a single code path of the core changes.
 #pragma once
+#include "gsr/upscaler_choice.h"
+
 #include <d3d11.h>
 #include <wrl/client.h>
 
@@ -34,9 +37,16 @@ public:
         float jitterX = 0, jitterY = 0;   // pixels, as applied to the geometry (+x right, +y down)
         float mvScaleX = 1, mvScaleY = 1;
         bool reset = false; // history is invalid (cut / first frame)
+        // The camera behind `depth`, zeros when unknown: distance of the near plane in world units and vertical field
+        // of view in radians. The depth is reversed with an infinite far plane.
+        float cameraNear = 0, cameraFovY = 0;
     };
     virtual ~Upscaler() = default;
     virtual bool evaluate(const Inputs& in) = 0;
+    // True when the upscaler works on another device (Direct3D 12): it then uses textures made with
+    // D3D11_RESOURCE_MISC_SHARED | SHARED_NTHANDLE in place and has to copy all others.
+    virtual bool wantsSharedTextures() const { return false; }
+    virtual UpscalerVendor vendor() const { return UpscalerVendor::Dlss; }
     virtual std::string name() const = 0;
 };
 
@@ -63,7 +73,7 @@ struct SceneCamera {
 // -------------------------------------------------------------------
 class TemporalPipeline {
 public:
-    TemporalPipeline(ID3D11Device* dev, ID3D11DeviceContext* ctx);
+    TemporalPipeline(ID3D11Device* dev, ID3D11DeviceContext* ctx, UpscalerVendor vendor);
     ~TemporalPipeline();
     // Compile and create this pipeline's shaders once without a context (start-up prewarm thread; device only).
     static void prewarm(ID3D11Device* dev);
@@ -132,6 +142,7 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;
+    UpscalerVendor m_vendor;
     bool m_supported = false;
     std::string m_status;
     double m_gpuMs = 0;

@@ -172,6 +172,7 @@ struct LiveSettings {
         F_HWFILTER = 1u << 25,
         F_AMBIENT_OCCLUSION = 1u << 26,
         F_TONE = 1u << 27,
+        F_UPSCALER = 1u << 30,
     };
     uint32_t mask = 0;
     bool terrainDetail = false, terrainCliffs = false;
@@ -193,6 +194,7 @@ struct LiveSettings {
     int nativeMenuScreen = -1;
     uint32_t upMode = 0, upPreset = 0; // temporal upscaler (DLSS): mode 0 off .. 4 performance, preset 0 auto / 10..13
     float upSharp = 0.0f;
+    UpscalerVendor upVendor = UpscalerVendor::Auto; // F_UPSCALER
     bool neural = false;
     bool neuralRender = false; // F_NEURAL_RES: NR on the reduced raster before SR
     bool modernWater = false, rayReflections = false, rayShadows = false, rayGlobalIllumination = false;
@@ -316,6 +318,8 @@ public:
     virtual double upscaleGpuMs() const = 0;
     virtual void upscaleCut() = 0;
     virtual bool upscaleAvailable(std::string& status) const = 0;
+    virtual bool upscalerAvailable(UpscalerVendor, std::string&) const { return false; }
+    virtual UpscalerVendor upscalerInUse() const { return UpscalerVendor::Auto; }
     virtual bool neuralRenderingAvailable(std::string& status) const = 0;
     virtual std::string neuralRenderingStatus() const = 0;
     virtual bool waterRenderingAvailable(std::string& status) const = 0;
@@ -402,6 +406,8 @@ public:
     double upscaleGpuMs() const;
     void upscaleCut();
     bool upscaleAvailable(std::string& status) const;
+    bool upscalerAvailable(UpscalerVendor vendor, std::string& status) const;
+    UpscalerVendor upscalerInUse() const;
     bool neuralRenderingAvailable(std::string& status) const;
     std::string neuralRenderingStatus() const;
     bool waterRenderingAvailable(std::string& status) const;

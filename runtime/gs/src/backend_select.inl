@@ -261,6 +261,12 @@ void Backend::upscaleCut() {
 bool Backend::upscaleAvailable(std::string& status) const {
     return m_api->upscaleAvailable(status);
 }
+bool Backend::upscalerAvailable(UpscalerVendor vendor, std::string& status) const {
+    return m_api->upscalerAvailable(vendor, status);
+}
+UpscalerVendor Backend::upscalerInUse() const {
+    return m_api->upscalerInUse();
+}
 bool Backend::neuralRenderingAvailable(std::string& status) const {
     return m_api->neuralRenderingAvailable(status);
 }
