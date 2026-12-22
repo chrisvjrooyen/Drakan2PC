@@ -38,6 +38,23 @@ The model runs on Direct3D 12 (NGX refuses it on Direct3D 11) next to the render
 (`nr_interop.*`). `dlssnr_compose.*` does the half size and the game's colours. Measurements and the review of the picture:
 [dlss5-neural.md](../journal/2026-12-22/dlss5-neural.md).
 
+## When DLSS pays
+
+DLSS makes the graphics card's work smaller. It gives more frames where the card is the limit and nothing where the
+processor is. DLSS quality against DLSS off, one test run per row, RTX 5080 and Ryzen 7 9800X3D, ray reflections and ray
+shadows on:
+
+| Scene | Window | off, ms | quality, ms | Result |
+| --- | --- | ---: | ---: | --- |
+| Ravenshold start | 4K | 7.95 | 6.42 | faster by 1.53 ms |
+| Islands start (Order of the Flame) | 4K | 7.00 | 5.93 | faster by 1.07 ms |
+| Islands start (Order of the Flame) | 1080p | 4.36 | 3.49 | faster by 0.87 ms |
+| Surdana start | 4K | 6.71 | 6.77 | level, processor limit |
+| Wartok Canyons start | 4K | 22.14 | 22.45 | level on a loaded PC (spread 7 ms), processor limit |
+
+The rows come from builds of 22 and 23 December. In Surdana paired runs put quality 0.2 to 0.4 ms behind DLSS off: there the
+card waits about 3 ms in every frame, and the small rest of DLSS work on the processor is what remains visible.
+
 ## GPU cost of DLSS Super Resolution, 22 December 2026
 
 The render size of DLSS has to make the ray work cheaper too, or DLSS does not pay. Three rules take care of that:
