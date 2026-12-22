@@ -51,7 +51,6 @@ std::string status();
 // frame_generator auto | dlss | fsr, reflex off | on | boost. Also keeps the object motion hooks on while it runs.
 void setFrameGeneration(const std::string& amount, const std::string& generator, const std::string& reflex);
 std::string frameGenerationStatus();
-bool frameGenerationOffersDlss();
 void setNeural(bool on);
 // [video] dlss_neural_resolution: "output" (default; NR on the finished 3D picture) | "render" (on the reduced
 // raster before SR) | "half" (at half size, only the change is added). Anything else reads as output. Live.

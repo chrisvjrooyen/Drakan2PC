@@ -296,7 +296,6 @@ struct DrakanSettingsHost final : CommonSettingsHost {
         c.upscalerInUse = drakan_dlss::vendorInUse();
         c.frameGeneration = c.vendorUpscalers; // the Direct3D 11 renderer
         c.frameGenerationStatus = drakan_dlss::frameGenerationStatus();
-        c.frameGenerationDlss = drakan_dlss::frameGenerationOffersDlss();
         c.terrainDetail = g_gs && g_gs->api() == gsr::Config::Api::D3D11;
         c.materialDetail = g_gs && g_gs->api() == gsr::Config::Api::D3D11;
         c.dlssNeural = drakan_dlss::neuralAvailable();

@@ -30,10 +30,6 @@ void main(float4 pos : SV_Position, out float depth : SV_Target0, out float2 mot
 }
 )";
 
-framegen::DlssUse dlssUse() {
-    static const bool test = std::getenv("GSR_FRAMEGEN_DLSS") != nullptr;
-    return test ? framegen::DlssUse::Always : framegen::kDlssUse;
-}
 bool frameGenLog() {
     static const bool on = std::getenv("GSR_FRAMEGEN_LOG") != nullptr;
     return on;
@@ -206,14 +202,15 @@ void D3D11Backend::Impl::updateFrameGen() {
             if (gone())
                 return;
         }
-    const std::string barrier = framegen::dlssBarrier(dlssUse(), vsyncOn);
+    static const bool test = std::getenv("GSR_FRAMEGEN_DLSS") != nullptr; // DLSS without vsync and above 2x
+    const framegen::DlssTerms terms = framegen::dlssTerms(vsyncOn, test);
     framegen::Choice choice;
     if (f.failure.empty())
-        choice = framegen::choose(f.request, f.dlss->support(), f.fsr->support(), barrier);
+        choice = framegen::choose(f.request, f.dlss->support(), f.fsr->support(), terms);
     f.reason = choice.reason;
     f.multiplier = choice.multiplier;
     if (choice.pending)
-        loadNext(*this, f, barrier.empty());
+        loadNext(*this, f, terms.barrier.empty());
     if (f.presenter && (!choice.ok || choice.generator != f.active))
         stopFrameGen();
     if (!f.presenter && choice.ok && cfg.hwnd && !gone())
@@ -403,10 +400,6 @@ int D3D11Backend::Impl::presentFrameGen() {
         }
     }
     return shown ? 1 : 0;
-}
-
-bool D3D11Backend::frameGenerationOffersDlss() const {
-    return framegen::dlssOffered(dlssUse());
 }
 
 std::string D3D11Backend::Impl::frameGenStatus() const {

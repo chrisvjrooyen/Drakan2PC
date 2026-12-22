@@ -333,7 +333,6 @@ public:
     virtual std::string waterRenderingStatus() const = 0;
     virtual std::string rayTracingStatus() const = 0;
     virtual std::string frameGenerationStatus() const { return "Frame generation needs the Direct3D 11 renderer"; }
-    virtual bool frameGenerationOffersDlss() const { return false; }
 };
 
 // GSR_RB_SKIP=0 turns off the readback avoidance (clean-block reads, dirty-row trimming, no-op local copies) and
@@ -423,7 +422,6 @@ public:
     std::string waterRenderingStatus() const;
     std::string rayTracingStatus() const;
     std::string frameGenerationStatus() const;
-    bool frameGenerationOffersDlss() const;
 
     Config::Api api() const { return m_kind; }
     bool deviceLost(std::string* reason = nullptr) const;

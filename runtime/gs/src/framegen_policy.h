@@ -83,47 +83,43 @@ struct Choice {
     std::string reason; // !ok && !pending: why nothing runs
 };
 
-// Where DLSS may make images. Without vsync its images are presented, but neither a screen recording nor the swap
-// chain's own count sees them (docs/journal/2026-12-22/frame-generation.md), so it is used only where they do.
-enum class DlssUse : uint32_t {
-    Never,     // hidden from the settings
-    WithVsync, // each image gets a refresh of its own
-    Always,    // GSR_FRAMEGEN_DLSS=1, to judge it by eye
+// Where DLSS may make images: 2x with vsync, where every image gets a refresh of its own and a screen recording shows
+// it. Without vsync its images are presented, but neither the recording nor the swap chain's own count sees them, and
+// more than 2x was not tried with vsync (docs/journal/2026-12-22/frame-generation.md).
+struct DlssTerms {
+    std::string barrier; // why DLSS must not be used now although the card may have it, empty = it may
+    uint32_t most = 2;   // multiplier
 };
-inline constexpr DlssUse kDlssUse = DlssUse::Never;
-constexpr bool dlssOffered(DlssUse use) {
-    return use != DlssUse::Never;
-}
-// Why DLSS must not be used now although the card may have it, empty = it may.
-inline std::string dlssBarrier(DlssUse use, bool vsync) {
-    if (use == DlssUse::Always || (use == DlssUse::WithVsync && vsync))
-        return {};
-    return use == DlssUse::WithVsync ? "NVIDIA DLSS needs VSync" : "NVIDIA DLSS is not offered yet. Choose AMD FSR";
+// `test`: GSR_FRAMEGEN_DLSS=1, everything the card can do.
+inline DlssTerms dlssTerms(bool vsync, bool test) {
+    if (test)
+        return {{}, kMaxMultiplier};
+    return {vsync ? "" : "NVIDIA DLSS needs VSync", 2};
 }
 
 // Auto prefers DLSS (it uses the card's own hardware) and takes FSR where DLSS cannot run. A named generator is never
 // replaced by the other one: the player asked for it and gets the reason instead.
-// With a `dlssBarrier` Automatic takes FSR without asking DLSS, so its files are not even loaded.
-inline Choice choose(const Request& request, const Support& dlss, const Support& fsr, const std::string& dlssBarrier) {
+// Where DLSS must not be used, Automatic takes FSR without asking DLSS, so its files are not even loaded.
+inline Choice choose(const Request& request, const Support& dlss, const Support& fsr, const DlssTerms& terms) {
     Choice choice;
     if (!request.on())
         return choice;
-    const auto take = [&](Generator generator, const Support& support) {
+    const auto take = [&](Generator generator, uint32_t most) {
         choice.ok = true;
         choice.generator = generator;
-        choice.multiplier = std::clamp(request.multiplier, 2u, std::max(2u, support.maxMultiplier));
+        choice.multiplier = std::clamp(request.multiplier, 2u, std::max(2u, most));
     };
-    if (request.generator == Generator::Dlss && !dlssBarrier.empty()) {
-        choice.reason = dlssBarrier;
+    if (request.generator == Generator::Dlss && !terms.barrier.empty()) {
+        choice.reason = terms.barrier;
         return choice;
     }
-    if (request.generator != Generator::Fsr && dlssBarrier.empty()) {
+    if (request.generator != Generator::Fsr && terms.barrier.empty()) {
         if (!dlss.known) {
             choice.pending = true;
             return choice;
         }
         if (dlss.available) {
-            take(Generator::Dlss, dlss);
+            take(Generator::Dlss, std::min(dlss.maxMultiplier, terms.most));
             return choice;
         }
         if (request.generator == Generator::Dlss) {
@@ -136,11 +132,11 @@ inline Choice choose(const Request& request, const Support& dlss, const Support&
         return choice;
     }
     if (fsr.available) {
-        take(Generator::Fsr, fsr);
+        take(Generator::Fsr, fsr.maxMultiplier);
         return choice;
     }
-    choice.reason = request.generator == Generator::Fsr || !dlssBarrier.empty() || dlss.reason.empty() ? fsr.reason
-                    : fsr.reason.empty()                                                               ? dlss.reason
+    choice.reason = request.generator == Generator::Fsr || !terms.barrier.empty() || dlss.reason.empty() ? fsr.reason
+                    : fsr.reason.empty()                                                                 ? dlss.reason
                                          : dlss.reason + "; " + fsr.reason;
     return choice;
 }
@@ -342,9 +338,7 @@ constexpr FrameNumber frameNumber(uint64_t last, uint64_t latched, bool drivenGa
 inline std::string runningText(Generator generator, uint32_t multiplier, uint32_t requested) {
     std::string text = std::string(generatorName(generator)) + " " + std::to_string(multiplier) + "x is on";
     if (requested > multiplier)
-        text += (generator == Generator::Fsr ? " (AMD FSR makes no more than "
-                                             : " (this graphics card allows no more than ") +
-                std::to_string(multiplier) + "x)";
+        text += " (no more than " + std::to_string(multiplier) + "x here)";
     return text;
 }
 inline std::string screenFullText(Generator generator, double refreshHz) {

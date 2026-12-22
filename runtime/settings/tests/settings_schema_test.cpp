@@ -38,7 +38,6 @@ struct Host final : ISettingsHost {
         caps.hdTextures = caps.textureDump = caps.languageSelect = caps.promptStyle = true;
         caps.textureUpscaleFilters = {"default", "xbrz"};
         caps.dlss = caps.dlssNeural = caps.modernWater = caps.exclusiveFullscreen = caps.rendererChoice = true;
-        caps.frameGenerationDlss = true;
         caps.restartKeys = {"video.world_rate", "general.language", "general.ui_prompts"};
     }
     HostCaps capabilities() const override { return caps; }
@@ -256,9 +255,8 @@ void testRoundTrip() {
         CHECK(!buildSettingsSchema(owner, host).find("video.frame_generation")->enabled);
         host.caps.frameGeneration = true;
         host.caps.frameGenerationStatus = "DLSS Frame Generation 2x";
-        host.caps.frameGenerationDlss = true;
         auto sc = buildSettingsSchema(owner, host);
-        CHECK(sc.find("video.frame_generation")->choices.size() == 4);
+        CHECK(sc.find("video.frame_generation")->choices.size() == 2);
         CHECK(sc.find("video.frame_generation")->enabled && !sc.find("video.frame_generator")->enabled);
         CHECK(!sc.find("video.frame_generation_status"));
         owner.video.frameGeneration = "2x";
@@ -268,17 +266,14 @@ void testRoundTrip() {
         owner.video.frameGenerator = "fsr";
         CHECK(!buildSettingsSchema(owner, host).find("video.reflex")->enabled);
         owner.video.frameGenerator = "auto";
-        host.caps.frameGenerationDlss = false; // only FSR: 2x is all there is, and there is no generator to choose
+        owner.video.vsync = false; // DLSS needs it, and Reflex works for DLSS alone
+        CHECK(!buildSettingsSchema(owner, host).find("video.reflex")->enabled);
+        owner.video.vsync = true;
+        owner.video.frameGeneration = "4x"; // only in drakan.ini: shown while it is set, so that it can be changed
         sc = buildSettingsSchema(owner, host);
-        CHECK(sc.find("video.frame_generation")->choices.size() == 2 &&
-              sc.find("video.frame_generation")->current == 1);
-        CHECK(!sc.find("video.frame_generator") && !sc.find("video.reflex"));
-        owner.video.frameGeneration = "4x"; // from an older drakan.ini: still shown, so it can be changed
-        owner.video.frameGenerator = "dlss";
-        sc = buildSettingsSchema(owner, host);
-        CHECK(sc.find("video.frame_generation")->current == 3 && sc.find("video.frame_generator")->current == 1);
+        CHECK(sc.find("video.frame_generation")->choices.size() == 3);
+        CHECK(sc.find("video.frame_generation")->current == 2);
         owner.video.frameGeneration = "2x";
-        owner.video.frameGenerator = "auto";
         host.caps.frameGeneration = false; // another renderer: the setting can still be turned off
         CHECK(buildSettingsSchema(owner, host).find("video.frame_generation")->enabled);
     }
