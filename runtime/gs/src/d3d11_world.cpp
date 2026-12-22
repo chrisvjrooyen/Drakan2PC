@@ -1052,7 +1052,6 @@ void D3D11Backend::Impl::prepareModelGuides(const nr::guides::FrameConstants& co
     }
     const auto& models = modelFrame;
     neuralGuides->projectModelsOnGpu(runtimeFlags().modelMotionGpu && !dlssCpuToggledOff());
-    neuralGuides->modelMotionRims(runtimeFlags().modelMotionRims && !dlssCpuToggledOff());
     if (!neuralGuides->modelMotion(models.vertices, models.textures)) {
         std::fprintf(stderr, "[native-model-motion] fallback: %s\n", neuralGuides->status().c_str());
         success = false;

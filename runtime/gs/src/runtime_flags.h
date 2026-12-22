@@ -159,7 +159,6 @@ struct RuntimeFlags {
     bool motionLazy = true;           // GSR_MOTION_LAZY: '0' = clear the motion target and test boxes in every world
     bool modelMotionWorker = true;    // GSR_MODEL_MOTION_WORKER: '0' = prepare it on the surface builder's thread
     bool modelMotionGpu = true;       // GSR_MODEL_MOTION_GPU: '0' = project its vertices on the GS worker
-    bool modelMotionRims = true;      // GSR_MODEL_MOTION_RIMS: '0' = no motion where a model misses a pixel's centre
     bool motionTrackFused = true;     // GSR_MOTION_TRACK_FUSED: '0' = convert a segment, then track it (before 17 Nov)
     std::optional<float> terrainStrength; // GSR_TERRAIN_STRENGTH: atof
     uint32_t terrainDebug = 0;            // GSR_TERRAIN_DEBUG: 1 = tint terrain layers

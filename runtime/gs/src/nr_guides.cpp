@@ -1,7 +1,7 @@
 #include "nr_guides.h"
 #include "guide_camera.h"
 #include "shader_compile_d3d.h"
-#include <d3d11_3.h>
+#include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <algorithm>
@@ -247,9 +247,6 @@ struct Guides::Impl {
     ComPtr<ID3D11InputLayout> modelWorldLayout;
     ComPtr<ID3D11Buffer> modelCb;
     bool modelProjectOnGpu = true;
-    // Conservative rasterisation, null where the device has none: see modelMotion.
-    ComPtr<ID3D11RasterizerState2> rimRaster;
-    bool modelRims = true;
     float modelOrigin[3]{}; // the camera of the prepared world, once frameConstants derived it
     bool modelOriginKnown = false;
     ComPtr<ID3D11Buffer> modelVertices;
@@ -433,16 +430,6 @@ Guides::Guides(ID3D11Device* device, ID3D11DeviceContext* context, const Shaders
                                          provided->modelWorldVertex.size(), &s.modelWorldLayout)) ||
         FAILED(device->CreateBuffer(&bd, nullptr, &s.modelCb)))
         s.modelWorldVs.Reset(); // optional: modelMotion projects on the CPU
-    ComPtr<ID3D11Device3> device3;
-    D3D11_FEATURE_DATA_D3D11_OPTIONS2 options{};
-    if (SUCCEEDED(s.device.As(&device3)) &&
-        SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS2, &options, sizeof(options))) &&
-        options.ConservativeRasterizationTier != D3D11_CONSERVATIVE_RASTERIZATION_NOT_SUPPORTED) {
-        CD3D11_RASTERIZER_DESC2 rim{CD3D11_DEFAULT{}};
-        rim.CullMode = D3D11_CULL_NONE;
-        rim.ConservativeRaster = D3D11_CONSERVATIVE_RASTERIZATION_MODE_ON;
-        device3->CreateRasterizerState2(&rim, &s.rimRaster); // optional
-    }
 }
 Guides::~Guides() = default;
 bool Guides::ready() const {
@@ -696,10 +683,6 @@ bool modelProjection(const float* origin, const double* cur, const double* prev,
 void Guides::projectModelsOnGpu(bool on) {
     impl->modelProjectOnGpu = on;
 }
-bool Guides::modelMotionRims(bool on) {
-    impl->modelRims = on;
-    return on && impl->rimRaster;
-}
 uint64_t Guides::modelAlphaAllocations() const {
     return impl->modelAlphaAllocationCount;
 }
@@ -851,15 +834,6 @@ bool Guides::modelMotion(std::span<const ModelMotionVertex> vertices, std::span<
     s.context->RSSetViewports(1, &vp);
     s.context->OMSetDepthStencilState(s.noDepth.Get(), 0);
     s.context->OMSetRenderTargets(1, s.modelRtv.GetAddressOf(), nullptr);
-    // The game's own vertices are rounded to 1/16 of a GS pixel, these are not: along silhouettes and between
-    // neighbouring triangles the game drew pixels whose centres these triangles just miss. The first pass covers every
-    // pixel a triangle touches; PSModel keeps only those that show the depth of the model there. The second gives all
-    // pixels whose centre is covered the motion they had without the first.
-    if (s.modelRims && s.rimRaster) {
-        s.context->RSSetState(s.rimRaster.Get());
-        s.context->Draw(UINT(vertices.size()), 0);
-        s.context->RSSetState(s.raster.Get());
-    }
     s.context->Draw(UINT(vertices.size()), 0);
     s.status = "guides ready; camera, tracked draw and native model motion";
     return true;
