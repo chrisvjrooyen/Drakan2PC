@@ -92,8 +92,18 @@ float4 sampleProjectedShadow(float2 uv, float2 duvdx, float2 duvdy)
     // A grazing receiver can compress many mask texels into one pixel. Integrate a bounded footprint so thin
     // silhouette details stay visible across subpixel changes in the receiver's projection.
     float2 radius = clamp(0.25 * (abs(duvdx) + abs(duvdy)), 1.0, 6.0);
-    return 0.25 * (projectedShadowTap(uv - radius) + projectedShadowTap(uv + radius) +
-                   projectedShadowTap(uv + float2(radius.x, -radius.y)) +
-                   projectedShadowTap(uv + float2(-radius.x, radius.y)));
+    // Most of a receiver lies outside the silhouette's view, where every tap is empty.
+    if (any(abs(uv - 0.5 * float2(cb_b.y, cb_b.z)) > 0.5 * float2(cb_b.y, cb_b.z) + radius + 0.5))
+        return 0;
+    // One evenly spaced tap per rendered mask pixel, up to 8 x 8. With gaps between the taps every edge of a mask
+    // rendered at a higher internal resolution shows once per tap, as a second shadow beside the first (issue #57).
+    uint width, height;
+    TexA.GetDimensions(width, height);
+    float2 taps = clamp(ceil(2.0 * radius * float2(width, height) * cb_src.zw - 0.01), 2.0, 8.0);
+    float4 sum = 0;
+    for (float y = 0.5; y < taps.y; y += 1.0)
+        for (float x = 0.5; x < taps.x; x += 1.0)
+            sum += projectedShadowTap(uv + radius * (2.0 * float2(x, y) / taps - 1.0));
+    return sum / (taps.x * taps.y);
 }
 )HLSL"

@@ -208,6 +208,11 @@ modern pass. DXR and WebGPU use a separate direct-caster mask. Native-owned mode
 reflectors, and contact-AO contributors. Models absent from the native silhouette can still cast ray shadows.
 Native projection continues if the modern pass fails.
 
+The projected silhouette is a 128 x 128 target rendered at the internal resolution. `sampleProjectedShadow` averages it
+over one texel to each side (more at grazing angles) with one tap per rendered pixel, at most 8 x 8. Fewer taps leave gaps
+and print each edge once per tap, which looks like a second shadow
+([issue57-doubled-shadows.md](../journal/2026-12-23/issue57-doubled-shadows.md)).
+
 In Rift Crystal's pillar chamber, the layer's directional light contributes fill and local point lights cast ray
 shadows. The ray lighting fades across the chamber entrances. See the
 [Rift Crystal comparison](../journal/2026-12-02/ootf-rift-crystal-shadows.md).

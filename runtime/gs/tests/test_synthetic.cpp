@@ -2742,6 +2742,87 @@ static void skyRampFilterTest(Config cfg) {
         }
 }
 
+// Issue #57: the game projects a character's 128 x 128 silhouette onto the ground. A silhouette rendered at a higher
+// internal resolution is sharp, so a filter with gaps between its samples prints every edge once per sample: a second
+// shadow beside the first. Across an edge the shade must be one ramp without a level stretch in it.
+static void projectedShadowTest(Config cfg) {
+    cfg.textureUpscale = 1;
+    for (const int scale : {1, 3, 5}) {
+        cfg.scale = scale;
+        auto gs = Renderer::create(cfg);
+        expectTrue(gs != nullptr, "projected shadow renderer");
+        if (!gs)
+            return;
+        SceneGuideCamera camera{};
+        camera.flags = SceneGuideCamera::Valid | SceneGuideCamera::World | SceneGuideCamera::HaveViewport |
+                       SceneGuideCamera::InfiniteFar;
+        camera.frameWidth = camera.frameHeight = 512;
+        camera.projectionScale[0] = camera.projectionScale[1] = 1;
+        camera.viewportScale[0] = camera.viewportScale[1] = 400.0f;
+        camera.viewportScale[2] = 268435456.0f;
+        camera.viewportOffset[0] = camera.viewportOffset[1] = 2048 + 256;
+        gs->noteSceneCamera(camera);
+        constexpr uint32_t maskPage = 300, texelPixels = 20; // native pixels of ground per silhouette texel
+        Gif g;
+        auto quad = [&](int left, int right, uint32_t grey, uint32_t alpha, bool shadow) {
+            const float q = 1.0f;
+            g.tag(4, true, true, mkPrim(4, 0, shadow, 0, shadow, 0), 0, 3, 0x512);
+            for (unsigned i = 0; i < 4; ++i) {
+                const float u = 64.0f + (i & 1 ? 8.0f : -8.0f), v = i & 2 ? 96.0f : 32.0f;
+                g.qw(fbits(u / 128.0f) | (static_cast<uint64_t>(fbits(v / 128.0f)) << 32), fbits(q));
+                g.qw(grey | (static_cast<uint64_t>(grey) << 32), grey | (static_cast<uint64_t>(alpha) << 32));
+                g.qw(xy(static_cast<float>(i & 1 ? right : left), i & 2 ? 512.0f : 0.0f), 1000);
+            }
+        };
+        // The silhouette: black with coverage in alpha over its left half.
+        g.ad({{FRAME_1, maskPage | (2ull << 16)},
+              {ZBUF_1, 140ull | (1ull << 32)},
+              {XYOFFSET_1, kOfs},
+              {SCISSOR_1, 127ull << 16 | (127ull << 48)},
+              {PRMODECONT, 1},
+              {COLCLAMP, 1},
+              {TEST_1, mkTest(0, 1, 0, 0, 0, 0, 0, 1)}});
+        quad(0, 128, 0, 0, false);
+        quad(0, 64, 0, 64, false);
+        // The ground, then the shadow pass with the game's state (gs_draw.inl, PF_PROJECTED_SHADOW).
+        g.ad({{FRAME_1, 8ull << 16},
+              {ZBUF_1, 140ull},
+              {SCISSOR_1, 511ull << 16 | (511ull << 48)},
+              {TEST_1, mkTest(0, 1, 0, 0, 0, 0, 1, 2)}});
+        quad(0, 512, 200, 128, false);
+        g.ad({{ZBUF_1, 140ull | (1ull << 32)},
+              {TEST_1, 0x5002d},
+              {ALPHA_1, 0x44},
+              {CLAMP_1, 5},
+              {TEX1_1, 1 << 5 | 1 << 6},
+              {TEX0_1, mkTex0(maskPage * 32, 2, 0, 7, 7, 1, 0, 0, 0, 0, 0, 0)}});
+        quad(256 - 8 * static_cast<int>(texelPixels), 256 + 8 * static_cast<int>(texelPixels), 128, 128, true);
+        gs->submitGifPacket(GifPath::Path3, g.d.data(), static_cast<uint32_t>(g.d.size()));
+        Image image;
+        if (!gs->captureFramebuffer(0, 8, 0, 512, 512, image)) {
+            expectTrue(false, "projected shadow readback");
+            continue;
+        }
+        const int texel = static_cast<int>(texelPixels) * scale;
+        const uint8_t* row = &image.rgba[static_cast<size_t>(256 * scale) * image.width * 4];
+        auto red = [&](int x) { return static_cast<int>(row[static_cast<size_t>(x) * 4]); };
+        const int dark = red(256 * scale - 4 * texel), light = red(256 * scale + 4 * texel);
+        int level = 0, run = 0, ramp = 0;
+        for (int x = 256 * scale - 4 * texel; x < 256 * scale + 4 * texel; ++x) {
+            const bool inside = red(x) > dark + 6 && red(x) < light - 6;
+            ramp += inside;
+            run = inside && red(x) == red(x - 1) ? run + 1 : 0;
+            level = std::max(level, run);
+        }
+        std::printf("projected shadow, scale %d: %d in shadow, %d lit, edge %.2f texels wide, longest level stretch "
+                    "%.2f texels\n",
+                    scale, dark, light, float(ramp) / texel, float(level) / texel);
+        expectTrue(light == 200 && dark > 90 && dark < 110, "the projected shadow keeps its strength");
+        expectTrue(float(ramp) / texel > 1.0f && float(ramp) / texel < 2.2f, "the projected shadow keeps a soft edge");
+        expectTrue(float(level) / texel < 0.2f, "a projected shadow has one edge, not one per filter sample");
+    }
+}
+
 // Replay a world-to-loading boundary before host menu state catches up.
 // Loading foreground keeps one centre canvas regardless of gameplay HUD size.
 static void loadingCanvasTest(Config cfg) {
@@ -3372,6 +3453,9 @@ int main(int argc, char** argv) {
         if (!std::strcmp(argv[i], "--sky-ramp-only")) {
             skyRampFilterTest(cfg);
             return g_fail ? 1 : 0;
+        } else if (!std::strcmp(argv[i], "--projected-shadow-only")) {
+            projectedShadowTest(cfg);
+            return g_fail ? 1 : 0;
         } else if (!std::strcmp(argv[i], "--ambient-occlusion-only")) {
             ambientOcclusionTest(cfg);
             ambientOcclusionGrazingTest(cfg);
@@ -3634,6 +3718,7 @@ int main(int argc, char** argv) {
     hudClusterTest(cfg);
     hudAtlasBilinearTest(cfg);
     skyRampFilterTest(cfg);
+    projectedShadowTest(cfg);
     loadingCanvasTest(cfg);
     ambientOcclusionTest(cfg);
     ambientOcclusionGrazingTest(cfg);
