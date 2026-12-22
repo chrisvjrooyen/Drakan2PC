@@ -516,8 +516,8 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
     if (caps.dlssNeural)
         b.toggle("video.dlss_neural", "DLSS 5 neural rendering",
                  "NVIDIA's neural model repaints light, skin and surface detail of the 3D scene before the HUD is "
-                 "drawn. It changes the look of the game and always lowers the frame rate. Needs a supported NVIDIA "
-                 "GPU.",
+                 "drawn. It changes the look of the game and always lowers the frame rate. The first time it is "
+                 "switched on the game stands still for a few seconds. Needs a supported NVIDIA GPU.",
                  false, true);
     if (caps.dlssNeural && !caps.dlssNeuralStatus.empty()) {
         SettingRow& r =
@@ -585,14 +585,13 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
         Builder::select(r);
     }
     if (caps.dlssNeural)
-        b.choice(
-             "video.dlss_neural_resolution", "Neural rendering resolution",
-             "The picture DLSS 5 works on. Output: the finished 3D picture (most detail, highest cost). Render: the "
-             "smaller picture before DLSS SR enlarges it (same as Output without a reduced SR mode). Half: at half "
-             "size, "
-             "and only its changes are added to the full picture (lowest cost).",
-             {{"output", "Output resolution"}, {"render", "Render resolution"}, {"half", "Half resolution"}}, false,
-             v.dlssNeural)
+        b.choice("video.dlss_neural_resolution", "Neural rendering resolution",
+                 "The picture DLSS 5 works on. Output: the finished 3D picture (highest cost), recommended at "
+                 "1080p. Half: at half size, and only its changes are added to the full picture (lowest cost), "
+                 "recommended at 4K. Render: the smaller picture before DLSS SR enlarges it (same as Output without "
+                 "a reduced SR mode).",
+                 {{"output", "Output resolution"}, {"render", "Render resolution"}, {"half", "Half resolution"}}, false,
+                 v.dlssNeural)
             .needs = "Needs DLSS 5 neural rendering.";
     if (caps.dlssNeural) {
         b.choice("video.dlss_neural_style", "Neural rendering style",
