@@ -514,11 +514,12 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
     b.sec = &pg.sections.back();
     // Neural rendering rows only appear when the player has added NVIDIA's runtime (and on an NVIDIA GPU).
     if (caps.dlssNeural)
-        b.toggle("video.dlss_neural", "DLSS 5 neural rendering",
-                 "NVIDIA's neural model repaints light, skin and surface detail of the 3D scene before the HUD is "
-                 "drawn. It changes the look of the game and always lowers the frame rate. Each time it is "
-                 "switched on the game stands still for a few seconds. Needs a supported NVIDIA GPU.",
-                 false, true);
+        b.toggle(
+            "video.dlss_neural", "DLSS 5 neural rendering",
+            "NVIDIA's neural model repaints light, skin and surface detail of the 3D scene before the HUD is "
+            "drawn. It changes the look of the game and always lowers the frame rate. The first time in "
+            "a session it is switched on, the game stands still for a second or two. Needs a supported NVIDIA GPU.",
+            false, true);
     if (caps.dlssNeural && !caps.dlssNeuralStatus.empty()) {
         SettingRow& r =
             b.row("video.dlss_neural_status", SettingKind::Info, "Runtime status", caps.dlssNeuralStatus, false, true);

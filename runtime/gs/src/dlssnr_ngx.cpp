@@ -280,6 +280,24 @@ struct Session::Impl {
         params = nullptr;
     }
 
+    bool rest() {
+        if (broken || !waitIdle() || FAILED(device->GetDeviceRemovedReason()))
+            return false;
+        const auto start = Clock::now();
+        const bool had = feature != nullptr;
+        releaseFeature();
+        interop.reset();
+        extents = {};
+        for (Slot& slot : slots)
+            slot.timed = false;
+        timing = {};
+        clearTiming();
+        if (had)
+            std::fprintf(stderr, "[dlss-nr] off: feature released in %.0f ms, NGX stays ready\n",
+                         millisecondsSince(start));
+        return true;
+    }
+
     uint64_t videoMemory() const {
         DXGI_QUERY_VIDEO_MEMORY_INFO info{};
         if (adapter)
@@ -625,8 +643,9 @@ std::unique_ptr<Session> Session::open(ID3D11Device* device, const std::wstring&
         status = std::string("DLSS 5: ") + e.what();
         return nullptr;
     }
-    status = "DLSS 5 " + text(file.version) + " ready";
-    return std::unique_ptr<Session>(new Session(std::move(s)));
+    auto session = std::unique_ptr<Session>(new Session(std::move(s)));
+    status = session->ready();
+    return session;
 }
 
 bool Session::evaluate(const Frame& frame, const Tuning& tuning, std::string& status) {
@@ -644,6 +663,12 @@ bool Session::evaluate(const Frame& frame, const Tuning& tuning, std::string& st
 }
 bool Session::lost() const {
     return impl->broken;
+}
+bool Session::rest() {
+    return impl->rest();
+}
+std::string Session::ready() const {
+    return "DLSS 5 " + text(impl->version) + " ready";
 }
 const Timing& Session::timing() const {
     return impl->timing;

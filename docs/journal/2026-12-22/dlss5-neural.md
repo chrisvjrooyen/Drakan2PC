@@ -150,8 +150,12 @@ before and after (2 or 3 pairs per row). No other game and no compiler was runni
   450 MB at 1706x1706. The compose pass adds about 105 MB at output size and 2560x2560 (two pictures of 8 bytes per pixel,
   calculated).
 - **Switching on** stops the game for 0.8 to 4.2 s, every time and not only the first time in a session, because switching
-  off unloads the runtime and gives its memory back (three times in one session: 1.9, 1.7 and 1.7 s). A change of size
-  takes 0.1 to 0.2 s.
+  off shuts NGX down (three times in one session: 1.9, 1.7 and 1.7 s). A change of size takes 0.1 to 0.25 s.
+- **What takes the time** (standalone probe, seven starts): starting NGX, 1.0 to 2.0 s. The Direct3D 12 device takes 0.03 s
+  and the capability question nothing. NGX kept running without a feature holds 4 MB of video memory and 34 MB of memory,
+  25 to 164 MB of memory once a feature was made and released. A kept feature holds 693 MB of video memory at 2560x2560 and
+  340 MB at 1280x1280. Making the feature took 0.4 to 3.3 s in the probe but 0.09 to 0.25 s
+  in the game (118 times, median 0.14 s); why is not known.
 
 **Other scenes and preset A**, 4K window, world 2560x2560, build d4dd7b5d, same method:
 

@@ -21,6 +21,12 @@ bool Session::evaluate(const Frame&, const Tuning&, std::string&) {
 bool Session::lost() const {
     return true;
 }
+bool Session::rest() {
+    return false;
+}
+std::string Session::ready() const {
+    return {};
+}
 const Timing& Session::timing() const {
     return impl->timing;
 }

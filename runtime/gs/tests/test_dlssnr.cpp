@@ -6,7 +6,7 @@
 
 #include <DirectXPackedVector.h>
 #include <d3d11.h>
-#include <dxgi.h>
+#include <dxgi1_4.h>
 #include <windows.h>
 #include <wrl/client.h>
 
@@ -201,7 +201,32 @@ int main() {
     assert(!session->evaluate(bad, tuning, status) && !status.empty() && !session->lost());
     assert(session->evaluate(other, tuning, status));
 
-    // Off and on again, with the upscaler still working in between.
+    // Off and on again as in the game: the feature and its memory go, NGX stays. No growth over ten times.
+    ComPtr<IDXGIAdapter3> memory;
+    assert(SUCCEEDED(adapter.As(&memory)));
+    const auto used = [&] {
+        ctx->Flush();
+        DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+        memory->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info);
+        return double(info.CurrentUsage) / 1048576.0;
+    };
+    double restedFirst = 0, restedLast = 0, on = 0;
+    for (int i = 0; i < 10; ++i) {
+        assert(session->evaluate(other, tuning, status) && session->timing().evaluations > 0);
+        on = used();
+        assert(session->rest() && !session->lost() && session->timing().evaluations == 0);
+        assert(session->rest()); // off twice: nothing left to release
+        restedLast = used();
+        if (i == 0)
+            restedFirst = restedLast;
+        assert(restedLast < on - 100.0); // the model alone holds more than that
+    }
+    std::printf("ten times off and on: %.0f MB on, %.0f MB off at first, %.0f MB off at last\n", on, restedFirst,
+                restedLast);
+    assert(restedLast < restedFirst + 16.0);
+    assert(session->ready().find("ready") != std::string::npos);
+
+    // Closed and opened again, with the upscaler still working in between.
     session.reset();
     if (upscaler) {
         const Scene in = scene(854, 854, 854, 854), out = scene(1280, 1280, 16, 16);
