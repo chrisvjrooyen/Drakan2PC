@@ -170,7 +170,12 @@ on a PC that is not loaded. The older on/off table above (exe 76aeb7ea, quiet PC
 
 ### Repeat
 
-Not measured yet.
+Not measured. It is prepared for integration 5ecf47c1, where the parallel packing is off by default
+(`GSR_RAY_PARALLEL_PACK=1` turns it on): off, quality and performance in 5 s steps, 12 rounds with the defaults, 10 with
+the packing, 6 profiled, then stacks of the GS worker. The turn gives the machine back when more than 4 cores are busy
+before it starts, and only rounds with less than 4 cores of other load count. That limit was set after the first turn. At
+three checks of 20 s on the morning of 23 December the median was 15.8 to 16.0 busy cores, test runs of this project
+included, so the repeat did not start.
 
 ### What runs before the hand-over of the ray pass
 
