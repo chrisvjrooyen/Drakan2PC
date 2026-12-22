@@ -565,6 +565,7 @@ struct D3D11Backend::Impl {
     void updateFrameGen();
     bool startFrameGen(framegen::Generator which);
     void stopFrameGen();
+    void finishRayPass(); // before the window's swap chain or an image shared with Direct3D 12 goes
     bool resizeFrameGen(uint32_t w, uint32_t h); // false: the Direct3D 11 swap chain is in use
     void captureFrameGenWorld(RT& rt, const nr::guides::Textures& guides, const nr::guides::FrameConstants& constants);
     int presentFrameGen();
@@ -889,6 +890,8 @@ struct D3D11Backend::Impl {
     // ~D3D11Backend joins the prewarm threads before it releases NGX and the pools; an Impl destroyed on its own (the
     // renderer tests) still has to, or the joinable prewarmThread calls std::terminate. Joining twice is harmless.
     ~Impl() {
+        if (frameGen)
+            finishRayPass();
         frameGen.reset(); // stops its present thread before anything it draws from is released
         joinPrewarm();
         closeSwapWait();
