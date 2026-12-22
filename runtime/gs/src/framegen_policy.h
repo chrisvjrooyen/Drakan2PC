@@ -273,6 +273,27 @@ private:
     std::array<uint64_t, N> until_{};
 };
 
+// ---- pacing -----------------------------------------------------------------------------------------------------
+
+// FSR's swap chain shows an image when the average time between images has passed, less a safety margin. A game that
+// gets faster is held at the old rate by this and comes free only by the margin (AMD: "stuck" at the low rate; with
+// their 0.1 ms the game needed many seconds). So the margin grows while finished frames of the game wait for the
+// presenter, and goes back to AMD's own, which is the more even one, when they do not.
+class PacingMargin {
+public:
+    static constexpr float kNormalMs = 0.1f, kStepMs = 0.25f, kShare = 0.25f; // of the time between two shown images
+    // `held`: this frame was finished, the GPU's part too, and had to wait for the image before it.
+    float frame(bool held, float shownMs) {
+        held_ += ((held ? 1.0f : 0.0f) - held_) * 0.2f; // about the last five frames
+        const float much = std::clamp((held_ - 0.5f) * 2, 0.0f, 1.0f);
+        const float steps = float(int(much * kShare * std::clamp(shownMs, 0.0f, 50.0f) / kStepMs + 0.5f));
+        return kNormalMs + steps * kStepMs;
+    }
+
+private:
+    float held_ = 0;
+};
+
 // ---- frame numbers ----------------------------------------------------------------------------------------------
 
 // The number a presented image carries through Streamline. In the game's normal mode every image comes from a flip

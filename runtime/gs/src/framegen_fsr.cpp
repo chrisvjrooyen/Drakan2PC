@@ -97,6 +97,7 @@ public:
 
     void begin(const GeneratorFrame& frame) override {
         ++m_frame;
+        pace(frame);
         m_ready = false;
         if (frame.generate && !m_context && !createContext(frame))
             return;
@@ -209,6 +210,31 @@ private:
         return true;
     }
 
+    void pace(const GeneratorFrame& frame) {
+        static const char* const test = std::getenv("GSR_FRAMEGEN_FSR_PACING"); // margin,variance,hybrid,wait
+        FfxApiSwapchainFramePacingTuning tuning{};
+        tuning.varianceFactor = 0.1f;
+        tuning.hybridSpinTime = 2;
+        tuning.safetyMarginInMs = m_pacing.frame(frame.held, frame.frameMs / 2);
+        if (test) {
+            int hybrid = 0, wait = 0;
+            float margin = -1;
+            std::sscanf(test, "%f,%f,%d,%d", &margin, &tuning.varianceFactor, &hybrid, &wait);
+            if (margin >= 0)
+                tuning.safetyMarginInMs = margin;
+            tuning.allowHybridSpin = hybrid != 0;
+            tuning.allowWaitForSingleObjectOnFence = wait != 0;
+        }
+        if (tuning.safetyMarginInMs == m_margin)
+            return;
+        ffxConfigureDescFrameGenerationSwapChainKeyValueDX12 config{};
+        config.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_KEYVALUE_DX12;
+        config.key = FFX_API_CONFIGURE_FG_SWAPCHAIN_KEY_FRAMEPACINGTUNING;
+        config.ptr = &tuning;
+        if (m_api.configure(&m_chainContext, &config.header) == FFX_API_RETURN_OK)
+            m_margin = tuning.safetyMarginInMs;
+    }
+
     // Null: generation off.
     bool configure(const GeneratorFrame* frame) {
         if (!frame && !m_enabled)
@@ -251,6 +277,8 @@ private:
         m_context = m_chainContext = nullptr;
         m_chain = nullptr;
         m_enabled = false;
+        m_margin = -1;
+        m_pacing = {};
     }
 
     const fsr::Api& m_api;
@@ -260,6 +288,8 @@ private:
     ffxContext m_chainContext = nullptr, m_context = nullptr;
     IDXGISwapChain3* m_chain = nullptr; // the presenter's
     uint64_t m_frame = 0;
+    PacingMargin m_pacing;
+    float m_margin = -1; // the one the swap chain has, -1 = not set yet
     uint32_t m_generated = 0, m_refused = 0;
     bool m_enabled = false, m_ready = false, m_reset = false, m_messages = false;
     mutable std::mutex m_textMutex;

@@ -35,6 +35,7 @@ struct GeneratorFrame {
     float motionScale[2]{};            // motion * scale = share of the view
     nr::guides::FrameConstants camera;
     float frameMs = 16.6f; // time since the image before it
+    bool held = false;     // it was finished and waited for the image before it: only the presenter is slow
 };
 
 struct PresentResult {

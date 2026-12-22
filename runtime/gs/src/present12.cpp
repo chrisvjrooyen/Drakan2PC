@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <utility>
 
 using Microsoft::WRL::ComPtr;
 
@@ -231,9 +232,11 @@ ID3D11RenderTargetView* Presenter12::windowImage() {
     return m_windowIndex == WindowRing::kNone ? nullptr : m_windows[m_windowIndex].image.target.Get();
 }
 
-HANDLE Presenter12::waitHandle() const {
+HANDLE Presenter12::waitHandle() {
     if (m_windowIndex != WindowRing::kNone || m_windowRing.acquire(m_done12->GetCompletedValue()) != WindowRing::kNone)
         return nullptr;
+    if (m_ready12->GetCompletedValue() >= m_value) // everything drawn so far is finished: the wait is not the GPU's
+        m_held = true;
     HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (event && FAILED(m_done12->SetEventOnCompletion(m_windowRing.nextFree(), event))) {
         CloseHandle(event);
@@ -269,6 +272,7 @@ bool Presenter12::present(GeneratorFrame frame, uint64_t worldEpoch, bool vsync)
             break;
         }
     }
+    frame.held = std::exchange(m_held, false);
     job.frame = frame;
     m_windowRing.handOver(job.window, job.done);
     m_windowIndex = WindowRing::kNone;
@@ -316,18 +320,22 @@ bool Presenter12::resize(Size size, std::string& status) {
 void Presenter12::presentLoop() {
     nameCurrentThread(L"GSR present 12");
     std::unique_lock lock(m_mutex);
+    bool behind = false; // the next image came before the last one was shown
     for (;;) {
         m_wake.wait(lock, [&] { return m_stop || !m_jobs.empty(); });
         if (m_jobs.empty())
             return;
-        const Job job = m_jobs.front();
+        Job job = m_jobs.front();
         m_jobs.pop_front();
+        if (behind && m_ready12->GetCompletedValue() >= job.ready)
+            job.frame.held = true;
         m_busy = true;
         lock.unlock();
         run(job);
         lock.lock();
         m_busy = false;
-        if (m_jobs.empty())
+        behind = !m_jobs.empty();
+        if (!behind)
             m_idle.notify_all();
     }
 }
