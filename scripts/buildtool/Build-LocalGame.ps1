@@ -747,11 +747,13 @@ if (-not $NoDist) {
     $neuralDest = Join-Path $DistDirectory 'nr'
     $neuralCopy = $windowsHost -and $dlssBuild -eq 'ON' -and (Test-Path -LiteralPath $neuralRuntime -PathType Leaf) -and
         -not (Test-BuildFileInPlace $neuralRuntime (Join-Path $neuralDest 'nvngx_dlssnr.dll'))
-    # Nothing is deleted before every file that goes or is replaced is known to be free.
+    # Nothing is deleted before every file that goes or is replaced is known to be free or can be set aside.
     $replace = @('previews/*.png','previews/chars/*','mods/drakan-character-motion.zip','subtitles/*.srt')
     if ($ModDirectory) { $replace += 'mods/*.zip' }
+    if ($OotfSaveMigrations) { $replace += 'save-migrations/*' }
     if ($neuralCopy) { $replace += 'nr/nvngx_dlssnr.dll' }
     Assert-BuildPlayFolderFree $DistDirectory $keep $replace
+    foreach ($line in Set-BuildOpenFilesAside $DistDirectory $replace) { Write-Detail "In use by a running game, set aside: $line" }
     New-Item -ItemType Directory -Force -Path $DistDirectory | Out-Null
     foreach ($item in Get-ChildItem -LiteralPath $DistDirectory -Force) {
         $name = $item.Name
@@ -761,16 +763,13 @@ if (-not $NoDist) {
         try {
             Remove-Item -LiteralPath $resolvedItem -Recurse -Force -ErrorAction Stop
         } catch {
-            # The files were free just now, so this is a game started since. It keeps its exe and DLLs open: Windows
-            # refuses to delete them but allows a rename, so the running game keeps its copy and the new build goes in
-            # beside it. A leftover from an earlier build that is still in use simply stays until a later build.
+            # A game running from the play folder keeps its exe and DLLs open: Windows refuses to delete them but
+            # allows a rename, so the running game keeps its copy and the new build goes in beside it. A leftover
+            # from an earlier build that is still in use simply stays until a later build.
             if ($item.PSIsContainer) { throw }
             if ($name -like '*.in-use-*') { continue }
-            $n = 1
-            while (Test-Path -LiteralPath "$resolvedItem.in-use-$n") { $n++ }
             try {
-                Rename-Item -LiteralPath $resolvedItem -NewName "$name.in-use-$n" -ErrorAction Stop
-                Write-Detail "In use by a running game, set aside: $name -> $name.in-use-$n"
+                Write-Detail "In use by a running game, set aside: $name -> $(Move-BuildFileAside $resolvedItem)"
             } catch {
                 # The running game's own log (and session file) is open for writing without rename sharing. The build
                 # ships neither, so it stays where it is.
