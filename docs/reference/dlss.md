@@ -104,7 +104,8 @@ Measurements and pictures: [fsr-upscaling.md](../journal/2026-12-22/fsr-upscalin
   between the frames of the game. They raise smoothness, not the speed of the game, and input is not faster.
 - AMD FSR makes one image per frame (2x) on any Direct3D 12 GPU through AMD's signed DLLs; AMD's loader picks the
   version, 3.1.6 on the RTX 5080. NVIDIA DLSS frame generation is built in but not offered (`kDlssUse`,
-  `framegen_policy.h`): it was never confirmed that its images reach the screen. `GSR_FRAMEGEN_DLSS=1` allows it.
+  `framegen_policy.h`): its images reach the screen with VSync, seen in
+  one short run, and are not confirmed without it. `GSR_FRAMEGEN_DLSS=1` allows it.
 - Both need a Direct3D 12 swap chain. `present12.*` makes one only while a generator runs and presents from its own
   thread; the Direct3D 11 swap chain comes back when it stops. A window can have one of them at a time, and every
   queued ray pass must be submitted before the change (`finishRayPass`), or the driver can block for good.
