@@ -1282,8 +1282,10 @@ class PolicyTests(unittest.TestCase):
             "-HdTextures auto",
             "-OotfSource none",
             "-EnableDlss",
+            "-EnableFsr",
             "HdPage.Values[0]",
             "DlssPage.Values[0]",
+            "FsrPage.Values[0]",
         ):
             self.assertIn(needle, text)
 
@@ -1292,12 +1294,13 @@ class PolicyTests(unittest.TestCase):
         order = [
             "CreateInputOptionPage(OotfPage.ID",
             "CreateInputOptionPage(DlssPage.ID",
+            "CreateInputOptionPage(FsrPage.ID",
             "CreateInputOptionPage(HdPage.ID",
             "CreateInputOptionPage(DefaultsPage.ID",
             "CreateInputQueryPage(OptionsPage.ID",
         ]
         positions = [text.index(item) for item in order]
-        self.assertEqual(positions, sorted(positions), "Order of the Flame, DLSS, HD textures, other options, CPU")
+        self.assertEqual(positions, sorted(positions), "Order of the Flame, DLSS, FSR, HD textures, other options, CPU")
         dlss = text[text.index("DlssPage := ") : text.index("HdPage := ")]
         hd = text[text.index("HdPage := ") : text.index("OptionsPage := ")]
         other = text[text.index("OptionsPage := ") : text.index("CpuPage := ")]
@@ -1308,6 +1311,7 @@ class PolicyTests(unittest.TestCase):
         self.assertNotIn("HdDescription", other)
         messages = ENGLISH_SETUP.read_text(encoding="utf-8")
         self.assertRegex(messages, r"DlssOption=.*NVIDIA RTX SDKs License")
+        self.assertRegex(messages, r"FsrOption=.*I accept AMD's license")
         self.assertRegex(messages, r"HdDescription=.*Real-ESRGAN")
         self.assertEqual(
             re.findall(r"OptionsPage.Add\(CustomMessage\('([^']+)'\)\)", other),
