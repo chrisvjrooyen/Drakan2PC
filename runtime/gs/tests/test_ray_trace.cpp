@@ -305,9 +305,27 @@ int main(int argc, char** argv) {
         check(device->readTexture(*pass.output(), 0, 0, 0, W, H, out) && out.size() == W * H * 4,
               "display-lighting ratio readback");
         if (out.size() == W * H * 4) {
-            const float expected = 128.0f * .3f / (.3f + .5f / std::sqrt(1.25f));
+            // The blocked direct light keeps .35 of its smoothed share as indirect fill (rasterLandShadowRatio).
+            const float ratio = .3f / (.3f + .5f / std::sqrt(1.25f)), blocked = 1 - ratio;
+            const float expected = 128.0f * (ratio + .35f * blocked * blocked * (3 - 2 * blocked));
             check(std::abs(float(out[(34 * W + 32) * 4]) - expected) < 5,
                   "native display-lighting ratio is not gamma weakened");
+            // The raster's distance fog hides shadows with the surface (shadowRaster). The receiver is 1280 units deep.
+            const float plain = out[(34 * W + 32) * 4];
+            auto fogged = [&](float start, float inverseLength) {
+                auto options = so;
+                options.fog = {{.75f, .75f, .75f}, start, inverseLength};
+                check(pass.render(f, distant, {}, &lighting, options) &&
+                          device->readTexture(*pass.output(), 0, 0, 0, W, H, out),
+                      "fogged shadow pass runs");
+                return float(out[(34 * W + 32) * 4]);
+            };
+            const float before = fogged(1400, .01f), half = fogged(780, .001f), full = fogged(200, .01f);
+            std::fprintf(stderr, "shadow in fog: none %g, before it %g, half %g, full %g\n", plain, before, half, full);
+            const float haze = 255.0f * .75f * .5f;
+            check(before == plain, "a shadow in front of the fog is unchanged");
+            check(std::abs(half - ((128.0f - haze) * plain / 128.0f + haze)) < 3, "fog hides its share of a shadow");
+            check(std::abs(full - 128.0f) <= 1, "no shadow where only fog is left");
         }
         // Sun occluders fade out by 16 m (8000 units) along the shadow ray: a huge cliff about 11000 units away does
         // not put the open ground into shadow (GitHub issue 1), matching the scene without it.
@@ -499,6 +517,14 @@ int main(int argc, char** argv) {
         const auto bounced = sample();
         check(channel(bounced, 0) > channel(off, 0) + 12 && channel(bounced, 0) > channel(bounced, 1) + 12,
               "one diffuse bounce carries red from geometry absent from raster pixels");
+        // Bounced light fades with the surface in the raster's distance fog, as shadows do (issue #8).
+        transport.fog = {{.75f, .75f, .75f}, 100000, .01f};
+        check(sample() == bounced, "bounced light in front of the fog is unchanged");
+        transport.fog = {{.75f, .75f, .75f}, 0, 1};
+        const auto hidden = sample();
+        std::fprintf(stderr, "bounced light: clear %g, only fog left %g\n", channel(bounced, 0), channel(hidden, 0));
+        check(std::abs(channel(hidden, 0) - channel(off, 0)) <= 1, "no bounced light where only fog is left");
+        transport.fog = {};
         {
             // The game's budget (issue 1): one transport pixel per 4 render pixels, two bounce rays.
             f.transportScale = 4;

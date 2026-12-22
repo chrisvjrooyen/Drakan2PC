@@ -213,7 +213,8 @@ struct RT {
     surface::SurfaceList surface;       // this world's reconstructed surface triangles (written by surfaceBuilder)
     uint64_t surfaceSubmittedEpoch = 0; // GS worker side: last epoch a surface job was submitted for
     uint64_t worldPhaseSeen = 0;
-    uint64_t worldEpoch = 0; // world ownership also exists with SR/NR disabled
+    uint64_t worldEpoch = 0;  // world ownership also exists with SR/NR disabled
+    uint64_t worldFogcol = 0; // GS FOGCOL of the world's latest fogged draw
     SceneGuideCamera neuralCamera;
     uint32_t neuralDepth = 0;
     float neuralZmax = 4294967295.0f;

@@ -1273,6 +1273,22 @@ int main(int argc, char** argv) {
         const float displayed = std::ldexp(float((bits & 1023) + ((bits & 0x7c00) ? 1024 : 0)),
                                            int((bits >> 10) & 31) - ((bits & 0x7c00) ? 25 : 24));
         assert(std::abs(displayed - .10272f) < .001f);
+        // The raster already mixed distance fog into the colour. A shadow darkens the surface's share alone, so it
+        // fades with the surface and is gone where only fog is left (dark patches on far mountains, issue #8).
+        auto fogged = [&](float start, float inverseLength) {
+            auto options = shadows;
+            options.fog = {{.3f, .3f, .3f}, start, inverseLength};
+            assert(water.render(color.Get(), depth.Get(), output.Get(), c, triangles, 1, false, {}, &models, options));
+            const auto bits = read()[((h / 2) * w + w / 2) * 4];
+            return std::ldexp(float((bits & 1023) + ((bits & 0x7c00) ? 1024 : 0)),
+                              int((bits >> 10) & 31) - ((bits & 0x7c00) ? 25 : 24));
+        };
+        const float beforeFog = fogged(400, .01f), halfFog = fogged(220, .005f), fullFog = fogged(100, .01f);
+        std::cout << "Blocked sun in fog: before it " << beforeFog << ", half " << halfFog << ", full " << fullFog
+                  << "\n";
+        assert(std::abs(beforeFog - displayed) < .0005f);
+        assert(std::abs(halfFog - (.05f * displayed / .2f + .15f)) < .001f);
+        assert(std::abs(fullFog - .2f) < .001f);
         // Sun occluders fade out from 8 m to 16 m (4000-8000 units): the native lighting the levels were authored
         // with ignores occlusion, so far cliffs must not put a lit valley floor into full shadow (GitHub issue 1).
         auto sunBlockerAt = [&](float z) {
@@ -1903,8 +1919,10 @@ int main(int argc, char** argv) {
         quad({-1000, -1000, -320}, {1000, -1000, -320}, {1000, 1000, -320}, {-1000, 1000, -320}, {.5f, .5f, .5f},
              false);
         quad({-10000, -10000, 400}, {10000, -10000, 400}, {10000, 10000, 400}, {-10000, 10000, 400}, {1, 0, 0}, false);
+        gsr::surface::RayFog fog;
         auto transport = [&](bool gi, bool reflections) {
             gsr::surface::RayOptions options{false, false};
+            options.fog = fog;
             options.globalIllumination = gi;
             options.materialReflections = reflections;
             assert(water.render(color.Get(), depth.Get(), output.Get(), c, triangles, 1, false, {}, &models, options));
@@ -1924,6 +1942,18 @@ int main(int argc, char** argv) {
         };
         const auto bounced = transport(true, false);
         assert(energy(bounced, 0) > .3f && std::abs(energy(bounced, 1) - .2f) < .001f);
+        // Bounced light fades with the surface in the raster's distance fog, as shadows do (issue #8).
+        fog = {{.3f, .3f, .3f}, 400, .01f};
+        assert(transport(true, false) == bounced);
+        fog = {{.3f, .3f, .3f}, 220, .005f};
+        const float hazy = energy(transport(true, false), 0);
+        assert(hazy > .2f + .01f && hazy < energy(bounced, 0) - .01f);
+        fog = {{.3f, .3f, .3f}, 100, .01f};
+        const float hidden = energy(transport(true, false), 0);
+        assert(std::abs(hidden - .2f) < .001f);
+        fog = {};
+        std::cout << "Bounced light in fog: before it " << energy(bounced, 0) << ", half " << hazy << ", full "
+                  << hidden << "\n";
         // Half-resolution denoising must stop at a depth edge. The right half's raster depth has no matching
         // resident surface, so neither a neighbouring red GI sample nor a terrain fallback may colour it.
         std::vector<float> edgeDepth(w * h, .1f);

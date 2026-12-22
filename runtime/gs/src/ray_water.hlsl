@@ -8,6 +8,7 @@ cbuffer Frame : register(b0) {
     uint4 SceneInfo; // material texel offset, texture count, texture size
     float4 Ambient,LightVector[4],LightColor[4];
     uint4 Effects; // water, shadows, native light count
+    float4 FogColour,FogRange; // the raster's distance fog: display colour; view depth where it starts, 1 / length
 };
 // The 8x8 pixel groups of the composition that can show water (ray_water_tiles.h): TileInfo x = 0 no map, 1 this
 // dispatch only composes its own kind of group, 2 map check (GSR_WATER_COVERAGE_DEBUG=8); y = groups per row.
@@ -690,6 +691,15 @@ uint2 halfGuidePixel(uint2 q) {
     return min(q*2+1,uint2(SizeTime.xy)-1);
 }
 
+// The raster has already mixed distance fog into its colour: pixel = surface * visible + fog * (1 - visible), in display
+// space. Shadows and bounced light change the surface's share alone; over the whole pixel they stood on mountains the
+// fog hides.
+float fogVisibility(float viewDepth) {return saturate(1-(viewDepth-FogRange.x)*FogRange.y);}
+float3 shadowRaster(float3 original,float3 ratio,float visible) {
+    float3 haze=min(FogColour.rgb*(1-visible),original);
+    return toDisplay(toLinear(original)*ratio)+haze*(1-toDisplay(ratio));
+}
+
 // Trace incoming transport and land shadows once per 2x2 block. Both keep native colour out of the filtered result.
 [numthreads(8,8,1)]
 void transportMain(uint3 id : SV_DispatchThreadID) {
@@ -817,7 +827,7 @@ void main(uint3 id : SV_DispatchThreadID,uint3 local : SV_GroupThreadID,uint lan
     float4 view=mul(float4(ndc,1,1),InverseProjection);
     if(!all(isfinite(view)) || abs(view.w)<1e-12){Output[id.xy]=original;return;}
 #ifdef RAY_DRY_COMPOSE
-    const bool haveWater=false;
+    const bool haveWater=false;const float waterDepth=0;
 #else
     float3 v=view.xyz/view.w;
     float3 direction=normalize(v.x*CameraRight.xyz+v.y*CameraUp.xyz-v.z*CameraForward.xyz);
@@ -860,6 +870,8 @@ void main(uint3 id : SV_DispatchThreadID,uint3 local : SV_GroupThreadID,uint lan
     if(SceneInfo.w==5){float3 v=haveReceiver?hitColor(receiver,receiverHit.primitive,receiverHit.bary,receiverNormal,
         receiverShading,pixelNoise(id.xy,0),true,receiverSelf):0;Output[id.xy]=float4(toDisplay(v),original.a);return;}
     float4 composed=original;float3 albedo=toLinear(original.rgb);
+    float4 receiverView=mul(float4(ndc,haveWater?waterDepth:sceneDepth,1),InverseProjection);
+    const float unfogged=sceneDepth>0?fogVisibility(-receiverView.z/receiverView.w):1;
     if(Effects.y && sceneDepth>0){
         if(Effects.w&128)receiverShadow=0;
 #ifndef RAY_DRY_COMPOSE
@@ -870,13 +882,14 @@ void main(uint3 id : SV_DispatchThreadID,uint3 local : SV_GroupThreadID,uint lan
             if(Effects.w&128){Output[id.xy]=float4(receiverConfidence.xxx,original.a);return;}
             receiverShadow=landShadow(receiver,receiverNormal,receiverShading,receiverConfidence,receiverSelf,id.xy);
         }
-        composed=(Effects.w&128)?float4(receiverShadow,original.a):float4(toDisplay(albedo*receiverShadow),original.a);
+        composed=(Effects.w&128)?float4(receiverShadow,original.a)
+                                :float4(shadowRaster(original.rgb,receiverShadow,unfogged),original.a);
     }
     // These opaque material effects are independent of water and direct-shadow switches. Diagnostic modes
     // remain isolated so AO/direct/receiver views continue to measure only their named effect.
     if(transportActive && haveReceiver && receiverHit.direct){
         uint materialKey=transportMaterialKey(receiverHit.primitive);
-        float4 incoming=filteredTransport(id.xy,local.xy,rasterReceiver,albedo,receiverNormal,materialKey)*receiverConfidence;
+        float4 incoming=filteredTransport(id.xy,local.xy,rasterReceiver,albedo,receiverNormal,materialKey)*(receiverConfidence*unfogged);
         // Preserve the half-float round trip between direct light and transport in the RGBA16F target.
         float3 base=f16tof32(f32tof16(composed.rgb));
         float3 after=toLinear(base)*(1-saturate(incoming.a))+incoming.rgb;
