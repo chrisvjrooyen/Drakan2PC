@@ -6,6 +6,9 @@
 //   gsr_test_fsr_upscaler dump <folder>        the last picture of each run as PPM
 //   gsr_test_fsr_upscaler step close|switch|lost-after|lost-before|lost-pipeline|lost-during [us]
 //                                              one life-cycle check alone, for a debugger
+//   gsr_test_fsr_upscaler replay <in> <W> <H> <out> [first]
+//       the upscalers on recorded game frames (GSR_TEMPORAL_DUMP_DIR and _EPOCHS, plus that run's DRAKAN_DLSS_LOG
+//       output as <in>/log.txt): the same inputs for each one, pictures from frame `first` on as PPM
 #include "fsr_upscaler.h"
 #include "sr_combined.h"
 
@@ -20,6 +23,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -286,6 +292,8 @@ int timeRun(Gpu& gpu, uint32_t w, uint32_t h, uint32_t W, uint32_t H, uint32_t f
             gpu.ctx->End(t.end.Get());
             gpu.ctx->End(t.disjoint.Get());
             gpu.ctx->Flush();
+            for (const auto next = start + std::chrono::milliseconds(4); Clock::now() < next;)
+                std::this_thread::yield(); // about 250 fps: the GPU idles between frames, as in the game
         }
         auto at = [](std::vector<double>& v, double q) {
             std::sort(v.begin(), v.end());
@@ -439,6 +447,124 @@ void losePipeline(Gpu& gpu) {
     require(pipeline.configure(config) && frame(), "setting the mode again must start FSR");
 }
 
+struct Frame {
+    std::string prefix;
+    float jx = 0, jy = 0;
+    bool reset = false;
+};
+struct Raw {
+    uint32_t w = 0, h = 0, format = 0, bytes = 0;
+    std::vector<uint8_t> data;
+};
+bool readRaw(const std::string& path, Raw& raw) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f)
+        return false;
+    uint32_t header[4];
+    bool ok = std::fread(header, sizeof header, 1, f) == 1;
+    if (ok) {
+        raw = {header[0], header[1], header[2], header[3], {}};
+        raw.data.resize(size_t{raw.w} * raw.h * raw.bytes);
+        ok = std::fread(raw.data.data(), 1, raw.data.size(), f) == raw.data.size();
+    }
+    std::fclose(f);
+    return ok;
+}
+
+// The recorded frames in order: file prefix, jitter and reset from the log.
+std::vector<Frame> recordedFrames(const std::string& folder) {
+    std::map<unsigned long long, Vec2> jitter;           // by epoch
+    std::map<unsigned long long, unsigned long long> of; // frame -> epoch
+    std::map<unsigned long long, bool> reset;            // by frame
+    std::ifstream log(folder + "/log.txt");
+    for (std::string line; std::getline(log, line);) {
+        unsigned long long a = 0, b = 0;
+        if (const size_t at = line.find("begin epoch="); at != std::string::npos) {
+            const size_t j = line.find("jitter=", at);
+            Vec2 v;
+            if (std::sscanf(line.c_str() + at, "begin epoch=%llu", &a) == 1 && j != std::string::npos &&
+                std::sscanf(line.c_str() + j, "jitter=%g,%g", &v.x, &v.y) == 2)
+                jitter[a] = v;
+        } else if (const size_t d = line.find("[temporal-dump] epoch "); d != std::string::npos) {
+            if (std::sscanf(line.c_str() + d, "[temporal-dump] epoch %llu frame %llu", &a, &b) == 2)
+                of[b] = a;
+        } else if (const size_t e = line.find("[dlss-sr] f"); e != std::string::npos) {
+            const size_t k = line.find("reset=", e);
+            if (std::sscanf(line.c_str() + e, "[dlss-sr] f%llu", &a) == 1 && k != std::string::npos)
+                reset[a] = line[k + 6] == '1';
+        }
+    }
+    std::map<unsigned long long, Frame> found;
+    for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+        const std::string name = entry.path().filename().string();
+        const size_t at = name.find("-prepared-depth.raw");
+        unsigned long long frame = 0;
+        if (at == std::string::npos || std::sscanf(name.c_str(), "f%llu", &frame) != 1 || !of.count(frame))
+            continue;
+        const Vec2 j = jitter[of[frame]];
+        found[frame] = {folder + "/" + name.substr(0, at), j.x, j.y, reset[frame]};
+    }
+    std::vector<Frame> frames;
+    for (auto& [number, frame] : found)
+        frames.push_back(frame);
+    return frames;
+}
+
+int replay(Gpu& gpu, const std::string& folder, uint32_t W, uint32_t H, const std::string& out, size_t first) {
+    const std::vector<Frame> frames = recordedFrames(folder);
+    require(!frames.empty(), "no recorded frames");
+    Raw raw;
+    require(readRaw(frames[0].prefix + "-prepared-depth.raw", raw), "read depth");
+    const uint32_t w = raw.w, h = raw.h;
+    std::printf("%zu frames, %ux%u -> %ux%u\n", frames.size(), w, h, W, H);
+    auto color = gpu.texture(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, true);
+    auto depth = gpu.texture(w, h, DXGI_FORMAT_R32_FLOAT, true);
+    auto motion = gpu.texture(w, h, DXGI_FORMAT_R16G16_FLOAT, true);
+    auto result = gpu.texture(W, H, DXGI_FORMAT_R16G16B16A16_FLOAT, true);
+    const auto upload = [&](const std::string& prefix, std::initializer_list<const char*> stages, ID3D11Texture2D* to) {
+        for (const char* stage : stages)
+            if (readRaw(prefix + "-" + stage + ".raw", raw) && raw.w == w && raw.h == h) {
+                gpu.ctx->UpdateSubresource(to, 0, nullptr, raw.data.data(), raw.w * raw.bytes, 0);
+                return true;
+            }
+        return false;
+    };
+    std::string status;
+    for (const char* name : {"fsr", "dlss"}) {
+        auto up = std::strcmp(name, "dlss")
+                      ? gsr::createFsrUpscaler(gpu.dev.Get(), gpu.ctx.Get(), describe(w, h, W, H), status)
+                      : gsr::createDlssUpscaler(gpu.dev.Get(), gpu.ctx.Get(), describe(w, h, W, H), status);
+        if (!up) {
+            std::printf("%s: %s\n", name, status.c_str());
+            continue;
+        }
+        std::filesystem::create_directories(out + "/" + name);
+        for (size_t i = 0; i < frames.size(); ++i) {
+            const Frame& f = frames[i];
+            require(upload(f.prefix, {"water-color", "prepared-color"}, color.Get()) &&
+                        upload(f.prefix, {"prepared-depth"}, depth.Get()) &&
+                        upload(f.prefix, {"model-motion", "prepared-motion"}, motion.Get()),
+                    "read a frame");
+            gsr::Upscaler::Inputs in;
+            in.color = color.Get();
+            in.depth = depth.Get();
+            in.mv = motion.Get();
+            in.out = result.Get();
+            in.jitterX = f.jx;
+            in.jitterY = f.jy;
+            in.reset = f.reset || i == 0;
+            require(up->evaluate(in), "evaluate");
+            if (i >= first) {
+                char file[32];
+                std::snprintf(file, sizeof file, "/%03zu.ppm", i);
+                writePpm(out + "/" + name + file, gpu.read(result.Get()));
+            }
+        }
+        std::printf("%s: %s\n", name, up->name().c_str());
+    }
+    gsr::dlssShutdown(gpu.dev.Get());
+    return 0;
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -460,6 +586,10 @@ int main(int argc, char** argv) {
             return timeRun(gpu, static_cast<uint32_t>(std::atoi(argv[2])), static_cast<uint32_t>(std::atoi(argv[3])),
                            static_cast<uint32_t>(std::atoi(argv[4])), static_cast<uint32_t>(std::atoi(argv[5])),
                            argc > 6 ? static_cast<uint32_t>(std::atoi(argv[6])) : 600);
+        if (argc >= 6 && !std::strcmp(argv[1], "replay"))
+            return replay(gpu, argv[2], static_cast<uint32_t>(std::atoi(argv[3])),
+                          static_cast<uint32_t>(std::atoi(argv[4])), argv[5],
+                          argc > 6 ? static_cast<size_t>(std::atoi(argv[6])) : 0);
         const std::string step = argc >= 3 && !std::strcmp(argv[1], "step") ? argv[2] : "";
         const auto lifeCycle = [&](const std::string& which) {
             if (which == "close") {
