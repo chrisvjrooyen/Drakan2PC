@@ -5,7 +5,6 @@
 namespace gsr {
 struct FsrOptions {
     bool computeQueue = false; // the D3D12 work runs on a compute queue instead of a direct one
-    bool worker = false;       // recording and submission run on their own thread
     bool autoExposure = false; // the game's colour is display referred: exposure stays 1
     bool gammaColor = true;    // tell the runtime that the colour is sRGB encoded
     bool debugChecks = false;  // the runtime's own checks of the inputs, printed to stderr
