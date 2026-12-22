@@ -309,6 +309,7 @@ public:
     std::string waterRenderingStatus() const override;
     std::string rayTracingStatus() const override;
     std::string frameGenerationStatus() const override;
+    bool frameGenerationOffersDlss() const override;
     static bool waitPresentHandle(void* wait, uint32_t timeoutMs);
     struct Impl;
 
