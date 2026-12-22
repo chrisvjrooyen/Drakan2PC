@@ -278,7 +278,7 @@ model on and off.
 more contrast. Close-ups of consecutive frames of the turn show no trail or halo around hair, arms and legs, at output
 and at half size. The half-size change, made four times as strong, does show a hairline along some edges.
 
-## Together with frame generation: not ready yet
+## Together with frame generation
 
 FSR frame generation 2x and NR run at the same time, at output, render and half size and with DLSS SR off, quality and
 performance (`GSR_FRAMEGEN_ALWAYS`, 4K window, build d4dd7b5d). There was no crash and no lost device, and with the game
@@ -306,7 +306,27 @@ The watchdog of the ray pass ends it after 21 s. The fix lets the ray pass threa
 With the fix (c0415ed3) **80 of 80 starts were clean**, 40 with NR off, 20 at half and 20 at output size, the slowest 104 ms
 (Surdana, 4K window, FSR). At the old rate of 3 in 23 that would happen by luck once in about 70,000 tries.
 
-The frame rates of the run with frame generation are left out, because after the freeze it ran without ray effects.
+**What is left of the frame rate** (Surdana, 4K window, world 2560x2560, FSR 2x, build c0415ed3, ray effects on to the
+end; game frames and generated frames per second, counted at the present and not on the screen, which shows 60):
+
+| DLSS | NR | Game + generated | Added per game frame |
+| --- | --- | --- | --- |
+| off | off | 86 + 86 | |
+| off | output | 59 + 59 | 4.7 ms (3 pairs) |
+| off | half | 79 + 79 | 1.2 ms (3 pairs) |
+| performance | off | 88 + 88 | |
+| performance | output | 69 + 69 | 2.4 ms (2 pairs) |
+| performance | half | 77 + 77 | 1.7 ms (2 pairs) |
+
+So with frame generation 2x at 4K, NR at half size leaves about 158 images a second, of which 79 are the game's own, and at
+output size about 118. The model itself takes slightly longer than alone (6.0 and 2.1 ms).
+
+**The picture of the generated images** was recorded from the game's window with `GSR_FRAMEGEN_ONLY_GENERATED`, so that no
+drawn frame is among them: Rynn running with the camera turning, 30 game frames a second, 76 pictures each with NR off and
+at output size (world 2560x2560). NR adds no trails, no double outlines and no flicker: the second difference is 0.85 of
+the change from picture to picture in both. Small frays at the fast foot and hand are there with and without NR, so they
+come from the generation. Not judged: how evenly the images reach the screen, half size, 3x and 4x, and DLSS frame
+generation.
 
 ## Proposed text for the reference docs and the guide
 
