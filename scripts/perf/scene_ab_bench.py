@@ -84,16 +84,12 @@ GPU_PASSES = ("world", "worldEntry", "guides", "surfaces", "modelMotion", "evalu
 
 
 def tasks() -> list[tuple[str, int]]:
-    try:
-        out = subprocess.run(["tasklist", "/NH", "/FO", "CSV"], capture_output=True, text=True).stdout
-    except OSError:
-        return []
-    rows = []
-    for line in out.splitlines():
-        parts = [p.strip('"') for p in line.split('","')]
-        if len(parts) >= 2 and parts[1].isdigit():
-            rows.append((parts[0].lower(), int(parts[1])))
-    return rows
+    """(program name in lower case, process id) of everything this user may look at. Asks the system directly: on a
+    machine that is busy on every core `tasklist` took minutes."""
+    ids, size = (ctypes.c_ulong * 8192)(), ctypes.c_ulong(0)
+    ctypes.windll.kernel32.K32EnumProcesses(ids, ctypes.sizeof(ids), ctypes.byref(size))
+    paths = ((exe_of(pid), pid) for pid in ids[: size.value // 4] if pid)
+    return [(Path(path).name.lower(), pid) for path, pid in paths if path]
 
 
 def load(own: set[int] = frozenset()) -> dict:
@@ -201,41 +197,45 @@ def uneven(a: float | None, b: float | None) -> bool:
     return a is not None and b is not None and abs(a - b) > UNEVEN_CORES
 
 
-def cpu_sample(process: int) -> tuple[float, float, float] | None:
+def cpu_sample(processes: list[int]) -> tuple[float, float, float] | None:
     """One sample for foreign_cores(). The time is that of the `[ft] F` lines (the performance counter)."""
     kernel32 = ctypes.windll.kernel32
     now, rate = ctypes.c_int64(), ctypes.c_int64()
     kernel32.QueryPerformanceCounter(ctypes.byref(now))
     kernel32.QueryPerformanceFrequency(ctypes.byref(rate))
     idle, kernel, user = ctypes.c_uint64(), ctypes.c_uint64(), ctypes.c_uint64()  # FILETIME, 100 ns; kernel has idle
-    made, gone, own_kernel, own_user = ctypes.c_uint64(), ctypes.c_uint64(), ctypes.c_uint64(), ctypes.c_uint64()
     if not kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
         return None
-    if not kernel32.GetProcessTimes(ctypes.c_void_p(process), ctypes.byref(made), ctypes.byref(gone), ctypes.byref(own_kernel), ctypes.byref(own_user)):  # fmt: skip
-        return None
-    busy, game = kernel.value + user.value - idle.value, own_kernel.value + own_user.value
-    return 1000.0 * now.value / rate.value, busy / 1e7, game / 1e7
+    game = 0
+    for process in processes:
+        made, gone, own_kernel, own_user = (ctypes.c_uint64() for _ in range(4))
+        if kernel32.GetProcessTimes(process, *(ctypes.byref(t) for t in (made, gone, own_kernel, own_user))):
+            game += own_kernel.value + own_user.value
+    return 1000.0 * now.value / rate.value, (kernel.value + user.value - idle.value) / 1e7, game / 1e7
 
 
-def process_of(exe: Path) -> int:
-    """Process id of the program that runs from this path, 0 without one. Direct: tasklist can take a minute here."""
-    ids, size, want = (ctypes.c_ulong * 8192)(), ctypes.c_ulong(0), str(exe.resolve()).lower()
-    ctypes.windll.kernel32.K32EnumProcesses(ids, ctypes.sizeof(ids), ctypes.byref(size))
-    return next((pid for pid in ids[: size.value // 4] if pid and exe_of(pid).lower() == want), 0)
+def processes_of(exe: Path) -> set[int]:
+    """Every process that runs from this path: the game and its crash reporter, which is the same program."""
+    name, want = exe.name.lower(), str(exe.resolve()).lower()
+    return {pid for n, pid in tasks() if n == name and exe_of(pid).lower() == want}
 
 
 def watch_cpu(stop: threading.Event, exe: Path, samples: list) -> None:
-    """Twice a second one cpu_sample() of the game that runs from the benchmarked exe's path."""
-    kernel32, process = ctypes.windll.kernel32, 0
-    while not process and not stop.wait(1):
-        pid = process_of(exe)
-        process = kernel32.OpenProcess(0x1000, False, pid) if pid else 0  # PROCESS_QUERY_LIMITED_INFORMATION
+    """Twice a second one cpu_sample() of the benchmarked program. A process that ended keeps its handle, and so its
+    CPU time in the sum; a new one is found within five seconds."""
+    kernel32, handles, turn = ctypes.windll.kernel32, {}, 0
     while not stop.wait(0.5):
-        sample = cpu_sample(process)
+        if turn % 10 == 0 or not handles:
+            for pid in processes_of(exe) - set(handles):
+                handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+                if handle:
+                    handles[pid] = handle
+        turn += 1
+        sample = cpu_sample(list(handles.values())) if handles else None
         if sample:
             samples.append(sample)
-    if process:
-        kernel32.CloseHandle(ctypes.c_void_p(process))
+    for handle in handles.values():
+        kernel32.CloseHandle(handle)
 
 
 def watch(stop: threading.Event, exe: Path, samples: list, fg: list) -> None:
