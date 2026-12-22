@@ -13,7 +13,7 @@ bool D3D11Backend::Impl::enterWorld(RT& rt, DepthBuf& db, uint32_t zbp, float zm
     const uint32_t fw = std::min<uint32_t>((uint32_t)sx1 + 1, rt.w), fh = std::min<uint32_t>((uint32_t)sy1 + 1, rt.h);
     if (!db.srv || !db.dsv) {
         upFault = true;
-        upStatusText = "DLSS SR readable depth allocation failed";
+        upStatusText = "Upscaler: readable depth allocation failed";
         return false;
     }
     if (!camCur.haveVP || !camCur.haveSO)
@@ -36,7 +36,7 @@ bool D3D11Backend::Impl::enterWorld(RT& rt, DepthBuf& db, uint32_t zbp, float zm
         ID3D11ShaderResourceView* srv = snapshot(rt, nullptr);
         if (!tp->stretch(srv, rt.w * scale, rt.h * scale, g.outW, g.outH, rt.rtv.Get(), g.renderW, g.renderH, true)) {
             upFault = true;
-            upStatusText = "DLSS SR backdrop copy failed";
+            upStatusText = "Upscaler: backdrop copy failed";
             return false;
         }
     }
@@ -176,11 +176,11 @@ void D3D11Backend::Impl::enterTemporalWorld(RT& rt, uint32_t zbp, float zmax, ui
     }
     if (!tp) {
         shader_compile::Timed timed("temporal pipeline");
-        tp = std::make_unique<TemporalPipeline>(dev.Get(), ctx.Get());
+        tp = std::make_unique<TemporalPipeline>(dev.Get(), ctx.Get(), upVendor);
     }
     const auto geometry = worldGeometry(rt.wgeom.frameW, rt.wgeom.frameH);
     const sr_combined::Config config{
-        {geometry.renderW, geometry.renderH}, {geometry.resolveW, geometry.resolveH}, upMode, upPreset};
+        {geometry.renderW, geometry.renderH}, {geometry.resolveW, geometry.resolveH}, upMode, upPreset, upVendor};
     if (!combinedSr->configure(config)) {
         upStatusText = combinedSr->status();
         upFault = true;
@@ -710,6 +710,7 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
     guide.frameIndex = static_cast<uint32_t>(++motionGuideSerial);
     nr::guides::FrameConstants constants;
     bool success;
+    neuralGuides->shareWithD3D12(wantSR && combinedSr->wantsSharedInputs());
     {
         CpuProfile::Scope stage(cpuProfile, CpuProfile::GuidePrepare);
         success = neuralGuides->prepare(guide) && neuralGuides->frameConstants(rt.neuralCamera.worldToView, constants);
@@ -782,6 +783,8 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
         in.jitterPixels[0] = rt.wjx;
         in.jitterPixels[1] = rt.wjy;
         in.reset = constants.reset;
+        in.cameraNear = constants.nearPlane;
+        in.cameraFovY = constants.verticalFov;
         in.frameIndex = motionGuideSerial;
         in.guides = !upscaleWindowOutput(); // no neural consumer: the picture goes back with composeTarget
         in.afterEvaluate = [](void* timer) { static_cast<GpuPassTimer*>(timer)->mark(gpupass::Pass::Convert); };
@@ -790,10 +793,10 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
         haveSROutput = combinedSr->resolve(in);
         srOutput = combinedSr->outputs();
         success = haveSROutput && srOutput.srEvaluated;
-        if (!success) // DLSS reports no HRESULT: ask the device whether that was a removal
-            probeDevice("DLSS evaluate");
+        if (!success) // the upscalers report no HRESULT: ask the device whether that was a removal
+            probeDevice("upscaler evaluate");
         if (testLoss(device_loss::Site::Upscale))
-            deviceFailed((HRESULT)device_loss::kDeviceRemoved, "DLSS evaluate", true);
+            deviceFailed((HRESULT)device_loss::kDeviceRemoved, "upscaler evaluate", true);
         if (gone()) // the rest of the pass would draw and copy on a removed device
             return;
         upStatusText = combinedSr->status();
@@ -1086,9 +1089,9 @@ void D3D11Backend::Impl::finalizeWorld(RT& rt) {
     in.sharpness = upSharp;
     const bool ok = tp->resolve(in);
     if (!ok)
-        probeDevice("DLSS evaluate");
+        probeDevice("upscaler evaluate");
     if (testLoss(device_loss::Site::Upscale))
-        deviceFailed((HRESULT)device_loss::kDeviceRemoved, "DLSS evaluate", true);
+        deviceFailed((HRESULT)device_loss::kDeviceRemoved, "upscaler evaluate", true);
     if (gone())
         return;
     if (tpLog)
@@ -1202,12 +1205,12 @@ void D3D11Backend::Impl::setUpscale(uint32_t mode, uint32_t preset, float sharp)
         target->neuralState = 0;
         target->srViewSrv.Reset();
     }
-    // A fresh pipeline drops feature history, failure latches and NGX state on each explicit toggle.
+    // A fresh pipeline drops feature history, failure latches and vendor state on each explicit toggle.
     tp.reset();
     upFault = false;
     if (mode && !tp) {
         shader_compile::Timed timed("temporal pipeline");
-        tp = std::make_unique<TemporalPipeline>(dev.Get(), ctx.Get());
+        tp = std::make_unique<TemporalPipeline>(dev.Get(), ctx.Get(), upVendor);
     }
     if (mode && tp && !tp->supported()) {
         upStatusText = tp->status();
@@ -1233,13 +1236,59 @@ void D3D11Backend::Impl::setUpscale(uint32_t mode, uint32_t preset, float sharp)
     lastWorldFrame = 0;
     curJx = curJy = 0;
     if (requestedOff)
-        upStatusText = "DLSS SR off";
+        upStatusText = "Upscaler off";
     if (tp && mode)
         upStatusText = tp->status();
     if (!mode)
         tp.reset();
     if (mode)
         std::fprintf(stderr, "[gsr] upscaler mode %u preset %u: %s\n", mode, preset, upStatusText.c_str());
+}
+
+// GSR_UPSCALER_TOGGLE=<s>:<list> (test only): every s seconds the next entry of the list upscales ("dlss", "fsr", or
+// "off" for the full-size raster), so they are measured in one run under the same load. Example: 10:dlss,fsr,off.
+void D3D11Backend::Impl::toggleUpscaler() {
+    struct Plan {
+        double seconds = 0;
+        std::vector<std::string> entries;
+    };
+    static const Plan plan = [] {
+        Plan p;
+        const char* text = std::getenv("GSR_UPSCALER_TOGGLE");
+        char* rest = nullptr;
+        p.seconds = text ? std::strtod(text, &rest) : 0;
+        if (!rest || *rest != ':')
+            return Plan{};
+        std::string word;
+        for (const char* c = rest + 1;; ++c) {
+            if (*c && *c != ',') {
+                word += *c;
+                continue;
+            }
+            if (!word.empty())
+                p.entries.push_back(word);
+            word.clear();
+            if (!*c)
+                break;
+        }
+        return p;
+    }();
+    if (plan.seconds <= 0 || plan.entries.empty())
+        return;
+    static const auto start = std::chrono::steady_clock::now();
+    static const uint32_t configured = upMode ? upMode : 2;
+    static size_t current = ~size_t{0};
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    const size_t step = static_cast<size_t>(now / plan.seconds);
+    if (step == current)
+        return;
+    current = step;
+    const std::string& entry = plan.entries[step % plan.entries.size()];
+    if (entry != "off")
+        upVendor = parseUpscalerVendor(entry);
+    upFault = true; // a fresh pipeline
+    setUpscale(entry == "off" ? 0 : configured, upPreset, upSharp);
+    std::fprintf(stderr, "[upscaler-toggle] %.1f s: %s: %s\n", now, entry.c_str(), upStatusText.c_str());
 }
 
 void D3D11Backend::Impl::noteVuUpload(uint32_t a, uint32_t n, const float* rows) {

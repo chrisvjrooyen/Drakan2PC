@@ -8,6 +8,7 @@ inside each run, optionally with the game as the foreground window.
 
 Every run is one `scripts/harness/play_run.py` game (New Game on an empty card, the scene's level and pose). At the
 pose the recipe sets each mode of `--cycle KEY=a,b,...` through the live settings path (not written to the ini),
+(`KEY1+KEY2=a+x,b+y` sets several at once, the mode is then called `a-x`),
 waits `--settle` seconds and measures `--window` seconds between two renderer screenshots; the order of the modes
 rotates with the repeat. Without `--cycle` there is one window per run. Runs go A B A B ... with the variant order
 rotated per repeat, so the variants see the same machine on average.
@@ -203,12 +204,13 @@ def recipe(a: argparse.Namespace, scene: dict, repeat: int) -> tuple[str, list[s
     order = modes[repeat % len(modes) :] + modes[: repeat % len(modes)]
     marks = []
     for mode in order:
-        if key:
-            marks.append((t, f"setting {key} {mode}"))
+        for name, value in zip(key.split("+"), mode.split("+"), strict=True) if key else ():
+            marks.append((t, f"setting {name} {value}"))
         t += int(a.settle * 1000)
-        marks.append((t, f"shot a_{mode}_{repeat}"))
+        label = mode.replace("+", "-")
+        marks.append((t, f"shot a_{label}_{repeat}"))
         t += int(a.window * 1000)
-        marks.append((t, f"shot b_{mode}_{repeat}"))
+        marks.append((t, f"shot b_{label}_{repeat}"))
         t += 300
     end = t + 1200
     extra = []
@@ -441,6 +443,8 @@ def main() -> int:
     if a.cycle:
         a.cycle_key, _, modes = a.cycle.partition("=")
         a.cycle_modes = [m for m in modes.split(",") if m]
+        if any(m.count("+") != a.cycle_key.count("+") for m in a.cycle_modes):
+            ap.error("--cycle: every mode needs one value per key")
     variants = []
     for spec in a.variant or ["base"]:
         name, _, rest = spec.partition(":")

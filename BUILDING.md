@@ -515,7 +515,8 @@ The ordinary build needs no NVIDIA SDK. Two things are optional and independent:
   [AMD's licence](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/license.md)
   and downloads the pinned SDK files from AMD (`scripts/buildtool/fetch_fsr_sdk.py`) into `tools/fsr/ffx_sdk`, which later
   builds pick up by themselves. `-FsrSdkDirectory` names another location, `-NoFsr` builds without it. The three signed
-  AMD DLLs are copied into the play folder next to AMD's notice.
+  AMD DLLs are copied into the play folder next to AMD's notice. The guided `Build-Drakan.ps1` asks on PCs without an NVIDIA
+  GPU (`-EnableFsr` / `-EnableFsr:$false` answers it).
 
 ### Tests
 

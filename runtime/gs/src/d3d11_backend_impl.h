@@ -296,6 +296,8 @@ public:
     double upscaleGpuMs() const override;
     void upscaleCut() override;
     bool upscaleAvailable(std::string& status) const override;
+    bool upscalerAvailable(UpscalerVendor vendor, std::string& status) const override;
+    UpscalerVendor upscalerInUse() const override;
     bool neuralRenderingAvailable(std::string& status) const override;
     std::string neuralRenderingStatus() const override;
     bool waterRenderingAvailable(std::string& status) const override;
@@ -333,6 +335,7 @@ struct D3D11Backend::Impl {
     // dormant.
     uint32_t upMode = 0, upPreset = 0;
     float upSharp = 0.0f;
+    UpscalerVendor upVendor = UpscalerVendor::Auto; // [video] upscaler
     SceneCamera camCur, camPrev;
     SceneGuideCamera sceneCamera;
     bool nativeSubtitleOpen = false; // ordered native Subtitle_Draw scope
@@ -1090,6 +1093,7 @@ struct D3D11Backend::Impl {
     void recoverReducedWorld(RT& rt);
     void discardTemporalWorlds();
     void setUpscale(uint32_t mode, uint32_t preset, float sharp);
+    void toggleUpscaler(); // GSR_UPSCALER_TOGGLE (measurements)
     void noteVuUpload(uint32_t a, uint32_t n, const float* rows);
     void draw(const GsDrawState& s, const ClutBuf& clut, const DrawVertex* v, uint32_t count);
     // [video] terrain_batching (draw_join.h, gs_draw.inl): the segments of a joined batch, set by drawSegments around

@@ -1,4 +1,4 @@
-// Drakan: optional DLSS glue, see drakan_dlss.h and docs/reference/dlss.md.
+// Drakan: optional upscaler glue (NVIDIA DLSS, AMD FSR), see drakan_dlss.h and docs/reference/dlss.md.
 #include "drakan_dlss.h"
 #include "drakan_region.h"
 #include "gs/gs_scene_sync_profile.h"
@@ -341,6 +341,7 @@ bool readLocalToHostLater(uint32_t bytes, std::function<void(std::vector<uint8_t
 }
 
 void configure(gsr::Config& cfg) {
+    cfg.upscaler = gsr::parseUpscalerVendor(drakan_cfg::getString("video", "upscaler", "DRAKAN_UPSCALER", "auto"));
     const std::string m = drakan_cfg::getString("video", "dlss", "DRAKAN_DLSS", "off");
     const std::string p = drakan_cfg::getString("video", "dlss_preset", "DRAKAN_DLSS_PRESET", "auto");
     cfg.upscaleMode = modeFromText(m);
@@ -405,7 +406,7 @@ void detach() {
     g_idle.wait(lock, [] { return g_active == 0; });
 }
 
-void setMode(const std::string& mode, const std::string& preset, float sharpness) {
+void setMode(const std::string& vendor, const std::string& mode, const std::string& preset, float sharpness) {
     Lease lease;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
@@ -414,6 +415,7 @@ void setMode(const std::string& mode, const std::string& preset, float sharpness
     }
     if (!lease.gs)
         return;
+    lease.gs->setUpscaler(gsr::parseUpscalerVendor(vendor));
     lease.gs->setUpscale(modeFromText(mode), presetFromText(preset), sharpness);
 }
 
@@ -426,9 +428,21 @@ bool available(std::string* why) {
     return candidate;
 }
 
+bool vendorAvailable(const std::string& vendor) {
+    Lease lease;
+    std::string reason;
+    return lease.gs && lease.gs->upscalerAvailable(gsr::parseUpscalerVendor(vendor), reason);
+}
+
+std::string vendorInUse() {
+    Lease lease;
+    const gsr::UpscalerVendor vendor = lease.gs ? lease.gs->upscalerInUse() : gsr::UpscalerVendor::Auto;
+    return vendor == gsr::UpscalerVendor::Auto ? "" : gsr::upscalerVendorKey(vendor);
+}
+
 std::string status() {
     Lease lease;
-    return lease.gs ? lease.gs->upscaleStatus() : "DLSS SR unavailable: renderer not attached";
+    return lease.gs ? lease.gs->upscaleStatus() : "Upscaling unavailable: renderer not attached";
 }
 void setFrameGeneration(const std::string& amount, const std::string& generator, const std::string& reflex) {
     Lease lease;

@@ -300,7 +300,7 @@ inline int presentWindowImage(D3D11Backend::Impl& s, ID3D11RenderTargetView*) {
 }
 inline bool frameEnding(D3D11Backend::Impl& s) {
     s.testLossFrameEnd(); // GSR_TEST_DEVICE_LOSS (d3d11_device_loss.cpp)
-    if (s.upFault)        // DLSS / neural rendering failed this frame: a removed device is not retried as a fault
+    if (s.upFault) // the upscaler or neural rendering failed this frame: a removed device is not retried as a fault
         s.probeDevice("upscaler fault");
     return !s.gone();
 }
@@ -312,8 +312,9 @@ inline void endFrameWorlds(D3D11Backend::Impl& s) {
     if (s.upFault) {
         const std::string failure = s.upStatusText;
         s.setUpscale(0, s.upPreset, s.upSharp);
-        s.upStatusText = "DLSS SR disabled: " + failure;
+        s.upStatusText = "Upscaler disabled: " + failure;
     }
+    s.toggleUpscaler();
 }
 inline void frameAdvanced(D3D11Backend::Impl& s) {
     if (s.upMode) // safety net: a world that never got a UI draw / display, or a resolved target that is never

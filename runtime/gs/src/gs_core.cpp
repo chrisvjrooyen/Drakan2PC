@@ -188,8 +188,9 @@ struct Renderer::Impl {
             cfg.deinterlace = std::min(ls.deinterlace, 2u);
         if (ls.mask & LiveSettings::F_FLICKER)
             cfg.flickerFilter = ls.flicker;
-        if (ls.mask & (LiveSettings::F_SCALE | LiveSettings::F_UPSCALE | LiveSettings::F_NEURAL |
-                       LiveSettings::F_WATER | LiveSettings::F_NEURAL_RES | LiveSettings::F_AMBIENT_OCCLUSION))
+        if (ls.mask &
+            (LiveSettings::F_SCALE | LiveSettings::F_UPSCALE | LiveSettings::F_UPSCALER | LiveSettings::F_NEURAL |
+             LiveSettings::F_WATER | LiveSettings::F_NEURAL_RES | LiveSettings::F_AMBIENT_OCCLUSION))
             flushBatch();
         backend->applyLive(ls);
         stats.liveApplied++;
@@ -2681,6 +2682,12 @@ void Renderer::setUpscale(uint32_t m, uint32_t pr, float sh) {
         p.upSharp = sh < 0 ? 0 : (sh > 1 ? 1 : sh);
     });
 }
+void Renderer::setUpscaler(UpscalerVendor vendor) {
+    m_impl->queue([&](LiveSettings& p) {
+        p.mask |= LiveSettings::F_UPSCALER;
+        p.upVendor = vendor;
+    });
+}
 void Renderer::setNeuralRendering(bool on) {
     m_impl->modelNeuralRequested.store(on, std::memory_order_release);
     m_impl->queue([&](LiveSettings& p) {
@@ -2705,6 +2712,14 @@ std::string Renderer::neuralRenderingStatus() const {
 bool Renderer::upscaleAvailable(std::string& status) const {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     return m_impl->backend->upscaleAvailable(status);
+}
+bool Renderer::upscalerAvailable(UpscalerVendor vendor, std::string& status) const {
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->backend->upscalerAvailable(vendor, status);
+}
+UpscalerVendor Renderer::upscalerInUse() const {
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->backend->upscalerInUse();
 }
 std::string Renderer::upscaleStatus() const {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);

@@ -124,7 +124,7 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
     pg.title = "Display";
     pg.description = caps.touchControls ? "Aspect ratio, frame rate, presentation and textures."
                                         : "Window and resolution, frame rate, presentation, textures, ray tracing and "
-                                          "NVIDIA DLSS.";
+                                          "upscaling.";
     Builder b{st};
 
     pg.sections.push_back({caps.touchControls ? "Screen" : "Window and output", {}});
@@ -504,11 +504,13 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
              "%.2f", 0.05f, caps.foliageWind && v.foliageWind != "off")
         .needs = "Needs living foliage.";
 
-    // The DLSS setting drives NVIDIA DLSS only on a renderer that has it (caps.dlssNvidia: Direct3D 11). On the shared
-    // renderer (WebGPU on Vulkan / Direct3D 12 / OpenGL) the same setting switches a temporal anti-aliasing pass on, at
-    // full internal resolution: the page says so instead of offering DLSS modes that would not be DLSS.
-    const bool portableAa = caps.dlss && !caps.dlssNvidia;
-    pg.sections.push_back({portableAa ? "Anti-aliasing" : "NVIDIA DLSS", {}});
+    // The mode setting drives NVIDIA DLSS or AMD FSR only on a renderer that has them (caps.vendorUpscalers: Direct3D
+    // 11). On the shared renderer (WebGPU on Vulkan / Direct3D 12 / OpenGL) the same setting switches a temporal
+    // anti-aliasing pass on, at full internal resolution: the page says so instead of offering modes that would not be
+    // DLSS or FSR.
+    const bool portableAa = caps.dlss && !caps.vendorUpscalers;
+    const bool fsr = !portableAa && caps.upscalerInUse == "fsr";
+    pg.sections.push_back({portableAa ? "Anti-aliasing" : "Upscaling", {}});
     b.sec = &pg.sections.back();
     // Neural rendering rows only appear for a renderer that reports the capability; this build has no such backend.
     if (caps.dlssNeural)
@@ -521,6 +523,20 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
         SettingRow& r =
             b.row("video.dlss_neural_status", SettingKind::Info, "Runtime status", caps.dlssNeuralStatus, false, true);
         r.text = caps.dlssNeuralStatus;
+    }
+    { // Only what this PC can run is offered, plus the stored choice.
+        SettingRow& r = b.row("video.upscaler", SettingKind::Choice, "Upscaler",
+                              "Auto uses NVIDIA DLSS on an RTX card and AMD FSR on every other one. FSR runs on any "
+                              "graphics card with Direct3D 12.",
+                              false, !portableAa && (caps.upscalerDlss || caps.upscalerFsr || v.upscaler != "auto"));
+        r.choices.push_back({"auto", "Auto", true});
+        if (caps.upscalerDlss || v.upscaler == "dlss")
+            r.choices.push_back({"dlss", "NVIDIA DLSS", caps.upscalerDlss});
+        if (caps.upscalerFsr || v.upscaler == "fsr")
+            r.choices.push_back({"fsr", "AMD FSR", caps.upscalerFsr});
+        r.currentLabel = v.upscaler == "dlss" ? "NVIDIA DLSS" : v.upscaler == "fsr" ? "AMD FSR" : "Auto";
+        r.needs = portableAa ? "Needs the Direct3D 11 renderer." : "Needs an NVIDIA RTX card or AMD's FSR files.";
+        Builder::select(r);
     }
     if (portableAa) {
         static const char* ids[] = {"dlaa", "quality", "balanced", "performance"};
@@ -545,15 +561,19 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
         r.currentLabel = v.dlss == "off" ? "Off" : r.choices.back().label;
         Builder::select(r);
     } else {
-        SettingRow& r = b.row("video.dlss", SettingKind::Choice, "DLSS SR (experimental)",
-                              caps.dlssStatus.empty()
-                                  ? "NVIDIA DLSS Super Resolution for the 3D world only (needs an RTX GPU). World/HUD "
-                                    "separation is experimental. DLAA = anti-aliasing at full resolution; Quality / "
-                                    "Balanced / Performance render the world at a lower resolution and reconstruct it."
-                                  : caps.dlssStatus,
-                              false, caps.dlss || v.dlss != "off");
+        const bool nvidia = caps.upscalerInUse == "dlss";
+        SettingRow& r =
+            b.row("video.dlss", SettingKind::Choice,
+                  nvidia ? "DLSS SR (experimental)" : (fsr ? "FSR (experimental)" : "Upscaling (experimental)"),
+                  !caps.dlssStatus.empty() ? caps.dlssStatus
+                  : fsr ? "AMD FSR upscaling for the 3D world only. Native AA = anti-aliasing at full resolution; "
+                          "Quality / Balanced / Performance render the world at a lower resolution and reconstruct it."
+                        : "NVIDIA DLSS Super Resolution for the 3D world only (needs an RTX GPU). World/HUD "
+                          "separation is experimental. DLAA = anti-aliasing at full resolution; Quality / "
+                          "Balanced / Performance render the world at a lower resolution and reconstruct it.",
+                  false, caps.dlss || v.dlss != "off");
         static const char* ids[] = {"off", "dlaa", "quality", "balanced", "performance"};
-        static const char* names[] = {"Off", "DLAA", "Quality", "Balanced", "Performance"};
+        const char* const names[] = {"Off", fsr ? "Native AA" : "DLAA", "Quality", "Balanced", "Performance"};
         int cur = 0;
         for (int i = 0; i < 5; ++i)
             if (v.dlss == ids[i])
@@ -579,16 +599,21 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
                      "Super Resolution preset hint, subject to SDK/runtime support. Auto uses the SDK "
                      "default. Presets do not select DLSS 5 neural rendering.",
                      {{"auto", "Auto"}, {"j", "Preset J"}, {"k", "Preset K"}, {"l", "Preset L"}, {"m", "Preset M"}},
-                     false, caps.dlss && !portableAa && v.dlss != "off");
-        r.needs = portableAa ? "Needs NVIDIA DLSS (the Direct3D 11 renderer)." : "Needs DLSS SR (not Off).";
+                     false, caps.dlss && !portableAa && !fsr && v.dlss != "off");
+        r.needs = portableAa ? "Needs NVIDIA DLSS (the Direct3D 11 renderer)."
+                  : fsr      ? "Only for NVIDIA DLSS."
+                             : "Needs DLSS SR (not Off).";
         if (r.current < 0)
             r.current = 0;
     }
-    b.slider("video.dlss_sharpness", "DLSS sharpness",
-             "Extra sharpening after Super Resolution and optional neural rendering, before the HUD (0 = none). "
-             "Applies live without resetting temporal history.",
+    b.slider("video.dlss_sharpness", fsr ? "FSR sharpness" : "DLSS sharpness",
+             fsr ? "Extra sharpening after upscaling, before the HUD (0 = none). Applies live."
+                 : "Extra sharpening after Super Resolution and optional neural rendering, before the HUD (0 = none). "
+                   "Applies live without resetting temporal history.",
              v.dlssSharpness, 0.0f, 1.0f, "%.2f", 0.05f, caps.dlss && !portableAa && v.dlss != "off")
-        .needs = portableAa ? "Needs NVIDIA DLSS (the Direct3D 11 renderer)." : "Needs DLSS SR (not Off).";
+        .needs = portableAa ? "Needs NVIDIA DLSS (the Direct3D 11 renderer)."
+                 : fsr      ? "Needs FSR (not Off)."
+                            : "Needs DLSS SR (not Off).";
 
     pg.sections.push_back({"Frame generation", {}});
     b.sec = &pg.sections.back();

@@ -42,12 +42,14 @@ struct HostCaps {
     bool audioDeviceSelect = true;
     bool gamepad = true;
     bool touchControls = false;
-    bool directMouseLook = true; // false: this disc uses right-stick emulation, including after reload
-    bool promptStyle = true;     // keyboard vs PS2 icons (drakan_ui)
-    bool dlss =
-        false; // DLSS module present, NVIDIA GPU, nvngx_dlss.dll available (dlss / dlss_preset / dlss_sharpness)
-    std::string dlssStatus;  // one line shown under the DLSS rows (mode in use or why it is unavailable)
-    bool dlssNvidia = false; // the DLSS rows drive NVIDIA DLSS (Direct3D 11), not the portable temporal AA: credit it
+    bool directMouseLook = true;  // false: this disc uses right-stick emulation, including after reload
+    bool promptStyle = true;      // keyboard vs PS2 icons (drakan_ui)
+    bool dlss = false;            // the chosen upscaler can run (dlss / dlss_sharpness), or the portable temporal AA
+    std::string dlssStatus;       // one line shown under the upscaler rows (mode in use or why it is unavailable)
+    bool vendorUpscalers = false; // the rows drive NVIDIA DLSS / AMD FSR (Direct3D 11), not the portable temporal AA
+    bool upscalerDlss = false;    // NVIDIA DLSS can run: NVIDIA GPU, module and nvngx_dlss.dll present
+    bool upscalerFsr = false;     // AMD FSR can run: module and AMD's DLLs present, Direct3D 12 GPU
+    std::string upscalerInUse;    // "dlss" or "fsr": what runs, or would run with a mode switched on; else empty
     bool dlssNeural = false;
     std::string dlssNeuralStatus;
     bool frameGeneration = false;      // the renderer can hand its frames to a generator: frame_generation and its rows

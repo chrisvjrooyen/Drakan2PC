@@ -301,6 +301,7 @@ bool D3D11Backend::Impl::init() {
             pr = *runtimeFlags().upscalePreset;
         if (runtimeFlags().upscaleSharp)
             sh = *runtimeFlags().upscaleSharp;
+        upVendor = cfg.upscaler;
         tpLog = runtimeFlags().dlssLog;
         tpTiming = runtimeFlags().upscaleTiming;
         if (runtimeFlags().gpuPassTiming)
@@ -797,6 +798,12 @@ void D3D11Backend::Impl::applyLive(const LiveSettings& ls) {
         ensurePool();
     if (ls.mask & L::F_SCALE)
         changeScale(ls.scale);
+    if ((ls.mask & L::F_UPSCALER) && ls.upVendor != upVendor) {
+        upVendor = ls.upVendor;
+        upFault = true; // makes setUpscale start a fresh pipeline although the mode is the same
+        if (!(ls.mask & L::F_UPSCALE))
+            setUpscale(upMode, upPreset, upSharp);
+    }
     if (ls.mask & L::F_UPSCALE)
         setUpscale(ls.upMode, ls.upPreset, ls.upSharp);
     if (ls.mask & L::F_AMBIENT_OCCLUSION) {
