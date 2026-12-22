@@ -397,7 +397,7 @@ file(TO_NATIVE_PATH "${GSR_OUT_DIR}" GSR_OUT_DIR_NATIVE)
 string(REPLACE "\\" "\\\\" GSR_OUT_DIR_ESC "${GSR_OUT_DIR_NATIVE}")
 
 if(GSR_BUILD_TESTS)
-  add_executable(gsr_test_model_motion tests/test_model_motion.cpp)
+  add_executable(gsr_test_model_motion tests/test_model_motion.cpp src/thread_name.cpp)
   target_include_directories(gsr_test_model_motion PRIVATE src include)
   target_compile_options(gsr_test_model_motion PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>)
   add_executable(gsr_test_mem_stamp tests/test_mem_stamp.cpp)

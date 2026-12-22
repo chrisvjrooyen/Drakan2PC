@@ -68,6 +68,7 @@ struct Textures {
 };
 struct Shaders {
     std::vector<uint8_t> prepare, vertex, compose, modelVertex, modelPixel;
+    std::vector<uint8_t> modelWorldVertex; // optional: without it modelMotion projects on the CPU
 };
 
 namespace detail {
@@ -84,6 +85,10 @@ const char* projectModelVertices(std::span<const ModelMotionVertex> vertices,
 const char* projectModelVerticesReference(std::span<const ModelMotionVertex> vertices,
                                           std::span<const ModelMotionTexture> textures, const double* cur,
                                           const double* prev, ModelGpuVertex* out);
+// The matrices of VSModelWorld: cur and prev moved to `origin` (a world position near the projected ones), so that
+// (position - origin) * matrix in 32 bits is position * matrix in 64. false when something is not finite.
+bool modelProjection(const float* origin, const double* cur, const double* prev, float* current, float* previous,
+                     float* originOut);
 } // namespace detail
 
 // Offline CPU-only D3DCompile of embedded HLSL, cs/vs/ps_5_0. No device needed.
@@ -106,6 +111,11 @@ public:
     // Rasterize verified native current/previous poses over camera motion.
     // Only depth-matching, opaque or alpha-tested fragments may replace it.
     bool modelMotion(std::span<const ModelMotionVertex>, std::span<const ModelMotionTexture>);
+    // Where modelMotion projects its vertices (default: on the GPU). Both give the same motion (test_nr_guides).
+    void projectModelsOnGpu(bool on);
+    // Whether modelMotion also covers the pixels along a model's edges that its triangles touch without covering their
+    // centres (default: on). Returns whether it will: the device may lack conservative rasterisation.
+    bool modelMotionRims(bool on);
     // Lifetime allocation count for diagnosing motion-guide resource churn.
     uint64_t modelAlphaAllocations() const;
     // Borrowed handles, invalid after resize/destruction. Failed prepare clears

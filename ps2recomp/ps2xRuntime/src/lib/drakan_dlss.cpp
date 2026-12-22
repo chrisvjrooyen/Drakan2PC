@@ -207,6 +207,7 @@ void sceneSink(PS2Runtime& runtime, const gsr::SceneGuideCamera& camera, void*) 
                 }();
                 capture.motionOnly = motionOnlyAllowed && lease->gs->sceneModelsMotionOnly();
                 capture.posedFused = drakan_scene_models::Capture::posedFusedDefault() && !gsr::dlssCanyonToggledOff();
+                capture.poseOnly = drakan_scene_models::Capture::poseOnlyDefault() && !gsr::dlssCpuToggledOff();
                 auto models = capture.capture(ram, bytes, topology, includeSkyForComparison, g_riftCrystal);
                 shadowFrame.begin(models);
                 if (!wasOn || checks % 120 == 0)

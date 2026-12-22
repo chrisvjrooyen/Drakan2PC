@@ -36,6 +36,7 @@ inline void levelHistoryReset(D3D11Backend::Impl& s) {
     s.camPrevValid = false;
     s.neuralPrevious = {};
     s.modelMotion.reset();
+    s.modelWorker.finish();
     s.pendingModels.ready = false;
     s.pendingModels.scene.reset();
     s.pendingModels.previous.reset();
@@ -46,6 +47,16 @@ inline void levelHistoryReset(D3D11Backend::Impl& s) {
 inline void sceneModelsNoted(D3D11Backend::Impl& s) {
     // Keep both snapshots alive until this world's motion preparation runs.
     if (s.nativeModels && s.modelMotion.previous() && (s.neuralEnabled || s.combinedSr) && s.surfaceBuilder->async()) {
+        auto& target = s.pendingModels;
+        const bool newPath = !dlssCpuToggledOff();
+        // The world's end sends the snapshot again when a native shadow claimed a caster (drakan_dlss.cpp). Its poses
+        // are the ones already prepared or being prepared. (GSR_MOTION_PREPARE_VERIFY prepares both and logs them.)
+        if (newPath && target.ready && target.scene && s.nativeModels->poses &&
+            target.scene->poses == s.nativeModels->poses && target.previous == s.modelMotion.previous() &&
+            !runtimeFlags().motionPrepareVerify) {
+            target.scene = s.nativeModels;
+            return;
+        }
         auto prepare = [&s, scene = s.nativeModels, previous = s.modelMotion.previous(), epoch = s.motionEpoch] {
             auto& pending = s.pendingModels;
             motion::Models::prepareFrom(previous.get(), *scene, false, pending.frame, pending.scratch);
@@ -65,11 +76,22 @@ inline void sceneModelsNoted(D3D11Backend::Impl& s) {
                              (unsigned long long)epoch, (const void*)scene.get(), pending.frame.vertices.size(),
                              pending.frame.textures.size(), (unsigned long long)hash);
             }
-            pending.scene = scene;
-            pending.previous = previous;
-            pending.ready = true;
         };
-        if (s.surfaceBuilder->preferIndependentPreparation())
+        // GSR_MODEL_MOTION_WORKER (default on): on a thread of its own, so that the surface builder's draw jobs do not
+        // wait for it nor it for them. It reads the two snapshots only. One preparation at a time writes the frame:
+        // the previous one is over here unless its world was never resolved.
+        const bool onWorker = newPath && runtimeFlags().modelMotionWorker;
+        s.modelWorker.finish();
+        if (onWorker && !target.onWorker)
+            s.drainSurfaces();
+        // Read by prepareModelGuides after the preparation is complete (modelWorker.finish() or the builder's drain).
+        target.scene = s.nativeModels;
+        target.previous = s.modelMotion.previous();
+        target.ready = true;
+        target.onWorker = onWorker;
+        if (onWorker)
+            s.modelWorker.submit(std::move(prepare));
+        else if (s.surfaceBuilder->preferIndependentPreparation())
             s.surfaceBuilder->stageIndependentTask(std::move(prepare));
         else
             s.surfaceBuilder->submitTask(std::move(prepare));

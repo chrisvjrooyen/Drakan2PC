@@ -344,10 +344,12 @@ int main(int argc, char** argv) {
                 // is hidden and comes back somewhere else (no previous transform may be invented for that).
                 Capture full, lean;
                 lean.motionOnly = true;
+                lean.posedVerify = true; // poses alone (poseOnly, the default) against their triangles
                 gsr::motion::Models fullHistory, leanHistory;
                 full.capture(ram.data(), uint32_t(ram.size()), 7);
                 lean.capture(ram.data(), uint32_t(ram.size()), 7);
                 unsigned leftOut = 0, carried = 0, moving = 0;
+                uint64_t poses = 0;
                 size_t stillVertices = 0;
                 for (unsigned frame = 0; frame < 40; ++frame) {
                     put(pose, float(100 + frame));
@@ -363,6 +365,15 @@ int main(int argc, char** argv) {
                     const auto b = lean.capture(ram.data(), uint32_t(ram.size()), 7);
                     assert(!a->motionOnly && b->motionOnly);
                     assert(a->instances.size() == b->instances.size() + b->unchangedInstances);
+                    // describes(): the posed and the static model, left out or not, but nothing hidden; and only
+                    // while the capture runs. The two snapshots are two captures.
+                    assert(!describes(object2));
+                    enabled = true;
+                    assert(described.size() == a->instances.size() && describes(object | 0x20000000u) &&
+                           describes(object2) == (frame < 32 || frame >= 34) && !describes(object + 4));
+                    enabled = false;
+                    assert(b->poses && b->poses == a->poses && b->poses != poses);
+                    poses = b->poses;
                     const auto fa = fullHistory.prepare(*a, false), fb = leanHistory.prepare(*b, false);
                     assert(fa.matched == fb.matched && fa.vertices.size() == fb.vertices.size());
                     for (size_t v = 0; v < fa.vertices.size(); ++v)
@@ -386,6 +397,48 @@ int main(int argc, char** argv) {
                     leanHistory.commit(b);
                 }
                 assert(moving == 4 && leftOut >= 30 && carried == 4);
+                assert(lean.posedVerifyChecked >= 40 && lean.posedVerifyDiffer == 0);
+                {
+                    // A pose alone has no triangles of its own; one with a position out of range is refused like the
+                    // others. A mesh of triangles and a pose of the same model are one topology.
+                    const auto alone = lean.capture(ram.data(), uint32_t(ram.size()), 7);
+                    const auto& mesh = *alone->meshes[alone->instances[0].mesh];
+                    assert(alone->instances[0].object == object && mesh.posed && !mesh.pose.empty());
+                    assert(mesh.triangles.empty() && mesh.triangleCount() > 0);
+                    lean.poseOnly = false;
+                    const auto whole = lean.capture(ram.data(), uint32_t(ram.size()), 7);
+                    const auto& triangles = *whole->meshes[whole->instances[0].mesh];
+                    assert(!triangles.posed && triangles.topology == mesh.topology);
+                    assert(triangles.triangles.size() == mesh.triangleCount());
+                    for (size_t n = 0; n < mesh.triangleCount(); ++n)
+                        for (unsigned c = 0; c < 3; ++c)
+                            assert(!std::memcmp(triangles.position(n, c), mesh.position(n, c), 12));
+                    lean.poseOnly = true;
+                    put(pose, 2e7f);
+                    const auto refused = lean.capture(ram.data(), uint32_t(ram.size()), 7);
+                    assert(refused->instances.size() + refused->unchangedInstances ==
+                           full.capture(ram.data(), uint32_t(ram.size()), 7)->instances.size());
+                    for (const auto& instance : refused->instances)
+                        assert(refused->meshes[instance.mesh]->triangleCount() > 0);
+                    put(pose, 3.f);
+                }
+                {
+                    // Texture stamps: a motion-only refresh sees a changed texel word, palette or flag; the alpha a
+                    // cut-out material is tested with is current after the next refresh pass.
+                    put(pixels, 0x00402010u);
+                    std::shared_ptr<gsr::SceneModels> seen;
+                    for (unsigned i = 0; i < 40; ++i)
+                        seen = lean.capture(ram.data(), uint32_t(ram.size()), 7);
+                    assert(seen->textures.size() == 1 && seen->textures[0]->pixels[0] == 0x00402010u);
+                    const auto kept = seen->textures[0];
+                    for (unsigned i = 0; i < 40; ++i)
+                        seen = lean.capture(ram.data(), uint32_t(ram.size()), 7);
+                    assert(seen->textures[0] == kept); // unchanged: the same object
+                    put(pixels, 0x80402010u);
+                    for (unsigned i = 0; i < 40; ++i)
+                        lean.capture(ram.data(), uint32_t(ram.size()), 7);
+                }
+                std::cout << "Motion-only poses without triangles give the motion of the full snapshot\n";
                 put(object2 + 0x14, 250.f);
                 quick.capture(ram.data(), uint32_t(ram.size()), 7);
                 plain.capture(ram.data(), uint32_t(ram.size()), 7);
@@ -453,6 +506,7 @@ int main(int argc, char** argv) {
         source->instances.push_back(actor);
         actor.object += 0x120;
         source->instances.push_back(actor);
+        source->poses = 41;
         drakan_shadow::Frame frame;
         frame.record(source->instances[0].object, 7); // outside a world: ignored
         frame.begin(source);
@@ -462,6 +516,7 @@ int main(int argc, char** argv) {
         frame.record(source->instances[0].object, 7);
         auto result = frame.finish();
         assert(result->instances[0].nativeShadow && !result->instances[1].nativeShadow);
+        assert(result->poses == 41);                  // the same poses: the renderer keeps the motion it prepared
         assert(!source->instances[0].nativeShadow);   // queued earlier snapshot remains immutable
         assert(!frame.finish());                      // a second end-world does not republish an old result
         frame.record(source->instances[1].object, 7); // after end-world: ignored
