@@ -631,7 +631,8 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
     b.choice(
          "video.frame_generation", "Frame generation",
          "The graphics card adds images between the frames of the game, so movement looks smoother. The game itself "
-         "does not run faster and does not react sooner. 3x and 4x need a GeForce RTX 50 card.",
+         "does not run faster and does not react sooner. It only helps while your screen can show more frames per "
+         "second than the game makes, and pauses by itself otherwise. 3x and 4x need a GeForce RTX 50 card.",
          {{"off", "Off"}, {"2x", "2x"}, {"3x", "3x"}, {"4x", "4x"}}, false,
          caps.frameGeneration || v.frameGeneration != "off")
         .needs = "Needs the Direct3D 11 renderer.";
