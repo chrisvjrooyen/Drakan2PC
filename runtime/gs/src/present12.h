@@ -106,6 +106,7 @@ private:
     void presentLoop();
     void run(const Job& job);
     void fail(std::string why);
+    void watchDisplay();
 
     Generator12& m_generator;
     HWND m_window = nullptr;
@@ -129,7 +130,8 @@ private:
     uint32_t m_worldIndex = WorldRing::kNone;  // being drawn
     uint32_t m_worldLatest = WorldRing::kNone; // finished last, may still be presented
 
-    std::thread m_thread;
+    std::thread m_thread, m_watch;
+    std::atomic<bool> m_stopWatch{false};
     mutable std::mutex m_mutex;
     std::condition_variable m_wake, m_idle;
     std::deque<Job> m_jobs;

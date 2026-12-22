@@ -17,7 +17,8 @@ Before every run the tool waits (up to `--wait-quiet` seconds) until at most `--
 replay tool (`gsr_*`) or compiler (`cl.exe`, `link.exe`) is running, and records what ran before and during the run.
 A run that started on a busy machine is marked and left out of the tables unless `--keep-busy` is given. Runs of
 every copy of this tool on the machine take turns (a lock in the temp folder), so two of our own games never measure
-each other.
+each other. That check knows a few program names only, so every window also records the processor cores that everything
+except the game used ("other cores"); a pair whose two windows differ by more than 2 of them is marked with `*`.
 
 `--foreground` runs the game as the activated, focused window (`DRAKAN_NO_ACTIVATE=0`; the harness default keeps the
 window behind the others and never activates it) and records how often the foreground window belonged to the game
@@ -183,6 +184,60 @@ def exe_of(pid: int) -> str:
         kernel32.CloseHandle(handle)
 
 
+UNEVEN_CORES = 2.0  # a pair whose windows differ by more in "other cores" compares the load, not the game
+
+
+def foreign_cores(samples: list[tuple[float, float, float]], start: float, end: float) -> float | None:
+    """Mean number of cores used by everything except the game between two times. A sample is (milliseconds, busy
+    seconds of all cores, CPU seconds of the game), both counted up. None with fewer than two samples in between."""
+    inside = [s for s in samples if start <= s[0] <= end]
+    if len(inside) < 2 or inside[-1][0] <= inside[0][0]:
+        return None
+    (t0, busy0, game0), (t1, busy1, game1) = inside[0], inside[-1]
+    return max(0.0, 1000.0 * ((busy1 - busy0) - (game1 - game0)) / (t1 - t0))
+
+
+def uneven(a: float | None, b: float | None) -> bool:
+    return a is not None and b is not None and abs(a - b) > UNEVEN_CORES
+
+
+def cpu_sample(process: int) -> tuple[float, float, float] | None:
+    """One sample for foreign_cores(). The time is that of the `[ft] F` lines (the performance counter)."""
+    kernel32 = ctypes.windll.kernel32
+    now, rate = ctypes.c_int64(), ctypes.c_int64()
+    kernel32.QueryPerformanceCounter(ctypes.byref(now))
+    kernel32.QueryPerformanceFrequency(ctypes.byref(rate))
+    idle, kernel, user = ctypes.c_uint64(), ctypes.c_uint64(), ctypes.c_uint64()  # FILETIME, 100 ns; kernel has idle
+    made, gone, own_kernel, own_user = ctypes.c_uint64(), ctypes.c_uint64(), ctypes.c_uint64(), ctypes.c_uint64()
+    if not kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+        return None
+    if not kernel32.GetProcessTimes(ctypes.c_void_p(process), ctypes.byref(made), ctypes.byref(gone), ctypes.byref(own_kernel), ctypes.byref(own_user)):  # fmt: skip
+        return None
+    busy, game = kernel.value + user.value - idle.value, own_kernel.value + own_user.value
+    return 1000.0 * now.value / rate.value, busy / 1e7, game / 1e7
+
+
+def process_of(exe: Path) -> int:
+    """Process id of the program that runs from this path, 0 without one. Direct: tasklist can take a minute here."""
+    ids, size, want = (ctypes.c_ulong * 8192)(), ctypes.c_ulong(0), str(exe.resolve()).lower()
+    ctypes.windll.kernel32.K32EnumProcesses(ids, ctypes.sizeof(ids), ctypes.byref(size))
+    return next((pid for pid in ids[: size.value // 4] if pid and exe_of(pid).lower() == want), 0)
+
+
+def watch_cpu(stop: threading.Event, exe: Path, samples: list) -> None:
+    """Twice a second one cpu_sample() of the game that runs from the benchmarked exe's path."""
+    kernel32, process = ctypes.windll.kernel32, 0
+    while not process and not stop.wait(1):
+        pid = process_of(exe)
+        process = kernel32.OpenProcess(0x1000, False, pid) if pid else 0  # PROCESS_QUERY_LIMITED_INFORMATION
+    while not stop.wait(0.5):
+        sample = cpu_sample(process)
+        if sample:
+            samples.append(sample)
+    if process:
+        kernel32.CloseHandle(ctypes.c_void_p(process))
+
+
 def watch(stop: threading.Event, exe: Path, samples: list, fg: list) -> None:
     """Samples the machine load and whether the game owns the foreground window while a run is going. Our game is
     the drakan.exe that runs from the benchmarked exe's path."""
@@ -232,8 +287,9 @@ def percentile(ordered: list[float], fraction: float) -> float:
     return ordered[min(len(ordered) - 1, int(fraction * len(ordered)))]
 
 
-def measure(log: Path) -> dict:
-    """Per mode of the run: the numbers of its window (the log between `shot a_<mode>` and `shot b_<mode>`)."""
+def measure(log: Path, cpu: list = ()) -> dict:
+    """Per mode of the run: the numbers of its window (the log between `shot a_<mode>` and `shot b_<mode>`). `cpu`
+    holds the samples of watch_cpu()."""
     windows, cur = {}, None
     for line in log.read_text(errors="replace").splitlines():
         s = SHOT.match(line)
@@ -280,6 +336,7 @@ def measure(log: Path) -> dict:
             "frame_ms_p99": percentile(ordered, 0.99),
             "frame_ms_p999": percentile(ordered, 0.999),
             "frame_ms_max": ordered[-1],
+            "foreign_cores": foreign_cores(cpu, w["flips"][0], w["flips"][-1]),
         }
         worlds = sum(p["flips2/s"] for p in perf)
         if perf and worlds:
@@ -319,6 +376,7 @@ COLUMNS = [
     ("frame_ms_p99", "1 % low ms", "{:.1f}"),
     ("frame_ms_p999", "0.1 % low ms", "{:.1f}"),
     ("frame_ms_max", "longest ms", "{:.0f}"),
+    ("foreign_cores", "other cores", "{:.1f}"),
     ("ee_ms_per_world", "EE cpu ms", "{:.2f}"),
     ("thread:VU1Worker", "VU1 cpu ms", "{:.2f}"),
     ("thread:GSWorker", "GS cpu ms", "{:.2f}"),
@@ -366,9 +424,12 @@ def report(folder: Path, keep_busy: bool = False) -> int:
             if r["foreground_share"] is None
             else f", game in foreground {100 * r['foreground_share']:.0f} % of samples"
         )
+        cores = [(m, w.get("foreign_cores")) for m, w in r["windows"].items()]
+        other = ", other cores " + " ".join(f"{m} {'n/a' if c is None else f'{c:.1f}'}" for m, c in cores)
         print(
             f"  {r['variant']}-{r['repeat']}: exit {r['exit']}, before {r['load_before']}, waited {r['waited_s']:.0f} s, "
-            f"peak during {r['load_peak']}{fg}{'' if r['quiet_at_start'] else '  ** busy at start **'}"
+            f"peak during {r['load_peak']}{other if cores else ''}{fg}"
+            f"{'' if r['quiet_at_start'] else '  ** busy at start **'}"
         )
     variants = list(dict.fromkeys(r["variant"] for r in runs))
     modes = list(dict.fromkeys(m for r in runs for m in r["windows"]))
@@ -384,22 +445,23 @@ def report(folder: Path, keep_busy: bool = False) -> int:
         if len(variants) >= 2:
             base = variants[0]
             for other in variants[1:]:
-                pairs = []
+                pairs, marks = [], []
                 for repeat in sorted({r["repeat"] for r in used}):
                     a = [r for r in used if r["repeat"] == repeat and r["variant"] == base and mode in r["windows"]]
                     b = [r for r in used if r["repeat"] == repeat and r["variant"] == other and mode in r["windows"]]
                     if a and b:
-                        pairs.append(
-                            (a[0]["windows"][mode]["frame_ms_median"], b[0]["windows"][mode]["frame_ms_median"])
-                        )
+                        first, second = a[0]["windows"][mode], b[0]["windows"][mode]
+                        pairs.append((first["frame_ms_median"], second["frame_ms_median"]))
+                        marks.append(uneven(first.get("foreign_cores"), second.get("foreign_cores")))
                 if pairs:
                     faster = sum(b < a for a, b in pairs)
                     change = [100.0 * (b - a) / a for a, b in pairs]
                     print(
                         f"pairs {base} -> {other}, median frame ms: "
-                        + ", ".join(f"{a:.2f}->{b:.2f}" for a, b in pairs)
+                        + ", ".join(f"{a:.2f}->{b:.2f}{'*' * m}" for (a, b), m in zip(pairs, marks, strict=True))
                         + f"; {other} faster in {faster} of {len(pairs)}, median change {statistics.median(change):+.1f} % "
                         f"({min(change):+.1f} to {max(change):+.1f})"
+                        + (f"; * other cores differ by more than {UNEVEN_CORES:.0f}" if any(marks) else "")
                     )
     (folder / "summary.json").write_text(json.dumps(summary, indent=1))
     return 0 if len(used) == len(runs) else 1
@@ -490,13 +552,18 @@ def main() -> int:
                 if quiet(before, a.quiet_games) or waited >= a.wait_quiet:
                     break
                 release_lock()
-            samples, fg, stop = [], [], threading.Event()
+            samples, fg, cpu, stop = [], [], [], threading.Event()
 
-            watcher = threading.Thread(target=watch, args=(stop, a.exe, samples, fg), daemon=True)
-            watcher.start()
+            watchers = [
+                threading.Thread(target=watch, args=(stop, a.exe, samples, fg), daemon=True),
+                threading.Thread(target=watch_cpu, args=(stop, a.exe, cpu), daemon=True),
+            ]
+            for watcher in watchers:
+                watcher.start()
             code = subprocess.run(cmd, capture_output=True, text=True).returncode
             stop.set()
-            watcher.join()
+            for watcher in watchers:
+                watcher.join()
             release_lock()
             log = folder / run / "drakan.log"
             for profile in ("hostprof.csv", "hostprof_stacks.csv"):  # PS2X_HOSTPROF writes next to the exe
@@ -506,7 +573,7 @@ def main() -> int:
             runs.append({"variant": name, "repeat": repeat, "env": common + extra, "exit": code, "load_before": before,
                          "waited_s": waited, "quiet_at_start": quiet(before, a.quiet_games), "load_peak": peak,
                          "foreground_share": (sum(fg) / len(fg)) if fg else None,
-                         "windows": measure(log) if log.is_file() else {}})  # fmt: skip
+                         "windows": measure(log, cpu) if log.is_file() else {}})  # fmt: skip
             got = runs[-1]["windows"]
             print(
                 f"{run}: exit {code}, " + ", ".join(f"{m} {w['world_fps']:.1f} fps" for m, w in got.items()), flush=True

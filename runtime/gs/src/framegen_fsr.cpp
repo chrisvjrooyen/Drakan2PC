@@ -53,6 +53,7 @@ public:
 
     HRESULT createSwapChain(HWND window, const DXGI_SWAP_CHAIN_DESC1& desc, ComPtr<IDXGISwapChain3>& chain) override {
         destroyContexts();
+        m_stopped = false;
         setFailure({});
         DXGI_SWAP_CHAIN_DESC1 copy = desc;
         ComPtr<IDXGISwapChain4> replacement;
@@ -80,14 +81,14 @@ public:
     }
 
     void suspend() override {
-        if (m_chainContext) {
+        if (m_chainContext && !lost()) {
             ffxDispatchDescFrameGenerationSwapChainWaitForPresentsDX12 wait{};
             wait.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_WAIT_FOR_PRESENTS_DX12;
-            m_api.dispatch(&m_chainContext, &wait.header);
+            check("waiting for the last images", m_api.dispatch(&m_chainContext, &wait.header));
         }
         // Off first: the swap chain must not call into a context that is gone. Its size belongs to the old window.
         if (m_context) {
-            configure(nullptr);
+            configure(nullptr); // also after a failure
             m_api.destroy(&m_context, nullptr);
             m_context = nullptr;
         }
@@ -97,8 +98,10 @@ public:
 
     void begin(const GeneratorFrame& frame) override {
         ++m_frame;
-        pace(frame);
         m_ready = false;
+        if (m_stopped)
+            return;
+        pace(frame);
         if (frame.generate && !m_context && !createContext(frame))
             return;
         if (!m_context)
@@ -130,8 +133,7 @@ public:
         std::copy_n(camera.cameraUp, 3, prepare.cameraUp);
         std::copy_n(camera.cameraRight, 3, prepare.cameraRight);
         std::copy_n(camera.cameraForward, 3, prepare.cameraForward);
-        if (const auto result = m_api.dispatch(&m_context, &prepare.header); result != FFX_API_RETURN_OK)
-            refuse("preparation", result);
+        m_ready = check("preparation", m_api.dispatch(&m_context, &prepare.header));
         m_reset = frame.reset;
     }
 
@@ -157,21 +159,27 @@ private:
     static ffxReturnCode_t generate(ffxDispatchDescFrameGeneration* params, void* self) {
         auto& g = *static_cast<FsrGenerator*>(self);
         params->reset = params->reset || g.m_reset;
+        if (g.m_stopped)
+            return FFX_API_RETURN_ERROR_RUNTIME_ERROR;
         const auto result = g.m_api.dispatch(&g.m_context, &params->header);
-        if (result == FFX_API_RETURN_OK)
+        if (g.check("generation", result))
             g.m_generated = std::max(1u, params->numGeneratedFrames);
-        else
-            g.refuse("generation", result);
         return result;
     }
+    bool lost() const { return FAILED(m_device->GetDeviceRemovedReason()); }
     void setFailure(std::string text) {
         std::lock_guard lock(m_textMutex);
         m_failure = std::move(text);
     }
-    void refuse(const char* what, ffxReturnCode_t result) {
-        if (++m_refused >= 5) // one odd frame is no reason to stop
-            setFailure(std::string("FSR Frame Generation stopped (") + what + ", result " + std::to_string(result) +
-                       ")");
+    // The first error ends frame generation: AMD's runtime does not recover, and the next call may end the game.
+    bool check(const char* what, ffxReturnCode_t result) {
+        if (result == FFX_API_RETURN_OK)
+            return true;
+        if (!m_stopped.exchange(true))
+            setFailure(lost() ? std::string("the graphics device stopped during FSR Frame Generation")
+                              : std::string("FSR Frame Generation stopped (") + what + ", result " +
+                                    std::to_string(result) + ")");
+        return false;
     }
 
     bool createContext(const GeneratorFrame& frame) {
@@ -199,10 +207,8 @@ private:
             create.flags |= FFX_FRAMEGENERATION_ENABLE_DEBUG_CHECKING;
         if (const auto result = m_api.create(&m_context, &create.header, nullptr); result != FFX_API_RETURN_OK) {
             m_context = nullptr;
-            setFailure("FSR Frame Generation did not start (result " + std::to_string(result) + ")");
-            return false;
+            return check("start", result);
         }
-        m_refused = 0;
         std::lock_guard lock(m_textMutex);
         m_version = fsr::contextVersion(m_api, m_context);
         std::fprintf(stderr, "[framegen] FSR Frame Generation %s: %ux%u from %ux%u guides\n", m_version.c_str(),
@@ -231,7 +237,7 @@ private:
         config.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_KEYVALUE_DX12;
         config.key = FFX_API_CONFIGURE_FG_SWAPCHAIN_KEY_FRAMEPACINGTUNING;
         config.ptr = &tuning;
-        if (m_api.configure(&m_chainContext, &config.header) == FFX_API_RETURN_OK)
+        if (check("pacing", m_api.configure(&m_chainContext, &config.header)))
             m_margin = tuning.safetyMarginInMs;
     }
 
@@ -252,10 +258,9 @@ private:
             config.HUDLessColor = shared(frame->hudless);
             config.generationRect = rect(frame->view);
         }
-        if (const auto result = m_api.configure(&m_context, &config.header); result != FFX_API_RETURN_OK) {
-            refuse("configuration", result);
+        m_enabled = frame != nullptr;
+        if (!check("configuration", m_api.configure(&m_context, &config.header)))
             return false;
-        }
         if (!m_messages && std::getenv("GSR_FRAMEGEN_LOG")) {
             m_messages = true;
             ffxConfigureDescGlobalDebug debug{};
@@ -263,10 +268,10 @@ private:
             debug.effectId = FFX_API_EFFECT_ID_FRAMEGENERATION;
             debug.fpMessage = &message;
             debug.debugLevel = FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_WARNINGS;
-            m_api.configure(&m_context, &debug.header);
+            if (m_api.configure(&m_context, &debug.header) != FFX_API_RETURN_OK) // only the messages are missing then
+                std::fprintf(stderr, "[framegen] FSR gives no messages\n");
         }
-        m_enabled = frame != nullptr;
-        return true;
+        return !m_stopped;
     }
 
     void destroyContexts() {
@@ -290,7 +295,8 @@ private:
     uint64_t m_frame = 0;
     PacingMargin m_pacing;
     float m_margin = -1; // the one the swap chain has, -1 = not set yet
-    uint32_t m_generated = 0, m_refused = 0;
+    uint32_t m_generated = 0;
+    std::atomic<bool> m_stopped{false};
     bool m_enabled = false, m_ready = false, m_reset = false, m_messages = false;
     mutable std::mutex m_textMutex;
     std::string m_failure, m_version;
@@ -300,6 +306,7 @@ class FsrLibrary final : public Library {
 public:
     void load(LUID adapter) override {
         Support result;
+        m_adapter = adapter;
         result.available = start(adapter, result);
         result.known = true;
         std::fprintf(stderr, "[framegen] FSR Frame Generation: %s\n",
@@ -312,6 +319,14 @@ public:
         return m_support;
     }
     Generator12* generator(std::string& status) override {
+        if (m_generator && FAILED(m_generator->device()->GetDeviceRemovedReason())) { // on again after a lost device
+            m_generator.reset();
+            Support again;
+            if (!start(m_adapter, again)) {
+                status = again.reason;
+                return nullptr;
+            }
+        }
         if (!m_generator)
             status = "AMD's runtime did not start";
         return m_generator.get();
@@ -345,6 +360,7 @@ private:
             support.reason = "AMD's runtime has no frame generation for this card";
             return false;
         }
+        m_versions.clear();
         for (const auto& version : found)
             m_versions += (m_versions.empty() ? "" : ", ") + version.name;
         support.maxMultiplier = 2;
@@ -353,6 +369,7 @@ private:
     }
     mutable std::mutex m_mutex;
     Support m_support;
+    LUID m_adapter{};
     std::string m_versions;
     std::unique_ptr<FsrGenerator> m_generator;
 };
