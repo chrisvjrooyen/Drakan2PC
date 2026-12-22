@@ -426,6 +426,27 @@
     "fr": "Démarrage d’une compilation complète",
     "it": "Avvio di una compilazione completa"
   },
+  "fsr_optional": {
+    "de": "AMD FSR (optional)",
+    "en": "AMD FSR (optional)",
+    "es": "AMD FSR (opcional)",
+    "fr": "AMD FSR (facultatif)",
+    "it": "AMD FSR (facoltativo)"
+  },
+  "fsr_prompt": {
+    "de": "Lizenz akzeptieren und FSR aktivieren? [j/N]",
+    "en": "Accept the licence and enable FSR? [y/N]",
+    "es": "¿Aceptar la licencia y activar FSR? [s/N]",
+    "fr": "Accepter la licence et activer FSR ? [o/N]",
+    "it": "Accettare la licenza e attivare FSR? [s/N]"
+  },
+  "fsr_terms": {
+    "de": "Akzeptiere die Lizenz von AMD, um das Bild mit FSR hochzuskalieren (mehr fps bei hoher Auflösung).",
+    "en": "Accept AMD's licence to enable FSR upscaling (more fps at high resolutions).",
+    "es": "Acepta la licencia de AMD para activar el escalado FSR (más fps en resoluciones altas).",
+    "fr": "Acceptez la licence d'AMD pour activer la mise à l'échelle FSR (plus d'ips en haute résolution).",
+    "it": "Accetta la licenza AMD per attivare l'upscaling FSR (più fps alle alte risoluzioni)."
+  },
   "full_build": {
     "de": "Vollständiger Build, meist 1 bis 2 Stunden",
     "en": "Full build, typically 1 to 2 hours",
