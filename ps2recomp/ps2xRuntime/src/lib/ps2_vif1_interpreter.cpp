@@ -1,4 +1,5 @@
 // Based on Blackline Interactive implementation
+#include "runtime/ps2_bus_cuts.h"
 #include "runtime/ps2_memory.h"
 #include "drakan_vu1_hook.h"
 #include "drakan_object_motion.h"
@@ -369,7 +370,9 @@ void PS2Memory::processVIF1Data(const uint8_t* data, uint32_t sizeBytes, uint32_
 
     uint32_t pos = 0;
     // Whether this job carries object scopes (only with an upscaler or neural rendering); the same for all of it.
-    const bool objectMotion = drakan_object_motion::tracking();
+    // PS2X_BUS_CUTS=0 (comparison): asked at every command, as before.
+    const bool jobHasScopes = drakan_object_motion::tracking(), askAlways = ps2x_bus_cuts::off();
+    const auto objectMotion = [&] { return askAlways ? drakan_object_motion::tracking() : jobHasScopes; };
 
     while (pos + 4 <= sizeBytes) {
         if (m_vif1PendingPath2ImageQwc != 0u) {
@@ -400,7 +403,7 @@ void PS2Memory::processVIF1Data(const uint8_t* data, uint32_t sizeBytes, uint32_
         memcpy(&cmd, data + pos, 4);
         if (vu1batch::captureActive)
             vu1batch::command(this, cmd, pos + offsetBase);
-        if (objectMotion) {
+        if (jobHasScopes || askAlways) {
             if (drakan_object_motion::boundary(pos + offsetBase) &&
                 (!vu1batch::captureActive || !vu1batch::captureDrain(this)) && m_gifArbiter && !m_gifArbiter->empty())
                 m_gifArbiter->drain();
@@ -460,7 +463,7 @@ void PS2Memory::processVIF1Data(const uint8_t* data, uint32_t sizeBytes, uint32_
         } else if (opcode == VIF_FLUSHE || opcode == VIF_FLUSH || opcode == VIF_FLUSHA) {
             continue;
         } else if (opcode == VIF_MSCAL || opcode == VIF_MSCALF) {
-            if (objectMotion) {
+            if (objectMotion()) {
                 uint32_t motionFlags = 0;
                 std::memcpy(&motionFlags, getVU1Data() + 7u * 16u, 4);
                 if (vu1batch::captureActive)
@@ -488,7 +491,7 @@ void PS2Memory::processVIF1Data(const uint8_t* data, uint32_t sizeBytes, uint32_
                 m_vu1MscalCallback(startPC, runTop, runItop);
             continue;
         } else if (opcode == VIF_MSCNT) {
-            if (objectMotion) {
+            if (objectMotion()) {
                 uint32_t motionFlags = 0;
                 std::memcpy(&motionFlags, getVU1Data() + 7u * 16u, 4);
                 if (vu1batch::captureActive)
