@@ -307,6 +307,11 @@ struct WgpuBackend::Impl {
     bool rayReflections = runtimeFlags().rayReflections;
     bool rayShadows = runtimeFlags().rayShadows;
     bool rayGlobalIllumination = runtimeFlags().rayGlobalIllumination;
+    // Some effect reads the world's depth (gs_draw.inl).
+    bool readableWorldDepth() const {
+        return upMode || neuralEnabled || modernWater || rayShadows || rayReflections || rayGlobalIllumination ||
+               cfg.ambientOcclusion != AmbientOcclusion::Off;
+    }
     std::unique_ptr<ray::WgpuRay> rayPass;
     // The ray programs, compiled on a background thread when the device allows it (native): rayPass stays null until
     // a world frame adopts them (acquireRayPass), and frames meanwhile draw without ray effects. Never waits.

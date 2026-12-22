@@ -487,7 +487,7 @@ static_assert(sizeof(vp::Constants) % 16u == 0 && sizeof(vp::Pass) % 16u == 0, "
 bool D3D11Backend::Impl::prepareProgramMotion(RT& rt, const GsDrawState& s, const VertexProgramBatch& batch, float sx,
                                               float sy) {
     ProgramGpu& g = programState();
-    const bool active = motionWorldOpen && (neuralEnabled || upMode) && rt.neuralState == 1;
+    const bool active = motionWorldOpen && (neuralEnabled || upMode || frameGenGuides()) && rt.neuralState == 1;
     if (!active || !ensureMotionTarget(rt))
         return false;
     CpuProfile::Scope profile(cpuProfile, CpuProfile::ProgramMotion);

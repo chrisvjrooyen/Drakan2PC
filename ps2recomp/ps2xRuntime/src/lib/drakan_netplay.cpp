@@ -1834,6 +1834,12 @@ void dismissNotice() {
     g_state.endNotice.clear();
 }
 
+bool resumeLobbyAtTitle() {
+    std::lock_guard<std::mutex> l(g_stM);
+    return policy::resumeLobby(g_state.inSession, g_state.conn == Conn::Rejected, g_state.conn == Conn::Connected,
+                               g_state.phase == Phase::Lobby || g_state.phase == Phase::Results);
+}
+
 State state() {
     State s;
     {

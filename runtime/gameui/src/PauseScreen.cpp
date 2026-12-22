@@ -21,6 +21,7 @@ using detail::fmtInt;
 constexpr float kMargin = 96;
 constexpr float kPanelH = 660;
 constexpr float kStatusW = 560, kStatusX = kDesignW - kMargin - kStatusW;
+constexpr Rect kOriginalMenu{312, 248, 618, 660}, kOriginalStatus{952, 248, 656, 660};
 // The menu column's geometry is skin-driven ([layout] pause_*; defaults 96 / 560 / 160 / 88 / 104).
 float menuX() {
     return skinNumber("pause_menu_x", kMargin);
@@ -614,8 +615,15 @@ std::vector<PauseRow> PauseScreen::rowsOf(PausePage p, bool showIssueReporting) 
     return applyRowOrder(page, std::move(r), [](PauseRow x) { return pauseRowId(x); });
 }
 
-std::vector<PauseRow> PauseScreen::rows() const {
-    return rowsOf(page_, cfg_.showIssueReporting);
+std::vector<PauseRow> PauseScreen::pageRows(PausePage page) const {
+    if (cfg_.screen.original && page == PausePage::Root) {
+        std::vector<PauseRow> r{PauseRow::PcSettings};
+        if (cfg_.showIssueReporting)
+            r.push_back(PauseRow::ReportIssue);
+        r.insert(r.end(), {PauseRow::Quit, PauseRow::Back});
+        return r;
+    }
+    return rowsOf(page, cfg_.showIssueReporting);
 }
 
 bool PauseScreen::rowEnabled(PauseRow r, const PauseState& st) const {
@@ -650,6 +658,8 @@ const HitTarget* PauseScreen::findTarget(const TargetId& id) const {
 Rect PauseScreen::rowRect(PausePage p, int i) const {
     if (isCard(p))
         return design::pause::cardRow(i, static_cast<int>(rowsOf(p).size()));
+    if (cfg_.screen.original)
+        return {kOriginalMenu.x + 30, kOriginalMenu.y + 54 + static_cast<float>(i) * 112, kOriginalMenu.w - 60, 86};
     return shifted(design::pause::row(i));
 }
 
@@ -708,10 +718,11 @@ void PauseScreen::buildHints(const PauseState& st) {
                           : kind == PauseRowKind::Choice ? menuText("Change")
                                                          : menuText("Select"),
                           en});
-    hints_.push_back(
-        {Prompt::Back,
-         isCard(page_) ? menuText("Cancel")
-                       : (stack_.empty() && cfg_.rootPage == PausePage::Root ? menuText("Resume") : menuText("Back"))});
+    hints_.push_back({Prompt::Back, isCard(page_)
+                                        ? menuText("Cancel")
+                                        : (stack_.empty() && cfg_.rootPage == PausePage::Root && !cfg_.screen.original
+                                               ? menuText("Resume")
+                                               : menuText("Back"))});
     const detail::Paint p(lf_, cfg_.screen);
     const std::vector<Rect> rs =
         p.layoutHints(hints_, kDesignW - kMargin, false, kFooterY, kHintH, kHintGlyph, kHintGap, FontRole::Body);
@@ -883,7 +894,7 @@ void PauseScreen::activate(PauseRow r, const PauseState& st, PauseFrameOutput& o
 
 void PauseScreen::back(PauseFrameOutput& out) {
     dragRow_.reset();
-    if (stack_.empty() && cfg_.rootPage != PausePage::Root) {
+    if (stack_.empty() && (cfg_.screen.original || cfg_.rootPage != PausePage::Root)) {
         out.wantsBack = true; // embedded: the host leaves its root page itself
         return;
     }
@@ -1138,21 +1149,26 @@ void PauseScreen::draw(const Snapshot& s, const PauseState& st, DrawList& d) con
     // A confirm card is drawn over the page it was opened from.
     const PausePage menuPage = isCard(page_) && !stack_.empty() ? stack_.back().page : page_;
 
-    // Header band as on the Tab screen: the page title centred, as the Tab screen centres its page row (the top-left
-    // corner is where overlays such as the fps counter sit; the gold is in the status strip).
-    const Rect band = lf_.band(0, 120);
-    d.gradient(band, withAlpha(th.panel, 240), withAlpha(th.panel, 0));
-    p.ornateRule(d, band.x, band.right(), band.y + p.px(112), true);
-    p.text(d, {kDesignW * 0.5f - 450, 24, 900, 60}, pausePageName(menuPage), FontRole::Title, th.heading,
-           TextAlign::Center);
-    if ((!stack_.empty() || !cfg_.rootTitle.empty()) && !isCard(page_)) {
-        // Breadcrumb: where Back goes.
-        std::string trail = cfg_.rootTitle;
-        for (const StackEntry& e : stack_)
-            trail += std::string(trail.empty() ? "" : "  /  ") + pausePageName(e.page);
-        p.text(d, {kDesignW * 0.5f - 450, 80, 900, 24}, trail, FontRole::Small, th.textMuted, TextAlign::Center);
+    if (cfg_.screen.original) {
+        d.panel(p.map({264, 92, 1392, 872}), PanelStyle::OriginalWindow);
+        p.plateButton(d, {kOriginalMenu.x, 138, kOriginalMenu.w, 76}, menuText("PC Menu"));
+        p.rule(d, kOriginalMenu.x, 230, kOriginalStatus.right() - kOriginalMenu.x);
+    } else {
+        // Header band as on the Tab screen: the page title centred, as the Tab screen centres its page row (the
+        // top-left corner is where overlays such as the fps counter sit; the gold is in the status strip).
+        const Rect band = lf_.band(0, 120);
+        d.gradient(band, withAlpha(th.panel, 240), withAlpha(th.panel, 0));
+        p.ornateRule(d, band.x, band.right(), band.y + p.px(112), true);
+        p.text(d, {kDesignW * 0.5f - 450, 24, 900, 60}, pausePageName(menuPage), FontRole::Title, th.heading,
+               TextAlign::Center);
+        if ((!stack_.empty() || !cfg_.rootTitle.empty()) && !isCard(page_)) {
+            // Breadcrumb: where Back goes.
+            std::string trail = cfg_.rootTitle;
+            for (const StackEntry& e : stack_)
+                trail += std::string(trail.empty() ? "" : "  /  ") + pausePageName(e.page);
+            p.text(d, {kDesignW * 0.5f - 450, 80, 900, 24}, trail, FontRole::Small, th.textMuted, TextAlign::Center);
+        }
     }
-
     drawMenu(menuPage, !isCard(page_), st, d);
     if (cfg_.statusPanel)
         drawStatus(s, st, d);
@@ -1173,26 +1189,31 @@ void PauseScreen::draw(const Snapshot& s, const PauseState& st, DrawList& d) con
 void PauseScreen::drawMenu(PausePage page, bool live, const PauseState& st, DrawList& d) const {
     const detail::Paint p(lf_, cfg_.screen);
     const Theme& th = cfg_.screen.theme;
-    const std::vector<PauseRow> rs = rowsOf(page, cfg_.showIssueReporting);
+    const bool original = cfg_.screen.original;
+    const std::vector<PauseRow> rs = pageRows(page);
     const int lastRow = static_cast<int>(std::max<size_t>(5, rs.size())) - 1;
-    const Rect desc{rowX() + dx() + 4, design::pause::row(lastRow).bottom() + 20, rowW() - 8, 60};
-    Rect panel = shifted(design::pause::menuPanel());
+    const Rect desc = original ? Rect{kOriginalMenu.x + 36, kOriginalMenu.bottom() - 136, kOriginalMenu.w - 72, 96}
+                               : Rect{rowX() + dx() + 4, design::pause::row(lastRow).bottom() + 20, rowW() - 8, 60};
+    Rect panel = original ? kOriginalMenu : shifted(design::pause::menuPanel());
     panel.h = std::max(panel.h, desc.bottom() + 40 - panel.y);
-    d.panel(p.map(panel), PanelStyle::Main, th.panel);
+    d.panel(p.map(panel), original ? PanelStyle::Inset : PanelStyle::Main, th.panel);
     std::optional<PauseRow> focusedRow;
     for (size_t i = 0; i < rs.size(); ++i) {
-        drawRow(rs[i], shifted(design::pause::row(static_cast<int>(i))), live, st, d);
+        drawRow(rs[i], rowRect(page, static_cast<int>(i)), live, st, d);
         if (live && focus_ == TargetId{TargetKind::MenuRow, static_cast<int>(rs[i])})
             focusedRow = rs[i];
     }
     if (focusedRow) {
-        p.rule(d, rowX() + dx(), desc.y - 6, rowW());
+        p.rule(d, original ? desc.x : rowX() + dx(), desc.y - 6, original ? desc.w : rowW());
         const bool en = rowEnabled(*focusedRow, st);
-        const std::vector<std::string> lines =
-            p.wrap(rowDescription(*focusedRow, en, optionValue(PauseOption::Scheme, st)), desc.w, FontRole::Small);
+        const auto font = original ? FontRole::Body : FontRole::Small;
+        const float size = original ? 25.0f : 0.0f, step = original ? 32.0f : 28.0f;
+        const auto lines =
+            p.wrap(rowDescription(*focusedRow, en, optionValue(PauseOption::Scheme, st)), desc.w, font, size);
         float y = desc.y + 6;
-        for (size_t i = 0; i < lines.size() && i < 2; ++i, y += 28)
-            p.text(d, {desc.x, y, desc.w, 28}, lines[i], FontRole::Small, th.textMuted);
+        for (size_t i = 0; i < lines.size() && i < (original ? 3u : 2u); ++i, y += step)
+            p.text(d, {desc.x, y, desc.w, step}, lines[i], font, th.textMuted,
+                   original ? TextAlign::Center : TextAlign::Left, size);
     }
 }
 
@@ -1204,6 +1225,8 @@ void PauseScreen::drawRow(PauseRow r, const Rect& rd, bool live, const PauseStat
     const TargetId id{TargetKind::MenuRow, static_cast<int>(r)};
     const bool foc = live && focus_ == id;
     const bool hov = live && hover_ == id && en;
+    if (cfg_.screen.original)
+        return p.plateButton(d, rd, pauseRowLabel(r), foc, en, 34);
     d.panel(rp, PanelStyle::Card, !en ? withAlpha(th.panel, 120) : (hov ? th.panelRaised : th.panel));
     if (foc)
         p.focus(d, rp);
@@ -1270,11 +1293,11 @@ void PauseScreen::drawCard(const PauseState& st, DrawList& d) const {
     const int n = static_cast<int>(rs.size());
     d.rect({lf_.view.x, lf_.view.y, lf_.view.w, lf_.view.h}, withAlpha(th.backdropEdge, 120));
     const Rect c = design::pause::cardPanel(n);
-    d.panel(p.map(c), PanelStyle::Main, th.panelRaised);
+    d.panel(p.map(c), cfg_.screen.original ? PanelStyle::OriginalWindow : PanelStyle::Main, th.panelRaised);
     const bool quit = page_ == PausePage::QuitConfirm;
     p.fittedText(d, {c.x + kCardPad, c.y + 28, c.w - 2 * kCardPad, 52},
-                 quit ? menuText("Quit the game?") : menuText("Restore default settings?"), FontRole::Title,
-                 th.heading);
+                 quit ? menuText("Quit the game?") : menuText("Restore default settings?"),
+                 cfg_.screen.original ? FontRole::Game : FontRole::Title, th.heading);
     p.rule(d, c.x + kCardPad, c.y + 92, c.w - 2 * kCardPad);
     const std::vector<std::string> body =
         p.wrap(quit ? menuText("Unsaved progress is lost.")
@@ -1290,16 +1313,16 @@ void PauseScreen::drawCard(const PauseState& st, DrawList& d) const {
 void PauseScreen::drawStatus(const Snapshot& s, const PauseState& st, DrawList& d) const {
     const detail::Paint p(lf_, cfg_.screen);
     const Theme& th = cfg_.screen.theme;
-    const Rect panel = design::pause::statusPanel();
-    d.panel(p.map(panel), PanelStyle::Main, th.panel);
+    const Rect panel = cfg_.screen.original ? kOriginalStatus : design::pause::statusPanel();
+    d.panel(p.map(panel), cfg_.screen.original ? PanelStyle::Inset : PanelStyle::Main, th.panel);
     const float x = panel.x + 32, w = panel.w - 64;
     float y = panel.y + 24;
 
     const std::string loc = locationName(s, st.location);
     p.label(d, {x, y, w, 28}, menuText("Location"), th.brass);
     y += 28;
-    p.text(d, {x, y, w, 56}, loc.empty() ? std::string(menuText("Unknown")) : loc, FontRole::Title,
-           loc.empty() ? th.textMuted : th.heading);
+    p.text(d, {x, y, w, 56}, loc.empty() ? std::string(menuText("Unknown")) : loc,
+           cfg_.screen.original ? FontRole::Game : FontRole::Title, loc.empty() ? th.textMuted : th.heading);
     y += 72;
     p.rule(d, x, y, w);
     y += 16;
@@ -1375,7 +1398,7 @@ void PauseScreen::drawStatus(const Snapshot& s, const PauseState& st, DrawList& 
 void PauseScreen::drawStatusStats(const Snapshot& s, DrawList& d) const {
     const detail::Paint p(lf_, cfg_.screen);
     const Theme& th = cfg_.screen.theme;
-    const Rect panel = design::pause::statusPanel();
+    const Rect panel = cfg_.screen.original ? kOriginalStatus : design::pause::statusPanel();
     const float x = panel.x + 32, w = panel.w - 64;
     float y = panel.y + 420;
     p.rule(d, x, y, w);

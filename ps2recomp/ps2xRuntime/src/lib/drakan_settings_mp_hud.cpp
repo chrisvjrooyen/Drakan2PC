@@ -357,6 +357,7 @@ void mpHudDraw(const dsettings::SettingsOverlay::ScreenFrame& f) {
     fillHudState(hs, h, ns, sb);
     gameui::ScreenConfig sc;
     sc.measure = tu.renderer.measure();
+    sc.original = !drakan_menu_screens::titleModern();
     // The results buttons: the host chooses (back to the lobby, next map, rematch), everybody can leave. The overlay
     // owns the keyboard / pad / mouse while the results are up (the game input is held, so Rynn stands still).
     static gameui::mp::ResultsMenu resultsMenu;

@@ -136,6 +136,12 @@ void settingsTable() {
     host.execute("set max-players 40");
     CHECK(newLog(host, seq, &error).find("not changed") != std::string::npos && error);
     CHECK(host.settings().get("max-players") == "8");
+    CHECK(host.settings().get("theme") == "retro");
+    host.execute("set theme pages");
+    CHECK(host.settings().get("theme") == "pages");
+    host.execute("set theme unknown");
+    CHECK(newLog(host, seq, &error).find("retro or pages") != std::string::npos && error);
+    CHECK(host.settings().get("theme") == "pages");
     host.execute("set nonsense 1");
     error = false;
     newLog(host, seq, &error);
@@ -160,6 +166,8 @@ void saveKeepsComments() {
     std::vector<std::string> errors;
     CHECK(s.loadText(shipped, "server.ini", errors));
     std::string error;
+    CHECK(s.get("theme") == "retro");
+    CHECK(s.applyCommandLine({{"theme", "pages"}}, error));
     CHECK(s.set("name", "  Spaced Name  ", error));
     CHECK(s.set("max-players", "6", error));
     CHECK(s.set("maps", "a.ini, b pack.ini", error));
@@ -175,6 +183,7 @@ void saveKeepsComments() {
     CHECK(saved.find("name = \"  Spaced Name  \"") != std::string::npos);
     ServerSettings back;
     CHECK(back.loadText(saved, "saved", errors));
+    CHECK(back.get("theme") == "pages");
     for (const SettingInfo& info : serverSettings())
         CHECK(back.get(info.key) == s.get(info.key));
     CHECK(back.mapFiles().size() == 2 && back.mapFiles()[1] == "b pack.ini");

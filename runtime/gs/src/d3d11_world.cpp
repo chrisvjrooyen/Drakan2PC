@@ -13,7 +13,7 @@ bool D3D11Backend::Impl::enterWorld(RT& rt, DepthBuf& db, uint32_t zbp, float zm
     const uint32_t fw = std::min<uint32_t>((uint32_t)sx1 + 1, rt.w), fh = std::min<uint32_t>((uint32_t)sy1 + 1, rt.h);
     if (!db.srv || !db.dsv) {
         upFault = true;
-        upStatusText = "DLSS SR readable depth allocation failed";
+        upStatusText = "Upscaler: readable depth allocation failed";
         return false;
     }
     if (!camCur.haveVP || !camCur.haveSO)
@@ -36,7 +36,7 @@ bool D3D11Backend::Impl::enterWorld(RT& rt, DepthBuf& db, uint32_t zbp, float zm
         ID3D11ShaderResourceView* srv = snapshot(rt, nullptr);
         if (!tp->stretch(srv, rt.w * scale, rt.h * scale, g.outW, g.outH, rt.rtv.Get(), g.renderW, g.renderH, true)) {
             upFault = true;
-            upStatusText = "DLSS SR backdrop copy failed";
+            upStatusText = "Upscaler: backdrop copy failed";
             return false;
         }
     }
@@ -176,11 +176,11 @@ void D3D11Backend::Impl::enterTemporalWorld(RT& rt, uint32_t zbp, float zmax, ui
     }
     if (!tp) {
         shader_compile::Timed timed("temporal pipeline");
-        tp = std::make_unique<TemporalPipeline>(dev.Get(), ctx.Get());
+        tp = std::make_unique<TemporalPipeline>(dev.Get(), ctx.Get(), upVendor);
     }
     const auto geometry = worldGeometry(rt.wgeom.frameW, rt.wgeom.frameH);
     const sr_combined::Config config{
-        {geometry.renderW, geometry.renderH}, {geometry.resolveW, geometry.resolveH}, upMode, upPreset};
+        {geometry.renderW, geometry.renderH}, {geometry.resolveW, geometry.resolveH}, upMode, upPreset, upVendor};
     if (!combinedSr->configure(config)) {
         upStatusText = combinedSr->status();
         upFault = true;
@@ -276,14 +276,13 @@ upscale::View D3D11Backend::Impl::presentView() const {
     // The display size of the last latched world when there was one: a menu shown in between (another display
     // size) must not change the plan, and with it the upscaler's history, for the world that follows it.
     if (worldDisplayW && worldDisplayH)
-        return {worldDisplayW, worldDisplayH, vpW, vpH};
-    return {latchedW, latchedH, vpW, vpH};
+        return {worldDisplayW, worldDisplayH, vpW, vpH, runtimeFlags().upscaleBeyondTarget};
+    return {latchedW, latchedH, vpW, vpH, runtimeFlags().upscaleBeyondTarget};
 }
 
 // Geometry of a world frame under the upscaler (the rule is upscale::plan, upscale_render_size.h).
 TemporalPipeline::Geom D3D11Backend::Impl::worldGeometry(uint32_t fw, uint32_t fh) const {
-    const upscale::View view = presentView();
-    return tp->geometry(fw, fh, scale, upMode, view.displayW, view.displayH, view.windowW, view.windowH);
+    return tp->geometry(fw, fh, scale, upMode, presentView());
 }
 
 bool D3D11Backend::Impl::ensureMotionTarget(RT& rt) {
@@ -363,13 +362,13 @@ void D3D11Backend::Impl::clearMotionTarget(RT& rt) {
 // tracked (no temporal world, or an open scope without object or mesh, which History::track refuses whatever the
 // vertices; its ordinals are never looked up).
 bool D3D11Backend::Impl::joinKeepsMotion() const {
-    const bool active = motionWorldOpen && (neuralEnabled || upMode);
+    const bool active = motionWorldOpen && (neuralEnabled || upMode || frameGenGuides());
     return !active || !objectScope.objectId || !objectScope.meshId;
 }
 
 bool D3D11Backend::Impl::prepareObjectMotion(RT& rt, const GsDrawState& s, const DrawVertex* vertices, uint32_t count,
                                              float sx, float sy) {
-    const bool active = motionWorldOpen && (neuralEnabled || upMode) && rt.neuralState == 1;
+    const bool active = motionWorldOpen && (neuralEnabled || upMode || frameGenGuides()) && rt.neuralState == 1;
     if (!active || gone())
         return false;
     if (!ensureMotionTarget(rt))
@@ -630,7 +629,6 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
     rt.neuralState = 2;
     if (cfg.ambientOcclusion != AmbientOcclusion::Off)
         drawAmbientOcclusion(rt);
-    bool wantNR = neuralEnabled;
     // Pose correspondence has independent immutable inputs. Do it here while the builder
     // finishes reconstructing the current world's surfaces.
     if (surfaceBuilder->hasIndependentTask()) {
@@ -660,14 +658,13 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
     // While the background thread still builds the ray pass, this frame draws the plain raster (the settings say "Ray
     // tracing is starting"); the first frame after the build finished adopts it. Never waits for the compile.
     const bool wantRayScene = wantRayEffect && rayPass();
-    wantNR = false;
+    const NeuralPlan neural = neuralPlan();
+    const bool wantNR = neural.on;
     const bool wantSR = rt.temporalSR && combinedSr;
-    if ((!wantNR && !wantSR && !wantRayScene) || !neuralGuides)
+    const bool wantFrameGen = frameGenGuides(); // needs the guides, changes nothing in the picture
+    const bool changesWorld = wantNR || wantSR || wantRayScene;
+    if ((!changesWorld && !wantFrameGen) || !neuralGuides)
         return;
-    if (wantNR && neuralLastPresent == presentCount) {
-        recoverReducedWorld(rt);
-        return;
-    }
     auto* depth = getDepth(rt.neuralDepth, rt.w, rt.h);
     if (!depth || !depth->srv) {
         recoverReducedWorld(rt);
@@ -708,6 +705,7 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
     guide.frameIndex = static_cast<uint32_t>(++motionGuideSerial);
     nr::guides::FrameConstants constants;
     bool success;
+    neuralGuides->shareWithD3D12(wantSR && combinedSr->wantsSharedInputs());
     {
         CpuProfile::Scope stage(cpuProfile, CpuProfile::GuidePrepare);
         success = neuralGuides->prepare(guide) && neuralGuides->frameConstants(rt.neuralCamera.worldToView, constants);
@@ -746,52 +744,47 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
         traceRayScene(rt, run, textures, constants, guide, success);
     if (runtimeFlags().vertexSurfaceGpu)
         endGpuSurfaceWorld(rt);
-    if (success && (wantNR || wantSR) && nativeModels)
+    if (success && (wantNR || wantSR || wantFrameGen) && nativeModels)
         prepareModelGuides(constants, success);
-    nr::guides::Size neuralSize{};
-    // Evaluates NR on the given exact-size guides into t.output. Output mode runs it on the SR output (output size);
-    // render mode runs it on the reduced raster before SR. NR keeps the raster sample positions (measured: its output
-    // follows the input jitter, see docs/journal/2026-10-23/nr-resolution.md), so SR still sees jittered samples.
-    auto evaluateNeural = [&](const nr::guides::Textures& t, const nr::guides::FrameConstants& k) {
-        bool ok = false;
-        (void)t;
-        (void)k;
-        return ok;
-    };
     // Render-resolution NR: the reduced raster goes through NR first and SR upscales the enhanced image. Only
-    // meaningful with a reduced-resolution SR mode; without SR the raster already is output-sized.
-    const bool neuralBeforeSr = wantNR && wantSR && neuralAtRender;
-    bool neuralBeforeSrOk = false;
+    // meaningful with a reduced-resolution SR mode; without SR the raster already is output-sized. NR keeps the
+    // raster's sample positions (measured: its output follows the input jitter, docs/journal/2026-10-23/
+    // nr-resolution.md), so SR still sees jittered samples. An evaluation that fails leaves the plain picture.
+    const bool neuralBeforeSr = wantNR && wantSR && neural.at == NeuralResolution::Render;
+    const bool neuralAtHalf = neural.at == NeuralResolution::Half;
+    bool neuralDone = false;
     bool haveSROutput = false;
     sr_combined::Outputs srOutput;
     if (!success)
         neuralStatusText = neuralGuides->status();
-    if (success && neuralBeforeSr) {
-        // The ray-scene result is already in textures.color, leaving textures.output available for NR.
-        neuralBeforeSrOk = evaluateNeural(textures, constants);
-    }
+    // The ray-scene result is already in textures.color, leaving textures.output available for NR.
+    if (success && wantNR && (neuralBeforeSr || !wantSR))
+        neuralDone =
+            evaluateNeural(textures.color.texture, textures.output.texture, textures, constants.reset, neuralAtHalf);
     if (success && wantSR) {
         CpuProfile::Scope stage(cpuProfile, CpuProfile::SuperResolution);
         sr_combined::Inputs in;
-        in.color = neuralBeforeSrOk ? textures.output.srv : textures.color.srv;
-        in.alphaRender = neuralBeforeSrOk ? textures.color.srv : nullptr; // GS alpha, not NR output alpha
+        in.color = neuralDone ? textures.output.srv : textures.color.srv;
+        in.alphaRender = neuralDone ? textures.color.srv : nullptr; // GS alpha, not NR output alpha
         in.depth = textures.depth.srv;
         in.motion = textures.motion.srv;
         in.jitterPixels[0] = rt.wjx;
         in.jitterPixels[1] = rt.wjy;
         in.reset = constants.reset;
+        in.cameraNear = constants.nearPlane;
+        in.cameraFovY = constants.verticalFov;
         in.frameIndex = motionGuideSerial;
-        in.guides = !upscaleWindowOutput(); // no neural consumer: the picture goes back with composeTarget
+        in.guides = !upscaleWindowOutput(); // NR takes the render-sized guides: composeTarget writes the picture back
         in.afterEvaluate = [](void* timer) { static_cast<GpuPassTimer*>(timer)->mark(gpupass::Pass::Convert); };
         in.afterEvaluateContext = &gpuPasses;
         gpuPasses.mark(gpupass::Pass::Evaluate);
         haveSROutput = combinedSr->resolve(in);
         srOutput = combinedSr->outputs();
         success = haveSROutput && srOutput.srEvaluated;
-        if (!success) // DLSS reports no HRESULT: ask the device whether that was a removal
-            probeDevice("DLSS evaluate");
+        if (!success) // the upscalers report no HRESULT: ask the device whether that was a removal
+            probeDevice("upscaler evaluate");
         if (testLoss(device_loss::Site::Upscale))
-            deviceFailed((HRESULT)device_loss::kDeviceRemoved, "DLSS evaluate", true);
+            deviceFailed((HRESULT)device_loss::kDeviceRemoved, "upscaler evaluate", true);
         if (gone()) // the rest of the pass would draw and copy on a removed device
             return;
         upStatusText = combinedSr->status();
@@ -803,13 +796,12 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
                          rt.wgeom.resolveH, (unsigned long long)motionGuideSerial, (int)constants.reset,
                          upStatusText.c_str());
     }
-    if (neuralBeforeSr) {
-        // A failed render-resolution NR still presents the plain SR image this frame and resets both histories.
-        if (success && !neuralBeforeSrOk && neuralStatusText.empty())
-            neuralStatusText = "DLSS 5 render-resolution evaluation failed";
-        success = success && neuralBeforeSrOk;
-    } else if (success && wantNR)
-        success = evaluateNeural(textures, constants);
+    if (success && wantNR && wantSR && !neuralBeforeSr) {
+        // On the upscaler's picture, in place: everything after this (sharpening, write-back, the presenter's
+        // unscaled view) reads that texture. The guides stay render-sized.
+        const auto picture = upscaleWindowOutput() ? srOutput.upscaled : srOutput.color;
+        neuralDone = evaluateNeural(picture.texture, picture.texture, textures, constants.reset, neuralAtHalf);
+    }
     {
         gpuPasses.mark(gpupass::Pass::Compose);
         CpuProfile::Scope stage(cpuProfile, CpuProfile::TemporalCompose);
@@ -818,8 +810,10 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
             // with the target: the presenter shows it unscaled where the HUD left the target alone.
             sr_combined::Pipeline::ViewImage view;
             bool composed = false;
+            const bool twoPasses = rt.wgeom.windowSized || !runtimeFlags().upscaleDirectCompose || dlssGpuToggledOff();
             if (upscaleWindowOutput())
-                composed = combinedSr->composeTarget(rt.rtv.Get(), {rt.wgeom.outW, rt.wgeom.outH}, upSharp, &view);
+                composed = combinedSr->composeTarget(rt.rtv.Get(), {rt.wgeom.outW, rt.wgeom.outH}, upSharp,
+                                                     twoPasses ? &view : nullptr);
             else { // the comparison path: RGB, then the alpha of the rebuilt colour guide
                 composed = combinedSr->composeRgb(rt.rtv.Get(), false, upSharp);
                 restoreTemporalAlpha(rt, srOutput.color.srv, srOutput.size.width, srOutput.size.height);
@@ -835,8 +829,8 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
             else if (!restoredDepth)
                 neuralStatusText = "Temporal output depth restoration failed: " + upStatusText;
             success = success && composed && restoredDepth;
-        } else if (!wantSR && success)
-            success = neuralGuides->composeRgb(rt.rtv.Get(), wantNR);
+        } else if (!wantSR && success && changesWorld)
+            success = neuralGuides->composeRgb(rt.rtv.Get(), neuralDone);
         else if (wantSR) {
             auto* image = snapshot(rt, nullptr);
             tp->stretch(image, rt.w * scale, rt.h * scale, rt.wgeom.renderW, rt.wgeom.renderH, rt.rtv.Get(),
@@ -847,8 +841,13 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
     if (tpLog && wantNR)
         std::fprintf(stderr, "[dlss-nr] f%llu present=%llu scene=%llu evaluate=%d reset=%d guides=%ux%u (%s): %s\n",
                      (unsigned long long)frame, (unsigned long long)presentCount,
-                     (unsigned long long)rt.neuralCamera.serial, (int)success, (int)constants.reset, neuralSize.width,
-                     neuralSize.height, neuralBeforeSr ? "render" : "output", neuralStatusText.c_str());
+                     (unsigned long long)rt.neuralCamera.serial, (int)neuralDone, (int)constants.reset,
+                     textures.size.width, textures.size.height,
+                     neuralBeforeSr ? "render"
+                     : neuralAtHalf ? "half"
+                                    : "output",
+                     neuralStatusText.c_str());
+    neuralHistoryValid = success && neuralDone;
     neuralReset = !success;
     if (!success) {
         if (combinedSr)
@@ -858,27 +857,27 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
     }
     if (success) {
         dumpTemporalStage("composed-color", rt.tex.Get());
-        if (wantNR)
+        if (neuralDone)
             rt.neuralOutputEpoch = motionEpoch;
         if (run.waterEvaluated)
             rt.waterOutputEpoch = motionEpoch;
         if (run.rayEvaluated)
             rt.rayOutputEpoch = motionEpoch;
-        // The NR on/off compare needs a separate NR image; render-resolution NR has none (its SR image includes it).
-        keepCompareImage(rt, run, wantNR && !neuralBeforeSr, wantSR);
+        // The NR on/off compare needs the picture without NR next to it: NR before or on the SR picture leaves none
+        // (GSR_NR_CYCLE switches it inside a run).
+        keepCompareImage(rt, run, neuralDone && !wantSR, wantSR);
         neuralPrevious = rt.neuralCamera;
         motionHistory.commitFrame();
         modelMotion.commit(nativeModels);
         neuralPreviousXY[0] = rt.neuralXY[0];
         neuralPreviousXY[1] = rt.neuralXY[1];
-        rt.copyValid = false;
-        rt.dirty = true;
-        ++rt.writes;
-        rt.dy0 = 0;
-        rt.dy1 = std::min(rt.h, guide.frame.height);
-        if (wantNR)
+        if (wantFrameGen)
+            captureFrameGenWorld(rt, textures, constants);
+        if (neuralDone)
             neuralStatusText = "DLSS 5 evaluated and composed; awaiting presentation";
     }
+    if (!changesWorld)
+        return;
     rt.copyValid = false;
     rt.dirty = true;
     ++rt.writes;
@@ -969,15 +968,19 @@ void D3D11Backend::Impl::traceRayScene(RT& rt, RaySceneRun& run, const nr::guide
         }
     }
     // The interop pass snapshots the input before it queues the result copy back to the guide.
-    if (waterRenderer->ready() &&
+    gpuPasses.mark(gpupass::Pass::RayWait);
+    const bool traced =
+        waterRenderer->ready() &&
         waterRenderer->submit(textures.color.texture, textures.depth.texture, textures.color.texture, constants,
                               rayScene, waterSeconds, rayReflections, reflectionTextures, nativeModels,
                               surface::RayOptions{wantWater, wantShadows,
                                                   motionEpoch == runtimeFlags().raySceneDumpEpoch
                                                       ? cstr(runtimeFlags().raySceneDump)
                                                       : nullptr,
-                                                  true, rayGlobalIllumination, rayReflections},
-                              gpuBuilt ? &gpuTriangles : nullptr)) {
+                                                  true, rayGlobalIllumination, rayReflections, rt.temporalSR},
+                              gpuBuilt ? &gpuTriangles : nullptr);
+    gpuPasses.mark(gpupass::Pass::Guides);
+    if (traced) {
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
         run.waterEvaluated = wantWater;
         run.rayEvaluated = true;
@@ -1060,6 +1063,77 @@ void D3D11Backend::Impl::keepCompareImage(RT& rt, const RaySceneRun& run, bool n
     }
 }
 
+// What neural rendering does with the next world. GSR_NR_CYCLE=<seconds>:<state>,<state>,... with the states off,
+// output, render and half walks through them inside one run (measurements and picture comparisons); the runtime stays
+// loaded.
+D3D11Backend::Impl::NeuralPlan D3D11Backend::Impl::neuralPlan() {
+    NeuralPlan plan{neuralEnabled && neuralSession != nullptr, neuralResolution};
+    static const std::string cycle = [] {
+        const char* e = std::getenv("GSR_NR_CYCLE");
+        return std::string(e ? e : "");
+    }();
+    if (cycle.empty() || !plan.on)
+        return plan;
+    static const auto start = std::chrono::steady_clock::now();
+    static const std::vector<std::string> states = [] {
+        std::vector<std::string> v;
+        for (size_t at = cycle.find(':'); at != std::string::npos;) {
+            const size_t next = cycle.find(',', at + 1);
+            v.push_back(cycle.substr(at + 1, next == std::string::npos ? next : next - at - 1));
+            at = next;
+        }
+        return v;
+    }();
+    const double seconds = std::max(0.1, std::atof(cycle.c_str()));
+    if (states.empty())
+        return plan;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    const std::string& state = states[static_cast<size_t>(now / seconds) % states.size()];
+    static std::string last;
+    if (state != last) {
+        last = state;
+        std::fprintf(stderr, "[nr-cycle] t=%.2f epoch=%llu state=%s\n", now, (unsigned long long)motionEpoch,
+                     state.c_str());
+    }
+    plan.on = state != "off";
+    plan.at = state == "render" ? NeuralResolution::Render
+              : state == "half" ? NeuralResolution::Half
+                                : NeuralResolution::Output;
+    return plan;
+}
+
+bool D3D11Backend::Impl::evaluateNeural(ID3D11Texture2D* color, ID3D11Texture2D* output,
+                                        const nr::guides::Textures& guides, bool reset, bool half) {
+    CpuProfile::Scope stage(cpuProfile, CpuProfile::NeuralEvaluation);
+    if (!color || !output)
+        return false;
+    ctx->OMSetRenderTargets(0, nullptr, nullptr); // the picture may still be bound
+    dumpTemporalStage("neural-in", color);
+    neuralCapture.before(ctx.Get(), color);
+    if (half && !neuralHalf)
+        neuralHalf = std::make_unique<dlssnr::HalfPass>(dev.Get(), ctx.Get());
+    dlssnr::Frame f;
+    f.color = half ? neuralHalf->reduce(color, neuralStatusText) : color;
+    f.output = half ? neuralHalf->enhanced() : output;
+    f.depth = guides.depth.texture;
+    f.motion = guides.motion.texture;
+    f.reset = reset || neuralReset || !neuralHistoryValid;
+    const bool evaluated = f.color && neuralSession->evaluate(f, neuralTuning, neuralStatusText) &&
+                           (!half || neuralHalf->combine(color, output, neuralStatusText));
+    neuralCapture.after(ctx.Get(), output, evaluated);
+    if (evaluated) {
+        neuralFailures.succeeded();
+        dumpTemporalStage("neural-out", output);
+        return true;
+    }
+    probeDevice("DLSS 5 evaluate");
+    if (neuralSession->lost() || neuralFailures.failed())
+        retireNeural(neuralStatusText);
+    else
+        std::fprintf(stderr, "[dlss-nr] %s\n", neuralStatusText.c_str());
+    return false;
+}
+
 void D3D11Backend::Impl::finalizeWorld(RT& rt) {
     foreignContext(); // its passes and the upscaler use the context, partly through their own pointers
     if (rt.wstate != 1 || gone())
@@ -1085,9 +1159,9 @@ void D3D11Backend::Impl::finalizeWorld(RT& rt) {
     in.sharpness = upSharp;
     const bool ok = tp->resolve(in);
     if (!ok)
-        probeDevice("DLSS evaluate");
+        probeDevice("upscaler evaluate");
     if (testLoss(device_loss::Site::Upscale))
-        deviceFailed((HRESULT)device_loss::kDeviceRemoved, "DLSS evaluate", true);
+        deviceFailed((HRESULT)device_loss::kDeviceRemoved, "upscaler evaluate", true);
     if (gone())
         return;
     if (tpLog)
@@ -1201,12 +1275,12 @@ void D3D11Backend::Impl::setUpscale(uint32_t mode, uint32_t preset, float sharp)
         target->neuralState = 0;
         target->srViewSrv.Reset();
     }
-    // A fresh pipeline drops feature history, failure latches and NGX state on each explicit toggle.
+    // A fresh pipeline drops feature history, failure latches and vendor state on each explicit toggle.
     tp.reset();
     upFault = false;
     if (mode && !tp) {
         shader_compile::Timed timed("temporal pipeline");
-        tp = std::make_unique<TemporalPipeline>(dev.Get(), ctx.Get());
+        tp = std::make_unique<TemporalPipeline>(dev.Get(), ctx.Get(), upVendor);
     }
     if (mode && tp && !tp->supported()) {
         upStatusText = tp->status();
@@ -1232,13 +1306,59 @@ void D3D11Backend::Impl::setUpscale(uint32_t mode, uint32_t preset, float sharp)
     lastWorldFrame = 0;
     curJx = curJy = 0;
     if (requestedOff)
-        upStatusText = "DLSS SR off";
+        upStatusText = "Upscaler off";
     if (tp && mode)
         upStatusText = tp->status();
     if (!mode)
         tp.reset();
     if (mode)
         std::fprintf(stderr, "[gsr] upscaler mode %u preset %u: %s\n", mode, preset, upStatusText.c_str());
+}
+
+// GSR_UPSCALER_TOGGLE=<s>:<list> (test only): every s seconds the next entry of the list upscales ("dlss", "fsr", or
+// "off" for the full-size raster), so they are measured in one run under the same load. Example: 10:dlss,fsr,off.
+void D3D11Backend::Impl::toggleUpscaler() {
+    struct Plan {
+        double seconds = 0;
+        std::vector<std::string> entries;
+    };
+    static const Plan plan = [] {
+        Plan p;
+        const char* text = std::getenv("GSR_UPSCALER_TOGGLE");
+        char* rest = nullptr;
+        p.seconds = text ? std::strtod(text, &rest) : 0;
+        if (!rest || *rest != ':')
+            return Plan{};
+        std::string word;
+        for (const char* c = rest + 1;; ++c) {
+            if (*c && *c != ',') {
+                word += *c;
+                continue;
+            }
+            if (!word.empty())
+                p.entries.push_back(word);
+            word.clear();
+            if (!*c)
+                break;
+        }
+        return p;
+    }();
+    if (plan.seconds <= 0 || plan.entries.empty())
+        return;
+    static const auto start = std::chrono::steady_clock::now();
+    static const uint32_t configured = upMode ? upMode : 2;
+    static size_t current = ~size_t{0};
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    const size_t step = static_cast<size_t>(now / plan.seconds);
+    if (step == current)
+        return;
+    current = step;
+    const std::string& entry = plan.entries[step % plan.entries.size()];
+    if (entry != "off")
+        upVendor = parseUpscalerVendor(entry);
+    upFault = true; // a fresh pipeline
+    setUpscale(entry == "off" ? 0 : configured, upPreset, upSharp);
+    std::fprintf(stderr, "[upscaler-toggle] %.1f s: %s: %s\n", now, entry.c_str(), upStatusText.c_str());
 }
 
 void D3D11Backend::Impl::noteVuUpload(uint32_t a, uint32_t n, const float* rows) {

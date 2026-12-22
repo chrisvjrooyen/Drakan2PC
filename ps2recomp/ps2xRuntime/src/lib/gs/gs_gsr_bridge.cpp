@@ -27,6 +27,7 @@
 #include "gs_gsr_batch.h"
 
 #include <gsr/gsr.h>
+#include <gsr/latency.h>
 #include <gsr/renderer_choice.h>
 #include <gsr/renderer_session.h>
 #include <gsr/scene_guide_camera.h>
@@ -1376,6 +1377,7 @@ void GsrBridge::Impl::doDisplayCommit(const uint64_t* snapshot) {
     if (!uncappedRequested)
         return;
     applyPriv(snapshot);
+    gsr::latency::frameRendered(); // before the latch, which takes the frame's number along
     // The renderer checks effective and pending settings itself; direct callers
     // of its setters do not have to notify the bridge's legacy handoff policy.
     if (!gs->completeDisplayFrame(true)) {
@@ -1414,6 +1416,10 @@ void GsrBridge::Impl::completedFrameDiagnostics() {
         else
             std::fprintf(stderr, "[gsr] screenshot failed\n");
     }
+}
+
+bool GsrBridge::uncapped() const {
+    return m_impl->uncappedRequested;
 }
 
 void GsrBridge::snapshotDisplay(uint64_t* words) const {
@@ -1690,7 +1696,9 @@ void GsrBridge::hostTick() {
     // Without this wait two or three vsynced flips queued up: every GPU readback then waited 2-3 refreshes (30-48 ms
     // hitches) and input lagged as much.
     const bool vsyncLocked = s.vsync;
-    if (vsyncLocked)
+    // With frame generation on this waits for a free image of its presenter, with vsync off too: the generator paces
+    // the presents, and an image drawn before one is free would be left out.
+    if (vsyncLocked || s.gs->frameGenerationRequested())
         s.gs->waitForPresent(50);
     if (const auto now = std::chrono::steady_clock::now(); now >= s.refreshQueryAt) {
         s.refreshQueryAt = now + std::chrono::seconds(1);

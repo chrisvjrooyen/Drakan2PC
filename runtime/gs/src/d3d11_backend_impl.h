@@ -37,6 +37,9 @@
 #include "model_motion.h"
 #include "nr_guides.h"
 #include "sr_combined.h"
+#include "dlssnr_capture.h"
+#include "dlssnr_half.h"
+#include "dlssnr_ngx.h"
 #include "upscale_render_size.h"
 #include "d3d11_gpu_passes.h"
 #include "draw_state_cache.h"
@@ -55,6 +58,7 @@
 #include "temporal_presentation.h"
 #include "surface_geometry.h"
 #include "ray_pass_loader.h"
+#include "d3d11_framegen.h"
 #include "ray_water.h"
 #include "shader_compile_d3d.h"
 #include "surface_builder.h"
@@ -295,11 +299,14 @@ public:
     double upscaleGpuMs() const override;
     void upscaleCut() override;
     bool upscaleAvailable(std::string& status) const override;
+    bool upscalerAvailable(UpscalerVendor vendor, std::string& status) const override;
+    UpscalerVendor upscalerInUse() const override;
     bool neuralRenderingAvailable(std::string& status) const override;
     std::string neuralRenderingStatus() const override;
     bool waterRenderingAvailable(std::string& status) const override;
     std::string waterRenderingStatus() const override;
     std::string rayTracingStatus() const override;
+    std::string frameGenerationStatus() const override;
     static bool waitPresentHandle(void* wait, uint32_t timeoutMs);
     struct Impl;
 
@@ -331,6 +338,7 @@ struct D3D11Backend::Impl {
     // dormant.
     uint32_t upMode = 0, upPreset = 0;
     float upSharp = 0.0f;
+    UpscalerVendor upVendor = UpscalerVendor::Auto; // [video] upscaler
     SceneCamera camCur, camPrev;
     SceneGuideCamera sceneCamera;
     bool nativeSubtitleOpen = false; // ordered native Subtitle_Draw scope
@@ -495,8 +503,13 @@ struct D3D11Backend::Impl {
     std::unique_ptr<TemporalPipeline> tp; // after dev / ctx: destroyed first
     std::unique_ptr<nr::guides::Guides> neuralGuides;
     std::unique_ptr<sr_combined::Pipeline> combinedSr;
+    // DLSS 5 neural rendering: exists only while the option is on (it holds several hundred MiB of video memory).
+    std::unique_ptr<dlssnr::Session> neuralSession;
+    dlssnr::Tuning neuralTuning; // the options and their GSR_NR_* overrides
+    dlssnr::FailureGate neuralFailures;
+    dlssnr::Capture neuralCapture; // GSR_NR_CAPTURE
     bool neuralEnabled = false;
-    bool neuralAtRender = false; // NR on the reduced raster before SR (cfg.neuralAtRenderResolution / live setting)
+    NeuralResolution neuralResolution = NeuralResolution::Output; // cfg.neuralResolution / live setting
     std::string neuralStatusText = "DLSS 5 neural rendering off";
     TemporalPresentation neuralPresentation;
     bool modernWater = runtimeFlags().modernWater;
@@ -528,6 +541,7 @@ struct D3D11Backend::Impl {
     SceneGuideCamera neuralPrevious;
     float neuralPreviousXY[2]{};
     bool neuralReset = true;
+    bool neuralHistoryValid = false; // the runtime saw the previous world of this history
     uint64_t neuralLastPresent = ~0ull;
     bool latchedNeuralWorld = false, latchedGameWorld = false;
     uint64_t latchedWorldEpoch = 0;
@@ -535,6 +549,25 @@ struct D3D11Backend::Impl {
     ComPtr<IDXGISwapChain1> swap;
     ComPtr<ID3D11RenderTargetView> swapRtv;
     uint32_t swapW = 0, swapH = 0;
+    // ---- frame generation (d3d11_framegen.cpp): null until the setting is turned on for the first time. While its
+    // presenter exists there is no Direct3D 11 swap chain (`swap` and `swapRtv` are null).
+    std::unique_ptr<framegen::Host> frameGen;
+    void setFrameGeneration(const framegen::Request& wanted);
+    bool frameGenShows() const { return frameGen && frameGen->presenter; } // presents go through the presenter
+    bool frameGenGuides() const { return frameGen && frameGen->guides; }   // worlds need depth and motion for it
+    void frameGenLatched(); // frame boundary, after the display was latched
+    void updateFrameGen();
+    bool startFrameGen(framegen::Generator which);
+    void stopFrameGen();
+    bool resizeFrameGen(uint32_t w, uint32_t h); // false: the Direct3D 11 swap chain is in use
+    void captureFrameGenWorld(RT& rt, const nr::guides::Textures& guides, const nr::guides::FrameConstants& constants);
+    int presentFrameGen();
+    std::string frameGenStatus() const;
+    // Depth buffers are made as readable textures: some effect reads the world's depth.
+    bool readableWorldDepth() const {
+        return upMode || neuralEnabled || modernWater || rayShadows || rayReflections || rayGlobalIllumination ||
+               cfg.ambientOcclusion != AmbientOcclusion::Off || frameGenGuides();
+    }
     std::string adapter;
     bool ok = false;
 
@@ -849,6 +882,7 @@ struct D3D11Backend::Impl {
     // ~D3D11Backend joins the prewarm threads before it releases NGX and the pools; an Impl destroyed on its own (the
     // renderer tests) still has to, or the joinable prewarmThread calls std::terminate. Joining twice is harmless.
     ~Impl() {
+        frameGen.reset(); // stops its present thread before anything it draws from is released
         joinPrewarm();
         closeSwapWait();
     }
@@ -904,6 +938,17 @@ struct D3D11Backend::Impl {
     std::string neuralStatus() const;
     void setNeural(bool on);
     void retireNeural(const std::string& failure);
+    void setNeuralLook(uint32_t style, float strength);
+    std::unique_ptr<dlssnr::HalfPass> neuralHalf; // NeuralResolution::Half
+    struct NeuralPlan {
+        bool on = false;
+        NeuralResolution at = NeuralResolution::Output;
+    };
+    NeuralPlan neuralPlan();
+    // One neural evaluation of `color` into `output` (may be the same texture) with this world's guides. False: the
+    // picture is unchanged.
+    bool evaluateNeural(ID3D11Texture2D* color, ID3D11Texture2D* output, const nr::guides::Textures& guides, bool reset,
+                        bool half);
     void makeSwapRtv();
     void resize(uint32_t w, uint32_t h);
 
@@ -1070,6 +1115,7 @@ struct D3D11Backend::Impl {
     void recoverReducedWorld(RT& rt);
     void discardTemporalWorlds();
     void setUpscale(uint32_t mode, uint32_t preset, float sharp);
+    void toggleUpscaler(); // GSR_UPSCALER_TOGGLE (measurements)
     void noteVuUpload(uint32_t a, uint32_t n, const float* rows);
     void draw(const GsDrawState& s, const ClutBuf& clut, const DrawVertex* v, uint32_t count);
     // [video] terrain_batching (draw_join.h, gs_draw.inl): the segments of a joined batch, set by drawSegments around

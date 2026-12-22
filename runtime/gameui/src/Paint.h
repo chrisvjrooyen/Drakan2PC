@@ -63,6 +63,10 @@ public:
              float labelSize = 0) const;
     // A thin brass rule across a design rect's top edge.
     void rule(DrawList& d, float x, float y, float w) const;
+    // Original menus use the same brass plates for headings, actions and the value half of a form row.
+    Rect plate(DrawList& d, const Rect& design, bool hot, bool enabled = true) const;
+    void plateButton(DrawList& d, const Rect& design, const std::string& label, bool hot = false, bool enabled = true,
+                     float size = 0) const;
     // A menu button as the pause rows draw it: card panel, the focus look, a Heading label (left, or centred), and
     // "Unavailable" at the right when disabled (design rect).
     void button(DrawList& d, const Rect& design, const std::string& label, bool focused, bool hovered, bool enabled,

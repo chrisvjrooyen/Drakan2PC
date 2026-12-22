@@ -25,6 +25,9 @@ param(
     # Accept the NVIDIA RTX SDKs licence and download NVIDIA's DLSS SDK (NVIDIA RTX GPUs only). Asked for when omitted
     # on a PC with an NVIDIA GPU.
     [switch]$EnableDlss,
+    # Accept AMD's FSR licence and download AMD's FSR files (upscaling on any Direct3D 12 GPU). Asked for when omitted on a
+    # PC without an NVIDIA GPU.
+    [switch]$EnableFsr,
     # Also build the browser version (needs WSL with Ubuntu); play it on the project's browser player page.
     [switch]$Web,
     # Optionally build a private Android APK alongside Windows. Setup remembers this choice for rebuilds.
@@ -114,6 +117,8 @@ if (-not $HdTextures) { $HdTextures = if ($saved.hdTextures) { 'on' } else { 'au
 if ($HdGpu -eq -2) { $HdGpu = if ($null -ne $saved.hdGpu) { [int]$saved.hdGpu } else { -1 } }
 $dlssKnown = $PSBoundParameters.ContainsKey('EnableDlss') -or [bool]($saved -and $saved.PSObject.Properties['enableDlss'])
 if (-not ($TransactionalUpdate -or $PSBoundParameters.ContainsKey('EnableDlss'))) { $EnableDlss = [bool]$saved.enableDlss }
+$fsrKnown = $PSBoundParameters.ContainsKey('EnableFsr') -or [bool]($saved -and $saved.PSObject.Properties['enableFsr'])
+if (-not ($TransactionalUpdate -or $PSBoundParameters.ContainsKey('EnableFsr'))) { $EnableFsr = [bool]$saved.enableFsr }
 
 $saveOptions = {
     $options = @{ cores = $Cores; priority = $Priority; cpuAffinity = $CpuAffinity; vuBlocks = $VuBlocks; hdGpu = $HdGpu; android = $Android }
@@ -121,6 +126,7 @@ $saveOptions = {
     if ($playKnown) { $options.playFolder = $DistDirectory }
     if ($extrasKnown) { $options.ootfSource = $OotfSource; $options.ootfSubtitles = $OotfSubtitles }
     if ($dlssKnown) { $options.enableDlss = [bool]$EnableDlss }
+    if ($fsrKnown) { $options.enableFsr = [bool]$EnableFsr }
     $options.hdTextures = ($HdTextures -eq 'on')
     if ($languagePreference) { $options.language = $languagePreference }
     New-Item -ItemType Directory -Force -Path (Split-Path $optionsFile) | Out-Null
@@ -457,6 +463,22 @@ try {
             & $saveOptions
         }
     }
+    # AMD FSR is opt-in the same way. It runs on every vendor's GPU, but only PCs without DLSS are asked.
+    $fsrSdk = Join-Path $RepoRoot 'tools/fsr/ffx_sdk/upscalers/include/ffx_upscale.h'
+    if (-not ($CheckOnly -or $TransactionalUpdate -or $fsrKnown) -and -not (Test-Path -LiteralPath $fsrSdk -PathType Leaf)) {
+        $gpus = @(Get-BuildVideoControllers)
+        $nvidiaGpu = @($gpus | Where-Object { $_.PNPDeviceID -match 'VEN_10DE' }).Count -gt 0
+        if ($gpus.Count -gt 0 -and -not $nvidiaGpu -and [Environment]::UserInteractive) {
+            $lock = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fsr.lock.json') -Raw | ConvertFrom-Json
+            Write-BuildHeading (Get-BuildText 'fsr_optional')
+            Write-Host ('  ' + (Get-BuildText 'fsr_terms'))
+            Write-BuildValue (Get-BuildText 'licence') "https://github.com/$($lock.repository)/blob/$($lock.tag)/$($lock.root)/docs/license.md"
+            $answer = Read-Host (Get-BuildText 'fsr_prompt')
+            $EnableFsr = $answer.Trim().ToLowerInvariant() -in (Get-BuildText 'yes').Split(',')
+            $fsrKnown = $true
+            & $saveOptions
+        }
+    }
 
     # Ask for the optional campaign once, then remember the answer.
     $extras = Join-Path $PSScriptRoot 'extras.py'
@@ -499,6 +521,7 @@ try {
     if ($TransactionalUpdate) { $buildArgs.TransactionalUpdate = $true }
     if ($NoNvidia) { $buildArgs.NoNvidia = $true }
     elseif ($EnableDlss) { $buildArgs.AcceptNvidiaDlssLicense = $true }
+    if ($EnableFsr) { $buildArgs.AcceptAmdFsrLicense = $true }
     $prepared = Join-Path $WorkDir 'local-input.json'
     # PAL and USA discs are both accepted (docs/reference/regions.md). A build folder holds one region: when the ISO is
     # the other one, start that folder over (it only holds generated files; saves and settings live in the play folder).

@@ -57,6 +57,7 @@ public:
     // second step blocks that thread until the previous commit has retired.
     static constexpr unsigned kDisplayWords = 17;
     void snapshotDisplay(uint64_t* words) const;
+    bool uncapped() const; // commitDisplay does something: every flip is a frame of its own
     void commitDisplay(const uint64_t* words);
     // For the first of those steps: announceCommit() counts a commit that is on its way to the bridge,
     // commitAnnounced() is commitDisplay(words) for it, and waitForCommits() blocks the calling (EE) thread until at

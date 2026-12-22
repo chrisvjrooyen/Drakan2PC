@@ -3,6 +3,9 @@
 // DLSS and neural rendering).
 #include "d3d11_backend_impl.h"
 #include "ray_status.h"
+#include "upscaler_factory.h"
+
+#include <gsr/latency.h>
 
 namespace gsr::backend_hook {
 
@@ -16,8 +19,10 @@ inline void releaseBeforeWorkers(D3D11Backend::Impl& s) {
                      (unsigned)s.materialMode, (unsigned long long)s.materialGpu.texturesLoaded,
                      s.materialGpu.bytes / 1048576.0, (unsigned long long)s.materialGpu.draws);
     s.joinPrewarm(); // its shader objects and ray device use the device
-    s.tp.reset();    // release feature + NGX before context/device teardown
+    s.tp.reset();    // release the upscaler before context/device teardown
     s.combinedSr.reset();
+    s.neuralHalf.reset();
+    s.neuralSession.reset();
     s.neuralGuides.reset();
     dlssShutdown(s.dev.Get());
 }
@@ -25,6 +30,7 @@ inline void markGpuPass(D3D11Backend::Impl& s, gpupass::Pass pass, bool begin) {
     s.gpuPasses.mark(pass, begin);
 }
 inline void worldPhaseOpened(D3D11Backend::Impl& s) {
+    latency::worldStarted();
     if (s.neuralEnabled)
         s.neuralStatusText = "Waiting for a valid world camera, depth and render target.";
 }
@@ -170,10 +176,20 @@ void D3D11Backend::upscaleCut() {
         r->wstate = 0;
 }
 bool D3D11Backend::upscaleAvailable(std::string& status) const {
-    return dlssAvailable(m_impl->dev.Get(), status);
+    return gsr::upscalerAvailable(m_impl->upVendor, m_impl->dev.Get(), status);
+}
+bool D3D11Backend::upscalerAvailable(UpscalerVendor vendor, std::string& status) const {
+    return gsr::upscalerAvailable(vendor, m_impl->dev.Get(), status);
+}
+UpscalerVendor D3D11Backend::upscalerInUse() const {
+    const UpscalerVendor running = m_impl->combinedSr ? m_impl->combinedSr->vendor() : UpscalerVendor::Auto;
+    return running != UpscalerVendor::Auto ? running : firstUpscaler(m_impl->upVendor, m_impl->dev.Get());
 }
 bool D3D11Backend::neuralRenderingAvailable(std::string& status) const {
     return m_impl->neuralAvailable(status);
+}
+std::string D3D11Backend::frameGenerationStatus() const {
+    return m_impl->frameGenStatus();
 }
 std::string D3D11Backend::neuralRenderingStatus() const {
     return m_impl->neuralStatus();

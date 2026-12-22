@@ -914,8 +914,8 @@ bool ServerHost::changeSettings(const std::vector<std::pair<std::string, std::st
                 active_.modsFolder = cfg.modsFolder;
                 active_.savesFolder = cfg.savesFolder;
                 active_.savesMax = cfg.savesMax;
-                live = live || (k != "log" && k != "status-sec" && k != "command-file" && k != "mods-folder" &&
-                                k != "saves-folder" && k != "saves-max");
+                live = live || (k != "theme" && k != "log" && k != "status-sec" && k != "command-file" &&
+                                k != "mods-folder" && k != "saves-folder" && k != "saves-max");
                 when = "in effect now";
                 break;
             case SettingApply::NextMatch:

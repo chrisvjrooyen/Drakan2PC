@@ -273,6 +273,21 @@ void GameSkin::stone(ImDrawList* dl, ImVec2 a, ImVec2 b, float tilePx, ImU32 tin
     tiled(dl, t.id, a, b, s, s, 0.0f, 0.0f, tint);
 }
 
+void GameSkin::window(ImDrawList* dl, ImVec2 a, ImVec2 b, float scale, float fade) const {
+    const float inset = 6 * scale;
+    const float edge = std::min(120 * scale, (b.y - a.y) * 0.5f);
+    const int alpha = static_cast<int>(255 * std::clamp(fade, 0.0f, 1.0f));
+    stone(dl, ImVec2(a.x + inset, a.y + inset), ImVec2(b.x - inset, b.y - inset), 420 * scale,
+          IM_COL32(120, 104, 94, alpha));
+    const ImU32 dk = IM_COL32(8, 5, 3, alpha * 150 / 255), cl = IM_COL32(8, 5, 3, 0);
+    dl->AddRectFilledMultiColor(ImVec2(a.x + inset, a.y + inset), ImVec2(b.x - inset, a.y + inset + edge), dk, dk, cl,
+                                cl);
+    dl->AddRectFilledMultiColor(ImVec2(a.x + inset, b.y - inset - edge), ImVec2(b.x - inset, b.y - inset), cl, cl, dk,
+                                dk);
+    frame(dl, ImVec2(a.x - 2 * scale, a.y - 2 * scale), ImVec2(b.x + 2 * scale, b.y + 2 * scale), 36 * scale,
+          IM_COL32(255, 255, 255, alpha));
+}
+
 void GameSkin::frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float corner, ImU32 col) const {
     const Tex& t = tex_[0];
     const float c = std::min(corner, std::min(b.x - a.x, b.y - a.y) * 0.5f);

@@ -204,6 +204,7 @@ public:
         int code = 0; // DIK / MouseBtn bit / Pad bit / wheel notches
         bool down = false;
         int x = 0, y = 0, clientW = 0, clientH = 0; // Cursor: client pixels
+        bool cursorMoved = false;                   // A new host screen also needs the position of a stationary cursor.
     };
     std::vector<HostScreenEvent> drainHostScreenEvents();
     // The game image inside the client area as last published by setMenuView (client pixels).

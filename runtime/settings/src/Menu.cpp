@@ -1655,16 +1655,7 @@ bool SettingsMenu::frame() {
         if (g_sk) { // stone backdrop, soft vignette and the game's brass frame
             ImDrawList* dl = ImGui::GetWindowDrawList();
             const ImVec2 a = ImGui::GetWindowPos(), b(a.x + pw, a.y + ph);
-            const float inset = S(6);
-            g_sk->stone(dl, ImVec2(a.x + inset, a.y + inset), ImVec2(b.x - inset, b.y - inset), S(420),
-                        IM_COL32(120, 104, 94, 255));
-            const ImU32 dk = IM_COL32(8, 5, 3, 150), cl = IM_COL32(8, 5, 3, 0);
-            const float vw = S(120);
-            dl->AddRectFilledMultiColor(ImVec2(a.x + inset, a.y + inset), ImVec2(b.x - inset, a.y + inset + vw), dk, dk,
-                                        cl, cl);
-            dl->AddRectFilledMultiColor(ImVec2(a.x + inset, b.y - inset - vw), ImVec2(b.x - inset, b.y - inset), cl, cl,
-                                        dk, dk);
-            g_sk->frame(dl, ImVec2(a.x - S(2), a.y - S(2)), ImVec2(b.x + S(2), b.y + S(2)), S(36));
+            g_sk->window(dl, a, b, S(1));
         } else
         // double gold frame + corner ornaments
         {

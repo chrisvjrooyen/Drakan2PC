@@ -290,7 +290,12 @@ struct DrakanSettingsHost final : CommonSettingsHost {
         c.languageSelect = drakan_region::build().languageCount > 1;
         c.dlss = drakan_dlss::available();
         c.dlssStatus = drakan_dlss::status();
-        c.dlssNvidia = g_gs && g_gs->api() == gsr::Config::Api::D3D11;
+        c.vendorUpscalers = g_gs && g_gs->api() == gsr::Config::Api::D3D11;
+        c.upscalerDlss = drakan_dlss::vendorAvailable("dlss");
+        c.upscalerFsr = drakan_dlss::vendorAvailable("fsr");
+        c.upscalerInUse = drakan_dlss::vendorInUse();
+        c.frameGeneration = c.vendorUpscalers; // the Direct3D 11 renderer
+        c.frameGenerationStatus = drakan_dlss::frameGenerationStatus();
         c.terrainDetail = g_gs && g_gs->api() == gsr::Config::Api::D3D11;
         c.materialDetail = g_gs && g_gs->api() == gsr::Config::Api::D3D11;
         c.dlssNeural = drakan_dlss::neuralAvailable();
@@ -378,10 +383,15 @@ struct DrakanSettingsHost final : CommonSettingsHost {
             g_gs->setTextureUpscale((uint32_t)std::max(0, n.textureUpscale), n.textureUpscaleFilter == "xbrz"     ? 1u
                                                                              : n.textureUpscaleFilter == "smooth" ? 2u
                                                                                                                   : 0u);
-        if (n.dlss != p.dlss || n.dlssPreset != p.dlssPreset || n.dlssSharpness != p.dlssSharpness)
-            drakan_dlss::setMode(n.dlss, n.dlssPreset, n.dlssSharpness);
+        if (n.upscaler != p.upscaler || n.dlss != p.dlss || n.dlssPreset != p.dlssPreset ||
+            n.dlssSharpness != p.dlssSharpness)
+            drakan_dlss::setMode(n.upscaler, n.dlss, n.dlssPreset, n.dlssSharpness);
+        if (n.frameGeneration != p.frameGeneration || n.frameGenerator != p.frameGenerator || n.reflex != p.reflex)
+            drakan_dlss::setFrameGeneration(n.frameGeneration, n.frameGenerator, n.reflex);
         if (n.dlssNeuralResolution != p.dlssNeuralResolution)
             drakan_dlss::setNeuralResolution(n.dlssNeuralResolution);
+        if (n.dlssNeuralStyle != p.dlssNeuralStyle || n.dlssNeuralStrength != p.dlssNeuralStrength)
+            drakan_dlss::setNeuralLook(n.dlssNeuralStyle, n.dlssNeuralStrength);
         if (n.dlssNeural != p.dlssNeural)
             drakan_dlss::setNeural(n.dlssNeural);
         if (n.ambientOcclusion != p.ambientOcclusion)
@@ -482,7 +492,7 @@ void installScreenLayer() {
     tl.active = []() {
         const bool mpHud = mpHudActive();
         return drakan_tab::shared().active.load() || g_tabUi.fade > 0.0f || pauseShown() || titleShown() ||
-               switchButtonShown() || slotsShown() || drakan_menu_screens::shared().quickOperation.load() != 0 || mpHud;
+               originalBarShown() || slotsShown() || drakan_menu_screens::shared().quickOperation.load() != 0 || mpHud;
     };
     tl.wantsInput = []() {
         const auto& ms = drakan_menu_screens::shared();
