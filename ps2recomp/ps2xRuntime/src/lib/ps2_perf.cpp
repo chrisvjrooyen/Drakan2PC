@@ -360,6 +360,10 @@ void start(void* gameThreadNativeHandle, uint64_t (*vsyncTick)(void*), void* vsy
             // the default mode to about 70 samples per second and thread.
             const char* busyEnv = std::getenv("PS2X_HOSTPROF_BUSY");
             const bool busyOnly = busyEnv && busyEnv[0] && busyEnv[0] != '0';
+            // PS2X_HOSTPROF_BUSY=2: only the thread whose call chains are recorded (about 1000 samples per second).
+            const bool stackThreadOnly = wantStacks && busyEnv && busyEnv[0] == '2';
+            // On a loaded machine a sampler of normal priority gets so few turns that the shares mean nothing.
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
             std::map<DWORD, double> cpuSeen;
             std::vector<std::pair<DWORD, HANDLE>> active;
             const auto t0 = std::chrono::steady_clock::now();
@@ -386,6 +390,11 @@ void start(void* gameThreadNativeHandle, uint64_t (*vsyncTick)(void*), void* vsy
                         }
                     active.clear();
                     for (auto& [tid, h] : handles) {
+                        if (stackThreadOnly && eeTid) {
+                            if (tid == eeTid)
+                                active.emplace_back(tid, h);
+                            continue;
+                        }
                         const double cpu = busyOnly ? threadCpuSeconds(h) : 0.0;
                         const auto seen = cpuSeen.find(tid);
                         // a thread first seen now is sampled for one second before its CPU use is known
