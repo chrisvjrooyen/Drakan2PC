@@ -556,7 +556,8 @@ bool dlssCanyonToggledOff();
 bool dlssCpuToggledOff();
 // GSR_DLSS_GPU_TOGGLE=<s> (test only): the same for the GPU pass changes of 22 December 2026 (the composition's water
 // map, the ray work under an upscaler, the upscaler's target passes); logs "[dlss-gpu] now old|new at <us>".
-bool dlssGpuToggledOff();
+// GSR_DLSS_GPU_TOGGLE_PACK=1: only the packing on two threads (`packing`) alternates, the other changes stay on.
+bool dlssGpuToggledOff(bool packing = false);
 // GSR_CPU_OFFLOAD_TOGGLE=<s> (test only): the same for the CPU cuts of 17 November 2026 (the renderer's texture
 // resolve and target refresh shortcuts); logs "[cpu-offload] now old|new at <us>".
 bool cpuOffloadToggledOff();

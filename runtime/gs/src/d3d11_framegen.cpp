@@ -120,10 +120,23 @@ static void loadNext(D3D11Backend::Impl& s, framegen::Host& f) {
     });
 }
 
+// Direct3D 11 already waits on the GPU for ray passes whose Direct3D 12 commands their own thread has yet to submit.
+// Destroying a swap chain waits in the driver for all of that work and holds a lock of the driver that the submission
+// needs: the game stood still until the ray watchdog gave up after 21 s. So every pass is submitted first.
+// No pass can follow in between: both this and RayWater::submit run under Renderer::Impl::mtx. The ray thread takes
+// neither that lock nor the Direct3D 11 context, and what it waits for on the GPU was flushed when the pass was queued
+// (NrInterop::produce11), so this cannot wait for itself.
+void D3D11Backend::Impl::finishRayPass() {
+    if (waterRenderer)
+        waterRenderer->finish();
+}
+
 void D3D11Backend::Impl::stopFrameGen() {
     auto& f = *frameGen;
     if (!f.presenter)
         return;
+    const auto begin = std::chrono::steady_clock::now();
+    finishRayPass();
     foreignContext();
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
     f.presenter.reset();
@@ -132,8 +145,9 @@ void D3D11Backend::Impl::stopFrameGen() {
     f.pause = framegen::Pause::NoWorld;
     if (!gone())
         createSwapchain(swapW, swapH); // the window may have another size than at the start
-    std::fprintf(stderr, "[framegen] off, Direct3D 11 swap chain %s: %ux%u\n", swapRtv ? "restored" : "FAILED", swapW,
-                 swapH);
+    std::fprintf(stderr, "[framegen] off, Direct3D 11 swap chain %s: %ux%u in %.0f ms\n",
+                 swapRtv ? "restored" : "FAILED", swapW, swapH,
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
 }
 
 bool D3D11Backend::Impl::startFrameGen(framegen::Generator which) {
@@ -145,6 +159,7 @@ bool D3D11Backend::Impl::startFrameGen(framegen::Generator which) {
         return false;
     }
     const auto begin = std::chrono::steady_clock::now();
+    finishRayPass();
     foreignContext();
     // A window has one flip-model swap chain: the Direct3D 11 one must be gone, not only released, before the next.
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
@@ -203,6 +218,7 @@ bool D3D11Backend::Impl::resizeFrameGen(uint32_t w, uint32_t h) {
     if (!frameGenShows())
         return false;
     auto& f = *frameGen;
+    finishRayPass();
     foreignContext();
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
     std::string status;

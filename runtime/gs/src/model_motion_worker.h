@@ -21,7 +21,7 @@ namespace gsr::motion {
 
 class ModelWorker {
 public:
-    ModelWorker() = default;
+    explicit ModelWorker(const wchar_t* name = L"ModelMotion") : name_(name) {}
     ModelWorker(const ModelWorker&) = delete;
     ModelWorker& operator=(const ModelWorker&) = delete;
     ~ModelWorker() {
@@ -45,7 +45,7 @@ public:
         }
         if (!thread_.joinable())
             thread_ = std::thread([this] {
-                nameCurrentThread(L"ModelMotion");
+                nameCurrentThread(name_);
                 run();
             });
         wake_.notify_one();
@@ -99,6 +99,7 @@ private:
             done_.notify_all();
         }
     }
+    const wchar_t* name_;
     std::mutex mutex_;
     std::condition_variable wake_, done_;
     std::function<void()> task_;
