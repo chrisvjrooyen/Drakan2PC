@@ -616,14 +616,19 @@ void D3D11Backend::Impl::setNeural(bool on) {
     neuralHistoryValid = false;
     neuralFailures = {};
     neuralCompose.reset();
-    neuralSession.reset(); // also gives the video memory back
+    // Gives the video memory back. NGX stays up until the renderer ends: starting it is what stops the game.
+    if (neuralSession && !neuralSession->rest())
+        neuralSession.reset();
     neuralStatusText = "DLSS 5 neural rendering off";
     const bool was = neuralEnabled;
     neuralEnabled = false;
     if (on) {
         setNeuralLook(cfg.neuralStyle, cfg.neuralStrength, cfg.neuralKeepColors);
         const auto start = std::chrono::steady_clock::now();
-        neuralSession = dlssnr::Session::open(dev.Get(), neuralDirectory(), neuralStatusText);
+        if (neuralSession)
+            neuralStatusText = neuralSession->ready();
+        else
+            neuralSession = dlssnr::Session::open(dev.Get(), neuralDirectory(), neuralStatusText);
         neuralEnabled = neuralSession != nullptr;
         std::fprintf(stderr, "[dlss-nr] %s (%.0f ms)\n", neuralStatusText.c_str(),
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());

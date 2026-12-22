@@ -48,6 +48,11 @@ public:
     // and `status` says why; `lost()` then tells whether another try makes sense.
     bool evaluate(const Frame& frame, const Tuning& tuning, std::string& status);
     bool lost() const;
+    // Neural rendering is switched off: gives back the feature, the shared textures and so the video memory, but keeps
+    // NGX running, because starting it takes 1 to 2 s. The next evaluate() makes the feature again (0.1 to 0.25 s).
+    // False when the session is of no further use (after an error or with a lost device): destroy it then.
+    bool rest();
+    std::string ready() const; // "DLSS 5 <version> ready"
     const Timing& timing() const;
     std::string describe() const; // version, sizes, preset: one line
 
