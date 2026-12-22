@@ -309,6 +309,7 @@ public:
     std::string waterRenderingStatus() const override;
     std::string rayTracingStatus() const override;
     std::string frameGenerationStatus() const override;
+    bool frameGenerationOffersDlss() const override;
     static bool waitPresentHandle(void* wait, uint32_t timeoutMs);
     struct Impl;
 
@@ -585,7 +586,10 @@ struct D3D11Backend::Impl {
     ComPtr<ID3D11Buffer> motionVb;
     uint32_t motionVbCapacity = 0, motionVbOffset = 0, motionVbDrawOffset = 0; // ring: NO_OVERWRITE appends
     ComPtr<ID3D11PixelShader> psHw, psSb, psDisplay, psBlit, psBlitPt, psPresent, psCopyRGBA, psStretchDepth;
-    ComPtr<ID3D11PixelShader> psAmbientOcclusion;
+    ComPtr<ID3D11PixelShader> psAmbientOcclusion, psAmbientOcclusionResolve;
+    ComPtr<ID3D11Texture2D> ambientOcclusionTex; // the unresolved occlusion, as large as the world's render size
+    ComPtr<ID3D11RenderTargetView> ambientOcclusionRtv;
+    ComPtr<ID3D11ShaderResourceView> ambientOcclusionSrv;
     bool ambientOcclusionTried = false;
     AmbientOcclusion lastAppliedOcclusion = AmbientOcclusion::Off;
     void drawAmbientOcclusion(RT& rt);

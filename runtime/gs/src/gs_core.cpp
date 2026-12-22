@@ -3079,6 +3079,10 @@ void Renderer::setFrameGeneration(uint32_t multiplier, uint32_t generator, uint3
 bool Renderer::frameGenerationRequested() const {
     return m_impl->frameGenRequested.load(std::memory_order_acquire);
 }
+bool Renderer::frameGenerationOffersDlss() const {
+    std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
+    return m_impl->backend->frameGenerationOffersDlss();
+}
 std::string Renderer::frameGenerationStatus() const {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     return m_impl->backend->frameGenerationStatus();

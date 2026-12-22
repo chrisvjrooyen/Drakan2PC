@@ -225,3 +225,19 @@ every size.
 | `GSR_UPSCALER_TOGGLE` | `<s>:<list>` | off | Every s seconds the next of `dlss`, `fsr`, `off` upscales. Renderer only: the EE keeps capturing for the configured mode, so use the settings (`scene_ab_bench.py --cycle`) to compare whole frames. |
 | `GSR_TEST_FSR_DEVICE_LOSS` | number n | off | Test aid: FSR removes its own Direct3D 12 device at its n-th evaluation, once. |
 | `GSR_UPSCALE_TIMING` | any | off | With FSR: `[fsr]` lines, medians of 300 calls: GPU time and the CPU time of each part. |
+
+## On AMD hardware (23 December 2026)
+
+The processor of the test PC has an AMD graphics unit after all (Ryzen 7 9800X3D, "AMD Radeon(TM) Graphics", driver
+32.0.13036.4). `gsr_test_fsr_upscaler` now follows `GSR_D3D11_ADAPTER`, so it can run there:
+
+| | AMD graphics unit | RTX 5080 |
+| --- | ---: | ---: |
+| Version that FSR creates | 3.1.6 | 3.1.6 |
+| Picture test, 40 frames against the truth | 23.45 dB | 23.48 dB |
+| Difference between the two pictures | 48.45 dB, mean 0.17 of 255 | |
+| Life cycle and device loss steps | pass | pass |
+| 1024x1024 to 1536x1536, one frame | 12.5 ms | 0.61 ms |
+
+So FSR works on an AMD driver. The unit has two compute units and says nothing about the speed of a Radeon card. The game
+itself was not run on it, and FSR 4 is still not tested.

@@ -322,8 +322,8 @@ public:
         if (m_generator && FAILED(m_generator->device()->GetDeviceRemovedReason())) { // on again after a lost device
             m_generator.reset();
             Support again;
-            if (!start(m_adapter, again)) {
-                status = again.reason;
+            if (!start(m_adapter, again)) { // the ray tracing or another user still holds the lost one
+                status = "the graphics device was lost. Restart the game to use FSR Frame Generation again";
                 return nullptr;
             }
         }

@@ -167,6 +167,10 @@ Options: `--iso`, `--work` (default build\hdpack), `--out`, `--exe`, `--scale` (
   32-bit art with stripes or sparkles reaches that too, so it is not tested there).
   The same 24-bit rule keeps a Shiverbane sky ramp native when the unused rows contain sparse video memory data.
   See [Shiverbane sky texture verification](../journal/2026-11-21/shiverbane-sky-cells.md).
+  The texture filter setting has the same hazard: `filter = bilinear` blended the last written row of the ramp with the
+  memory next to it, which drew a gradient along one side of every sky polygon (issues #8 and #53). A raw 24-bit texture
+  that the game point samples without mip levels therefore keeps the game's filter (`gs_draw.inl`, `rawRamp`;
+  `docs/journal/2026-12-23/issue8-46-sky-ramp-ao-stripes.md`).
 
 ## 8b. Live smooth filter: colour under low alpha (2026-11-16)
 `smoothUpscale` (`gs_texup.cpp`, the live filter for photographic textures when there is no HD image) filters

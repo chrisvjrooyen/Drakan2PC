@@ -168,24 +168,42 @@ void WgpuBackend::Impl::drawAmbientOcclusion(RT& rt) {
         desc.label = "ambient occlusion";
         std::string error;
         progAmbientOcclusion = gpu->createProgram(desc, &error);
-        if (!progAmbientOcclusion)
+        if (progAmbientOcclusion) {
+            desc.fragmentEntry = "resolve";
+            desc.textureSlots = 2;
+            desc.unfilterableMask = 3;
+            desc.label = "ambient occlusion resolve";
+            progAmbientOcclusionResolve = gpu->createProgram(desc, &error);
+        }
+        if (!progAmbientOcclusionResolve)
             std::fprintf(stderr, "[ambient-occlusion] WebGPU shader unavailable: %s\n", error.c_str());
     }
-    if (!progAmbientOcclusion)
+    if (!progAmbientOcclusionResolve)
+        return;
+    if (!ambientOcclusionTex || ambientOcclusionTex->width() != w || ambientOcclusionTex->height() != h)
+        ambientOcclusionTex =
+            createTexture(w, h, rhi::Sampled | rhi::RenderTarget, rhi::Format::RGBA8, 1, "ambient occlusion");
+    if (!ambientOcclusionTex)
         return;
     rhi::BlendState blend;
     blend.enable = true;
     blend.dst = rhi::BlendFactor::OneMinusSrcAlpha;
     blend.writeMask = 0x7;
-    gpu->setTargets(rt.tex.get(), nullptr, 0);
+    gpu->setTargets(ambientOcclusionTex.get(), nullptr, 0);
     gpu->setProgram(progAmbientOcclusion.get());
-    gpu->setBlend(blend);
+    gpu->setBlend({});
     gpu->setDepth({});
     gpu->setTopology(rhi::Topology::TriangleList);
     gpu->setViewport(0, 0, static_cast<float>(w), static_cast<float>(h));
     gpu->setScissor({0, 0, w, h});
     gpu->setUniforms(0, &k, sizeof(k));
     gpu->setTexture(0, depth->tex.get());
+    gpu->drawNoInput(3);
+    gpu->setTargets(rt.tex.get(), nullptr, 0);
+    gpu->setProgram(progAmbientOcclusionResolve.get());
+    gpu->setBlend(blend);
+    gpu->setTexture(0, depth->tex.get());
+    gpu->setTexture(1, ambientOcclusionTex.get());
     gpu->drawNoInput(3);
     ambient_occlusion::noteApplied(lastAppliedOcclusion, cfg.ambientOcclusion, k);
     rt.dirty = true;

@@ -54,6 +54,7 @@ struct HostCaps {
     std::string dlssNeuralStatus;
     bool frameGeneration = false;      // the renderer can hand its frames to a generator: frame_generation and its rows
     std::string frameGenerationStatus; // what runs, or why nothing does
+    bool frameGenerationDlss = false;  // NVIDIA DLSS is among the choices, not only AMD FSR
     bool modernWater = false;
     std::string modernWaterStatus;
     bool polyNearClip = false;    // polygon near-plane clip hook installed: poly_near_clip

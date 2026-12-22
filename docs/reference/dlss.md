@@ -38,6 +38,45 @@ The model runs on Direct3D 12 (NGX refuses it on Direct3D 11) next to the render
 (`nr_interop.*`). `dlssnr_compose.*` does the half size and the game's colours. Measurements and the review of the picture:
 [dlss5-neural.md](../journal/2026-12-22/dlss5-neural.md).
 
+## When DLSS pays
+
+DLSS makes the graphics card's work smaller. It gives more frames where the card is the limit and nothing where the
+processor is. DLSS quality against DLSS off, one test run per row, RTX 5080 and Ryzen 7 9800X3D, ray reflections and ray
+shadows on:
+
+| Scene | Window | off, ms | quality, ms | Result |
+| --- | --- | ---: | ---: | --- |
+| Ravenshold start | 4K | 7.95 | 6.42 | faster by 1.53 ms |
+| Islands start (Order of the Flame) | 4K | 7.00 | 5.93 | faster by 1.07 ms |
+| Islands start (Order of the Flame) | 1080p | 4.36 | 3.49 | faster by 0.87 ms |
+| Surdana start | 4K | 6.71 | 6.77 | level, processor limit |
+| Wartok Canyons start | 4K | 22.14 | 22.45 | level on a loaded PC (spread 7 ms), processor limit |
+
+The rows come from builds of 22 and 23 December. In Surdana paired runs put quality 0.2 to 0.4 ms behind DLSS off: there the
+card waits about 3 ms in every frame, and the small rest of DLSS work on the processor is what remains visible.
+
+## GPU cost of DLSS Super Resolution, 22 December 2026
+
+The render size of DLSS has to make the ray work cheaper too, or DLSS does not pay. Three rules take care of that:
+
+- The ray pass knows the picture it stands for (`RayOptions::pictureSide`). If the picture without DLSS has half-size ray
+  shadows (2048 pixels or more), the smaller DLSS pass has them too (`upscale::rayHalfShadows`).
+- Water is looked for only where water is drawn: a map of 8x8 pixel groups from the projected water triangles
+  (`ray_water_tiles.h`). Every other group is composed by the shader without the water code. Same bytes.
+- The ray pass copies only the attributes of models that changed. Same bytes.
+
+`rayWait` in the GPU pass timing is the time from the ray inputs to the ray result on the Direct3D 11 queue. Subtract the
+ray total: what is left is a GPU that waits for the ray pass thread. DLSS cannot shorten that wait. The faster raster
+only reaches it earlier, so a scene where it is long gains little or nothing.
+
+The preset stays NVIDIA's default of each mode: K in quality (1.05 ms at 1706x1706 to 2560x2560 on an RTX 5080), M in
+performance (1.30 ms).
+
+Object motion of characters comes from the model snapshot; only what the snapshot does not describe (see-through or
+rejected objects) is tracked per draw on the GS worker. DLSS, FSR and frame generation read the same guides.
+
+Measurements: [dlss-gpu.md](../journal/2026-12-22/dlss-gpu.md), [dlss-cpu.md](../journal/2026-12-22/dlss-cpu.md).
+
 ## AMD FSR next to DLSS
 
 - The upscaling modes have two vendors: `[video] upscaler = auto | dlss | fsr` (env `DRAKAN_UPSCALER`). `dlss` stays
@@ -45,7 +84,8 @@ The model runs on Direct3D 12 (NGX refuses it on Direct3D 11) next to the render
   reason. A vendor that was named is never replaced.
 - FSR runs on every GPU with Direct3D 12 through AMD's signed DLLs (`amd_fidelityfx_loader_dx12.dll`,
   `amd_fidelityfx_upscaler_dx12.dll`), which the build fetches after the player accepts AMD's licence. AMD's loader
-  picks the version: 3.1.6 on the RTX 5080. The machine learning version for Radeon cards has not been run.
+  picks the version: 3.1.6 on the RTX 5080 and on the graphics unit of a Ryzen processor, with the same picture. The
+  machine learning version for Radeon cards has not been run.
 - It gets the textures and numbers that DLSS gets. They are shared with Direct3D 12 in place, ordered by two fences.
 - Known fault: snow flakes and other small blended particles are fainter than with DLSS, because they have no depth or
   motion of their own. A reactive mask for them needs a second draw of each such batch or a copy of the picture.
@@ -57,6 +97,26 @@ The model runs on Direct3D 12 (NGX refuses it on Direct3D 11) next to the render
   only, which returns an error code instead, and do not use a context again after an error.
 
 Measurements and pictures: [fsr-upscaling.md](../journal/2026-12-22/fsr-upscaling.md).
+
+## Frame generation
+
+- `[video] frame_generation = off | 2x | 3x | 4x`, Direct3D 11 renderer only, off by default, live. Images are added
+  between the frames of the game. They raise smoothness, not the speed of the game, and input is not faster.
+- AMD FSR makes one image per frame (2x) on any Direct3D 12 GPU through AMD's signed DLLs; AMD's loader picks the
+  version, 3.1.6 on the RTX 5080. NVIDIA DLSS frame generation is built in but not offered (`kDlssUse`,
+  `framegen_policy.h`): it was never confirmed that its images reach the screen. `GSR_FRAMEGEN_DLSS=1` allows it.
+- Both need a Direct3D 12 swap chain. `present12.*` makes one only while a generator runs and presents from its own
+  thread; the Direct3D 11 swap chain comes back when it stops. A window can have one of them at a time, and every
+  queued ray pass must be submitted before the change (`finishRayPass`), or the driver can block for good.
+- Depth, motion and camera are the upscaler's guides and are also made without an upscaler. No image is generated in
+  menus, movies, loading screens, under the pause menu, for a repeated frame or across a cut.
+- `ScreenGate` pauses the generator when the game alone makes 97 % of the screen's refresh rate and starts it again
+  below 85 %.
+- After an error or a lost graphics device it stops with one log line and a reason in the status row, and the game goes
+  on. After a lost device a restart of the game is needed to use it again.
+- Not run yet: Radeon and Intel cards, AMD's machine learning version, GeForce RTX 40, screens above 60 Hz, HDR.
+
+Measurements and the open questions: [frame-generation.md](../journal/2026-12-22/frame-generation.md).
 
 ## Motion tracking and the posed capture in one pass, 17 November 2026
 
@@ -416,7 +476,7 @@ The snowy river still has a sharp reflection transition in the foreground.
 Animated coverage requires proven pose ownership; the stationary coast run
 did not establish moving-character motion-vector coverage. Full material,
 environment and whole-game visual quality remain incomplete. Ray Reconstruction
-and frame generation are not implemented.
+is not implemented, and frame generation was not at the time (it is since December 2026).
 
 The [resident model reflection follow-up](../journal/2026-10-18/reflection-scene-review.md)
 adds offscreen visible props, native UV/material export, read-only texture
