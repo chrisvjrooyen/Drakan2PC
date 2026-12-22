@@ -17,7 +17,7 @@ names another folder. Without the file the rows are hidden.
 
 | Key | Values (default first) | Meaning |
 | --- | --- | --- |
-| `dlss_neural` | 0, 1 | off, on. The first time in a session the game stops for 2 to 3.5 s |
+| `dlss_neural` | 0, 1 | off, on. Every time it is switched on the game stops for about 1 to 4 s |
 | `dlss_neural_resolution` | `output`, `render`, `half` | the finished 3D picture; the reduced picture before DLSS SR (the same as output with SR off); half the width and height, of which only the change is added to the full picture |
 | `dlss_neural_keep_colors` | 1, 0 | 1: only its change of brightness is used and the hues stay the game's; 0: its own colours too (brown cloth turns purple, skin pink) |
 | `dlss_neural_style` | `natural`, `standard`, `cinematic` | how it treats light and contrast. Standard darkens faces |
