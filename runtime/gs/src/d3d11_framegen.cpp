@@ -156,6 +156,7 @@ bool D3D11Backend::Impl::startFrameGen(framegen::Generator which) {
     framegen::Generator12* generator = (which == framegen::Generator::Dlss ? f.dlss : f.fsr)->generator(status);
     if (!generator) {
         f.failure = status;
+        std::fprintf(stderr, "[framegen] %s: %s\n", framegen::generatorName(which), status.c_str());
         return false;
     }
     const auto begin = std::chrono::steady_clock::now();
