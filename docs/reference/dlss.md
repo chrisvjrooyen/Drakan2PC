@@ -38,6 +38,28 @@ The model runs on Direct3D 12 (NGX refuses it on Direct3D 11) next to the render
 (`nr_interop.*`). `dlssnr_compose.*` does the half size and the game's colours. Measurements and the review of the picture:
 [dlss5-neural.md](../journal/2026-12-22/dlss5-neural.md).
 
+## GPU cost of DLSS Super Resolution, 22 December 2026
+
+The render size of DLSS has to make the ray work cheaper too, or DLSS does not pay. Three rules take care of that:
+
+- The ray pass knows the picture it stands for (`RayOptions::pictureSide`). If the picture without DLSS has half-size ray
+  shadows (2048 pixels or more), the smaller DLSS pass has them too (`upscale::rayHalfShadows`).
+- Water is looked for only where water is drawn: a map of 8x8 pixel groups from the projected water triangles
+  (`ray_water_tiles.h`). Every other group is composed by the shader without the water code. Same bytes.
+- The ray pass copies only the attributes of models that changed. Same bytes.
+
+`rayWait` in the GPU pass timing is the time from the ray inputs to the ray result on the Direct3D 11 queue. Subtract the
+ray total: what is left is a GPU that waits for the ray pass thread. DLSS cannot shorten that wait. The faster raster
+only reaches it earlier, so a scene where it is long gains little or nothing.
+
+The preset stays NVIDIA's default of each mode: K in quality (1.05 ms at 1706x1706 to 2560x2560 on an RTX 5080), M in
+performance (1.30 ms).
+
+Object motion of characters comes from the model snapshot; only what the snapshot does not describe (see-through or
+rejected objects) is tracked per draw on the GS worker. DLSS, FSR and frame generation read the same guides.
+
+Measurements: [dlss-gpu.md](../journal/2026-12-22/dlss-gpu.md), [dlss-cpu.md](../journal/2026-12-22/dlss-cpu.md).
+
 ## AMD FSR next to DLSS
 
 - The upscaling modes have two vendors: `[video] upscaler = auto | dlss | fsr` (env `DRAKAN_UPSCALER`). `dlss` stays
