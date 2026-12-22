@@ -1,4 +1,6 @@
 #pragma once
+#include "gsr/upscaler_choice.h"
+
 #include <d3d11.h>
 #include <cstdint>
 #include <memory>
@@ -11,6 +13,7 @@ struct Size {
 struct Config {
     Size render, output;
     uint32_t mode = 2, preset = 0; // existing Upscaler modes: 1 DLAA, 2 quality, 3 balanced, 4 performance
+    UpscalerVendor vendor = UpscalerVendor::Auto;
 };
 struct Inputs {
     // Exact render-sized single-mip/slice/sample textures, mip-zero Texture2D SRVs.
@@ -18,13 +21,14 @@ struct Inputs {
     ID3D11ShaderResourceView* depth = nullptr;  // R32F, normalized D3D reverse Z; already GS-converted
     ID3D11ShaderResourceView* motion = nullptr; // RG16F FULL motion, previous-current unjittered render pixels
     // Optional output-sized original-alpha surface. Otherwise alpha is selected
-    // nearest from input color. Neither path trusts NGX output alpha.
+    // nearest from input color. Neither path trusts the upscaler's output alpha.
     ID3D11ShaderResourceView* alphaFull = nullptr;
     // Optional render-sized surface whose alpha replaces the input color alpha (same nearest selection). Used when
     // color is a vendor output (render-resolution NR) whose alpha is not trusted. Ignored when alphaFull is set.
     ID3D11ShaderResourceView* alphaRender = nullptr;
     float jitterPixels[2]{}; // current geometry jitter in render pixels (+right,+down)
     bool reset = true;
+    float cameraNear = 0, cameraFovY = 0; // Upscaler::Inputs
     // Contiguous pipeline evaluation serial, NOT host present/vsync count.
     // Camera/object motion must refer to the same last ACCEPTED pipeline sample.
     uint64_t frameIndex = 0;
@@ -54,7 +58,7 @@ struct Outputs {
 const char* shaderSource(); // offline compiler/testing; same source used by Pipeline
 class Pipeline final {
 public:
-    // Links the existing createDlssUpscaler implementation; does NOT initialize
+    // Links the existing upscaler factory (upscaler_factory.h); does NOT initialize
     // an independent NGX wrapper or shut down a session shared with the renderer.
     Pipeline(ID3D11Device*, ID3D11DeviceContext*);
     // Compile and create the pipeline shaders once, device only (start-up prewarm thread).
@@ -64,12 +68,15 @@ public:
     Pipeline& operator=(const Pipeline&) = delete;
     bool ready() const;
     const std::string& status() const;
-    // Call BEFORE rendering reduced geometry. Success means actual NGX feature
+    // Call BEFORE rendering reduced geometry. Success means actual DLSS/FSR feature
     // creation succeeded, not just shader compilation. Changes reset SR and NR.
     bool configure(const Config&);
+    // The configured upscaler uses inputs in place that were made shareable (Upscaler::wantsSharedTextures).
+    bool wantsSharedInputs() const;
+    UpscalerVendor vendor() const; // of the configured upscaler, Auto without one
     static void jitter(uint64_t frameIndex, const Config&, float& x, float& y);
     // True = valid full-resolution outputs; outputs().srEvaluated distinguishes
-    // real NGX evaluation from a spatial recovery when evaluation fails.
+    // real evaluation from a spatial recovery when evaluation fails.
     // Uses the supplied motion field unchanged for SR (no camera reconstruction).
     bool resolve(const Inputs&);
     Outputs outputs() const; // borrowed until reconfigure/reset/destruction

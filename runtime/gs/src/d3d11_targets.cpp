@@ -103,8 +103,7 @@ inline void createDepthTexture(D3D11Backend::Impl& s, DepthBuf& d) {
     if (s.gone()) // no objects on a removed device: draws bind no depth, the world passes see no readable depth
         return;
     const uint32_t w = d.w, h = d.h, scale = s.scale;
-    if (s.upMode || s.neuralEnabled || s.modernWater || s.rayShadows || s.rayReflections || s.rayGlobalIllumination ||
-        s.cfg.ambientOcclusion != AmbientOcclusion::Off) {
+    if (s.readableWorldDepth()) {
         d.tex = s.makeTex(w * scale, h * scale, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE,
                           DXGI_FORMAT_R32_TYPELESS);
         D3D11_DEPTH_STENCIL_VIEW_DESC dd{};

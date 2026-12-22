@@ -1,4 +1,4 @@
-// Drakan: optional DLSS glue, see drakan_dlss.h and docs/reference/dlss.md.
+// Drakan: optional upscaler glue (NVIDIA DLSS, AMD FSR), see drakan_dlss.h and docs/reference/dlss.md.
 #include "drakan_dlss.h"
 #include "drakan_region.h"
 #include "gs/gs_scene_sync_profile.h"
@@ -19,6 +19,7 @@
 
 #include <array>
 #include <gsr/gsr.h>
+#include <gsr/latency.h>
 
 #include <atomic>
 #include <mutex>
@@ -55,6 +56,21 @@ std::atomic<bool> g_tap{false};
 std::mutex g_mutex;
 bool g_requested = false;
 std::atomic<bool> g_neuralRequested{false};
+struct FrameGeneration {
+    uint32_t multiplier = 1, generator = 0, reflex = 0;
+};
+FrameGeneration g_frameGeneration; // g_mutex
+FrameGeneration frameGenerationFromText(const std::string& amount, const std::string& generator,
+                                        const std::string& reflex) {
+    const auto is = [](const std::string& text, const char* value) {
+        return drakan_cfg::compareNoCase(text.c_str(), value) == 0;
+    };
+    FrameGeneration f;
+    f.multiplier = is(amount, "2x") || is(amount, "on") ? 2u : is(amount, "3x") ? 3u : is(amount, "4x") ? 4u : 1u;
+    f.generator = is(generator, "dlss") ? 1u : is(generator, "fsr") ? 2u : 0u;
+    f.reflex = is(reflex, "on") ? 1u : is(reflex, "boost") ? 2u : 0u;
+    return f;
+}
 std::atomic<const std::atomic<uint64_t>*> g_ticks{nullptr};
 std::condition_variable g_idle;
 unsigned g_active = 0;
@@ -283,8 +299,10 @@ void tapHook(uint32_t addr, uint32_t qw, const uint8_t* vu1) {
     lease.bridge->noteVuUpload(addr, qw, rows);
 }
 
-void installTap(bool on) {
-    drakan_object_motion::setEnabled(on);
+// g_mutex held. Frame generation needs the objects' own motion but not the VU1 camera tap.
+void installHooks() {
+    const bool on = g_bridge && (g_requested || g_neuralRequested);
+    drakan_object_motion::setEnabled(on || (g_bridge && g_frameGeneration.multiplier > 1));
     g_tap.store(on);
     drakan_vu1::g_uploadHook.store(on ? &tapHook : nullptr, std::memory_order_release);
 }
@@ -293,6 +311,19 @@ void commitDisplay(PS2Runtime& runtime) {
     auto lease = std::make_shared<Lease>();
     if (!lease->bridge)
         return;
+    // Frame markers for a frame generator's low latency mode; one relaxed load each without one. Only where the
+    // renderer counts the same flips (doDisplayCommit).
+    struct FrameMarkers {
+        const bool on;
+        explicit FrameMarkers(bool enabled) : on(enabled) {
+            if (on)
+                gsr::latency::simulationDone();
+        }
+        ~FrameMarkers() {
+            if (on)
+                gsr::latency::simulationNext();
+        }
+    } markers(lease->bridge->uncapped());
     runtime.memory().processPendingTransfers();
     // PS2X_FRAME_QUEUE=1 (runtime/ps2_readback.h): the commit is queued behind everything the game kicked before
     // the flip, with the display registers of this moment, and the VU1 worker hands it to the renderer when it gets
@@ -315,6 +346,7 @@ bool readLocalToHostLater(uint32_t bytes, std::function<void(std::vector<uint8_t
 }
 
 void configure(gsr::Config& cfg) {
+    cfg.upscaler = gsr::parseUpscalerVendor(drakan_cfg::getString("video", "upscaler", "DRAKAN_UPSCALER", "auto"));
     const std::string m = drakan_cfg::getString("video", "dlss", "DRAKAN_DLSS", "off");
     const std::string p = drakan_cfg::getString("video", "dlss_preset", "DRAKAN_DLSS_PRESET", "auto");
     cfg.upscaleMode = modeFromText(m);
@@ -331,6 +363,10 @@ void configure(gsr::Config& cfg) {
     cfg.neuralStrength =
         (float)drakan_cfg::getFloat("video", "dlss_neural_strength", "DRAKAN_DLSS_NEURAL_STRENGTH", 1.0);
     g_neuralRequested = cfg.neuralRendering;
+    g_frameGeneration =
+        frameGenerationFromText(drakan_cfg::getString("video", "frame_generation", "DRAKAN_FRAME_GENERATION", "off"),
+                                drakan_cfg::getString("video", "frame_generator", "DRAKAN_FRAME_GENERATOR", "auto"),
+                                drakan_cfg::getString("video", "reflex", "DRAKAN_REFLEX", "off"));
     cfg.upscalePreset = presetFromText(p);
     cfg.upscaleSharpness = (float)drakan_cfg::getFloat("video", "dlss_sharpness", "DRAKAN_DLSS_SHARPNESS", 0.0);
 }
@@ -364,28 +400,31 @@ void attach(GsrBridge* bridge, gsr::Renderer* gs) {
     g_bridge = bridge;
     g_gs = gs;
     drakan_scene_camera::setEnabled(bridge != nullptr);
-    installTap((g_requested || g_neuralRequested) && bridge);
+    installHooks();
+    if (gs && g_frameGeneration.multiplier > 1) // only queued here: applied by the renderer's next frame
+        gs->setFrameGeneration(g_frameGeneration.multiplier, g_frameGeneration.generator, g_frameGeneration.reflex);
 }
 
 void detach() {
     std::unique_lock<std::mutex> lock(g_mutex);
     drakan_scene_camera::setEnabled(false);
-    installTap(false);
     g_ticks.store(nullptr, std::memory_order_release);
     g_bridge = nullptr;
     g_gs = nullptr;
+    installHooks();
     g_idle.wait(lock, [] { return g_active == 0; });
 }
 
-void setMode(const std::string& mode, const std::string& preset, float sharpness) {
+void setMode(const std::string& vendor, const std::string& mode, const std::string& preset, float sharpness) {
     Lease lease;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         g_requested = modeFromText(mode) != 0;
-        installTap((g_requested || g_neuralRequested) && g_bridge);
+        installHooks();
     }
     if (!lease.gs)
         return;
+    lease.gs->setUpscaler(gsr::parseUpscalerVendor(vendor));
     lease.gs->setUpscale(modeFromText(mode), presetFromText(preset), sharpness);
 }
 
@@ -398,16 +437,43 @@ bool available(std::string* why) {
     return candidate;
 }
 
+bool vendorAvailable(const std::string& vendor) {
+    Lease lease;
+    std::string reason;
+    return lease.gs && lease.gs->upscalerAvailable(gsr::parseUpscalerVendor(vendor), reason);
+}
+
+std::string vendorInUse() {
+    Lease lease;
+    const gsr::UpscalerVendor vendor = lease.gs ? lease.gs->upscalerInUse() : gsr::UpscalerVendor::Auto;
+    return vendor == gsr::UpscalerVendor::Auto ? "" : gsr::upscalerVendorKey(vendor);
+}
+
 std::string status() {
     Lease lease;
-    return lease.gs ? lease.gs->upscaleStatus() : "DLSS SR unavailable: renderer not attached";
+    return lease.gs ? lease.gs->upscaleStatus() : "Upscaling unavailable: renderer not attached";
+}
+void setFrameGeneration(const std::string& amount, const std::string& generator, const std::string& reflex) {
+    Lease lease;
+    const FrameGeneration f = frameGenerationFromText(amount, generator, reflex);
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_frameGeneration = f;
+        installHooks();
+    }
+    if (lease.gs)
+        lease.gs->setFrameGeneration(f.multiplier, f.generator, f.reflex);
+}
+std::string frameGenerationStatus() {
+    Lease lease;
+    return lease.gs ? lease.gs->frameGenerationStatus() : "";
 }
 void setNeural(bool on) {
     Lease lease;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         g_neuralRequested = on;
-        installTap((g_requested || g_neuralRequested) && g_bridge);
+        installHooks();
     }
     if (lease.gs)
         lease.gs->setNeuralRendering(on);

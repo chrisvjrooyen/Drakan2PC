@@ -33,6 +33,7 @@ Attribution details and source commits are in [THIRD_PARTY.md](THIRD_PARTY.md).
 | FFmpeg prebuilt libraries | LGPL-2.1-or-later |
 | fflate (Order of the Flame converter, bundled in the builder kits) | MIT |
 | NVIDIA DLSS SDK (optional, opt-in) | [NVIDIA RTX SDKs License](https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt), accepted by the player before download |
+| AMD FSR SDK (optional, opt-in) | [AMD FSR SDK licence](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/license.md): MIT for the headers; free use and redistribution of the signed DLLs in binary form with AMD's notice, no reverse engineering |
 | Microsoft Visual Studio Build Tools (installer only) | [Microsoft licence terms](https://visualstudio.microsoft.com/license-terms/) |
 | PowerShell, Python (bundled by the installer) | MIT, PSF License |
 

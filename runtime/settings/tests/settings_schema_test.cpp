@@ -248,10 +248,30 @@ void testRoundTrip() {
     // Dependent rows say what they wait for.
     const gameui::SettingsSchema sc3 = buildSettingsSchema(Settings{}, env(h));
     CHECK(!sc3.find("video.dlss_preset")->enabled && !sc3.find("video.dlss_preset")->needs.empty());
+    { // Frame generation: only with a renderer that has it; the generator and Reflex rows follow it.
+        auto host = env(h);
+        Settings owner;
+        host.caps.frameGeneration = false;
+        CHECK(!buildSettingsSchema(owner, host).find("video.frame_generation")->enabled);
+        host.caps.frameGeneration = true;
+        host.caps.frameGenerationStatus = "DLSS Frame Generation 2x";
+        auto sc = buildSettingsSchema(owner, host);
+        CHECK(sc.find("video.frame_generation")->enabled && !sc.find("video.frame_generator")->enabled);
+        CHECK(!sc.find("video.frame_generation_status"));
+        owner.video.frameGeneration = "2x";
+        sc = buildSettingsSchema(owner, host);
+        CHECK(sc.find("video.frame_generator")->enabled && sc.find("video.reflex")->enabled);
+        CHECK(sc.find("video.frame_generation_status")->text == "DLSS Frame Generation 2x");
+        owner.video.frameGenerator = "fsr";
+        CHECK(!buildSettingsSchema(owner, host).find("video.reflex")->enabled);
+        owner.video.frameGenerator = "auto";
+        host.caps.frameGeneration = false; // another renderer: the setting can still be turned off
+        CHECK(buildSettingsSchema(owner, host).find("video.frame_generation")->enabled);
+    }
     { // On a renderer without NVIDIA DLSS the DLSS setting is shown as what it does there: temporal anti-aliasing.
         auto shared = env(h);
         shared.caps.dlss = true;
-        shared.caps.dlssNvidia = false;
+        shared.caps.vendorUpscalers = false;
         Settings owner;
         owner.video.dlss = "quality";
         const auto sc = buildSettingsSchema(owner, shared);
@@ -279,8 +299,36 @@ void testRoundTrip() {
         const auto off = buildSettingsSchema(owner, shared);
         CHECK(off.find("video.dlss")->choices.size() == 2 && off.find("video.dlss")->choices[1].value == "dlaa");
         // With NVIDIA DLSS the row is the DLSS one.
-        shared.caps.dlssNvidia = true;
-        CHECK(buildSettingsSchema(owner, shared).find("video.dlss")->label == "DLSS SR (experimental)");
+        CHECK(!sc.find("video.upscaler")->enabled); // nothing to choose there
+        shared.caps.vendorUpscalers = true;
+        shared.caps.upscalerDlss = shared.caps.upscalerFsr = true;
+        shared.caps.upscalerInUse = "dlss";
+        owner.video.dlss = "quality";
+        const auto rtx = buildSettingsSchema(owner, shared);
+        CHECK(rtx.find("video.dlss")->label == "DLSS SR (experimental)");
+        CHECK(rtx.find("video.upscaler")->choices.size() == 3 && rtx.find("video.upscaler")->currentValue == "auto");
+        CHECK(rtx.find("video.dlss_preset")->enabled);
+        // An AMD or Intel GPU: FSR under its own name, the same mode values, no NVIDIA choice and no DLSS model.
+        shared.caps.upscalerDlss = false;
+        shared.caps.upscalerInUse = "fsr";
+        const auto amd = buildSettingsSchema(owner, shared);
+        const auto* mode = amd.find("video.dlss");
+        CHECK(mode->label == "FSR (experimental)" && mode->enabled && mode->choices.size() == 5);
+        CHECK(mode->choices[1].value == "dlaa" && mode->choices[1].label == "Native AA");
+        CHECK(mode->currentValue == "quality" && mode->help.find("NVIDIA") == std::string::npos);
+        const auto* vendor = amd.find("video.upscaler");
+        CHECK(vendor->enabled && vendor->choices.size() == 2 && vendor->choices[1].value == "fsr");
+        CHECK(!amd.find("video.dlss_preset")->enabled);
+        CHECK(amd.find("video.dlss_sharpness")->enabled && amd.find("video.dlss_sharpness")->label == "FSR sharpness");
+        // A stored choice that this PC can not run stays visible and is not replaced.
+        owner.video.upscaler = "dlss";
+        shared.caps.dlss = false;
+        shared.caps.upscalerInUse.clear();
+        shared.caps.dlssStatus = "DLSS unavailable: not an NVIDIA GPU";
+        const auto refused = buildSettingsSchema(owner, shared);
+        CHECK(refused.find("video.upscaler")->currentValue == "dlss" && refused.find("video.upscaler")->enabled);
+        CHECK(refused.find("video.upscaler")->choices.size() == 3);
+        CHECK(refused.find("video.dlss")->help.find("not an NVIDIA GPU") != std::string::npos);
     }
     auto unavailable = env(h);
     unavailable.caps.modernWater = false;

@@ -82,11 +82,16 @@ struct VideoSettings {
     bool smoothMenuHighlight = true; // smooth_menu_highlight: soften the fire-automaton highlight of the menu entries
     int showFps = 0;                 // show_fps: 0 off, 1 simple, 2 detailed (F2 cycles it for the session)
     std::string fpsPosition = "top-left"; // fps_position: top-left | top-right | bottom-left | bottom-right
-    std::string dlss = "off"; // dlss: off | dlaa | quality | balanced | performance (NVIDIA DLSS Super Resolution
+    std::string upscaler = "auto";        // upscaler: auto | dlss | fsr (who upscales: NVIDIA DLSS or AMD FSR)
+    std::string dlss = "off"; // dlss: off | dlaa | quality | balanced | performance (quality mode of the upscaler,
                               // applied to the 3D world only; the HUD stays native)
     std::string dlssPreset = "auto"; // dlss_preset: auto | j | k | l | m (transformer model presets of the DLSS SDK;
                                      // auto = the SDK default for the mode)
     float dlssSharpness = 0.0f;      // dlss_sharpness: 0 .. 1 optional post sharpen of the upscaled 3D image
+    // Frame generation: images made between the game's own by the graphics card (NVIDIA DLSS or AMD FSR).
+    std::string frameGeneration = "off"; // frame_generation: off | 2x | 3x | 4x
+    std::string frameGenerator = "auto"; // frame_generator: auto | dlss | fsr
+    std::string reflex = "off";          // reflex: off | on | boost (NVIDIA's low latency mode while DLSS generates)
     bool modernWater = false;
     bool rayReflections = false;
     std::string ambientOcclusion = "off";

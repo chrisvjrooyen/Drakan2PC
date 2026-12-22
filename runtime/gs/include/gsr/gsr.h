@@ -2,6 +2,7 @@
 // Public API. See README.md for integration notes.
 #pragma once
 #include "gsr/movie_frames.h"
+#include "gsr/upscaler_choice.h"
 #include "gsr/vertex_path.h"
 
 #include <cstddef>
@@ -143,9 +144,11 @@ struct Config {
                             // (4/3)/(16/9) = 0.75 in 16:9 widescreen). See Renderer::setHudScaleX
     bool smoothMenuHighlight = false; // smooth_menu_highlight: 2x2 box filter on the palette-animated fire texture of
                                       // the highlighted menu entry
-    uint32_t upscaleMode = 0;     // temporal upscaler (DLSS, optional module): 0 off, 1 DLAA, 2 quality, 3 balanced, 4
-                                  // performance. Env GSR_UPSCALE=off|dlaa|quality|balanced|performance
-    bool neuralRendering = false; // DLSS 5 neural rendering; does not select an SR quality mode
+    uint32_t upscaleMode = 0; // temporal upscaler (DLSS, optional module): 0 off, 1 DLAA, 2 quality, 3 balanced, 4
+                              // performance. Env GSR_UPSCALE=off|dlaa|quality|balanced|performance
+    UpscalerVendor upscaler = UpscalerVendor::Auto; // who upscales: auto (DLSS where NGX supports it, else FSR), dlss
+                                                    // or fsr. Env DRAKAN_UPSCALER=auto|dlss|fsr
+    bool neuralRendering = false;                   // DLSS 5 neural rendering; does not select an SR quality mode
     NeuralResolution neuralResolution = NeuralResolution::Output; // the picture it works on
     uint32_t neuralStyle = 1;     // how neural rendering treats light and contrast: 0 standard, 1 natural, 2 cinematic
     float neuralStrength = 1.0f;  // 0 .. 1: how much of its picture is shown over the game's own
@@ -311,7 +314,7 @@ public:
     // mutex).
     void presentLatched();
     // Blocks (without holding the renderer lock) until the swapchain can accept a new frame (frame-latency waitable
-    // object), at most timeoutMs.
+    // object; with frame generation on, a free image of its presenter), at most timeoutMs.
     bool waitForPresent(uint32_t timeoutMs);
     void setVsync(bool on); // live (see "Live settings"); vsyncEnabled() reports the requested value
     bool vsyncEnabled() const;
@@ -374,8 +377,9 @@ public:
     // world is rendered at a lower resolution inside the internal-scale render target and upscaled before the HUD is
     // drawn.
     void setUpscale(uint32_t mode, uint32_t preset, float sharpness);
-    // Status line of the upscaler ("DLSS SR Quality 1024x1024 -> 1536x1536 ..." or the reason it is unavailable); empty
-    // when never used
+    void setUpscaler(UpscalerVendor vendor); // Direct3D 11 only; queued, live
+    // Status line of the upscaler ("DLSS SR Quality 1024x1024 -> 1536x1536 ...", "FSR 3.1.6 Quality ..." or the reason
+    // it is unavailable); empty when never used
     std::string upscaleStatus() const;
     double upscaleGpuMs() const; // GPU time of the last upscale (needs GSR_UPSCALE_TIMING=1)
     // Camera: the runtime forwards VIF1 UNPACKs that touch VU1 data rows 0..6 (view-projection matrix, viewport scale /
@@ -395,6 +399,10 @@ public:
     void upscaleCut();
     bool
     upscaleAvailable(std::string& status) const; // preliminary adapter/library probe; feature creation may still fail
+    // The same probe for a named vendor (false on renderers without DLSS and FSR), and the vendor that runs or, with
+    // the mode off, would be tried first (Auto: none).
+    bool upscalerAvailable(UpscalerVendor vendor, std::string& status) const;
+    UpscalerVendor upscalerInUse() const;
     void setNeuralRendering(bool on);
     // The picture DLSS 5 works on. Resets its history and the upscaler's.
     void setNeuralResolution(NeuralResolution resolution);
@@ -411,6 +419,13 @@ public:
     bool waterRenderingAvailable(std::string& status) const;
     std::string waterRenderingStatus() const;
     std::string rayTracingStatus() const;
+    // Frame generation (Direct3D 11 renderer; docs/reference/dlss.md): `multiplier` images are shown for each frame the
+    // game draws (1 = off, 2..4), made by `generator` (0 = automatic, 1 = DLSS, 2 = FSR). `reflex` is NVIDIA's low
+    // latency mode while DLSS generates (0 off, 1 on, 2 boost). Live; the window's swap chain changes at the next
+    // present. Generated images raise smoothness only: the game neither runs faster nor reacts sooner.
+    void setFrameGeneration(uint32_t multiplier, uint32_t generator, uint32_t reflex);
+    bool frameGenerationRequested() const;
+    std::string frameGenerationStatus() const; // one sentence for the settings page
     bool neuralRenderingAvailable(std::string& status) const;
     std::string neuralRenderingStatus() const;
 

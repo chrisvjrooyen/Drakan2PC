@@ -212,6 +212,7 @@
     {"Keyboard movement", "Движение с клавиатуры"},
     {"Mouse", "Мышь"},
     {"NVIDIA DLSS", "NVIDIA DLSS"},
+    {"Upscaling", "Масштабирование"},
     {"Output", "Вывод"},
     {"Performance", "Производительность"},
     {"Presentation", "Отображение"},

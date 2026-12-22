@@ -25,6 +25,8 @@ struct PreviewHost final : dsettings::ISettingsHost {
         c.textureUpscaleFilters = {"default", "xbrz", "smooth"};
         c.languageSelect = c.promptStyle = true;
         c.dlss = true;
+        c.vendorUpscalers = c.upscalerDlss = c.upscalerFsr = true;
+        c.upscalerInUse = "dlss";
         c.dlssStatus = "DLSS Super Resolution 310.2 ready on NVIDIA GeForce RTX 4080.";
         c.modernWater = true;
         c.rayTracingStatus = "DXR 1.1: shadows and reflections available.";

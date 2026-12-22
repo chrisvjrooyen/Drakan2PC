@@ -4,6 +4,7 @@
 #include "gsr/vertex_batch.h"
 #include "gsr/vertex_path.h"
 #include "gsr/vertex_program.h"
+#include "framegen_policy.h"
 #include "gs_mem.h"
 #include "motion_segments.h"
 
@@ -172,7 +173,9 @@ struct LiveSettings {
         F_HWFILTER = 1u << 25,
         F_AMBIENT_OCCLUSION = 1u << 26,
         F_TONE = 1u << 27,
+        F_FRAMEGEN = 1u << 28,
         F_NEURAL_LOOK = 1u << 29,
+        F_UPSCALER = 1u << 30,
     };
     uint32_t mask = 0;
     bool terrainDetail = false, terrainCliffs = false;
@@ -194,12 +197,14 @@ struct LiveSettings {
     int nativeMenuScreen = -1;
     uint32_t upMode = 0, upPreset = 0; // temporal upscaler (DLSS): mode 0 off .. 4 performance, preset 0 auto / 10..13
     float upSharp = 0.0f;
+    UpscalerVendor upVendor = UpscalerVendor::Auto; // F_UPSCALER
     bool neural = false;
     NeuralResolution neuralResolution = NeuralResolution::Output; // F_NEURAL_RES
     uint32_t neuralStyle = 1;                                     // F_NEURAL_LOOK
     float neuralStrength = 1.0f;
     bool modernWater = false, rayReflections = false, rayShadows = false, rayGlobalIllumination = false;
     AmbientOcclusion ambientOcclusion = AmbientOcclusion::Off;
+    framegen::Request frameGen; // F_FRAMEGEN
 };
 
 // process wide texture hash exclusion list (gsr::excludeTextureHash)
@@ -319,11 +324,14 @@ public:
     virtual double upscaleGpuMs() const = 0;
     virtual void upscaleCut() = 0;
     virtual bool upscaleAvailable(std::string& status) const = 0;
+    virtual bool upscalerAvailable(UpscalerVendor, std::string&) const { return false; }
+    virtual UpscalerVendor upscalerInUse() const { return UpscalerVendor::Auto; }
     virtual bool neuralRenderingAvailable(std::string& status) const = 0;
     virtual std::string neuralRenderingStatus() const = 0;
     virtual bool waterRenderingAvailable(std::string& status) const = 0;
     virtual std::string waterRenderingStatus() const = 0;
     virtual std::string rayTracingStatus() const = 0;
+    virtual std::string frameGenerationStatus() const { return "Frame generation needs the Direct3D 11 renderer"; }
 };
 
 // GSR_RB_SKIP=0 turns off the readback avoidance (clean-block reads, dirty-row trimming, no-op local copies) and
@@ -405,11 +413,14 @@ public:
     double upscaleGpuMs() const;
     void upscaleCut();
     bool upscaleAvailable(std::string& status) const;
+    bool upscalerAvailable(UpscalerVendor vendor, std::string& status) const;
+    UpscalerVendor upscalerInUse() const;
     bool neuralRenderingAvailable(std::string& status) const;
     std::string neuralRenderingStatus() const;
     bool waterRenderingAvailable(std::string& status) const;
     std::string waterRenderingStatus() const;
     std::string rayTracingStatus() const;
+    std::string frameGenerationStatus() const;
 
     Config::Api api() const { return m_kind; }
     bool deviceLost(std::string* reason = nullptr) const;

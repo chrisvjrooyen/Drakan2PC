@@ -247,7 +247,8 @@ struct Guides::Impl {
         status = message;
         return false;
     }
-    bool make(Target& t, DXGI_FORMAT format, Size sz) {
+    bool shared = false; // shareWithD3D12
+    bool make(Target& t, DXGI_FORMAT format, Size sz, bool share = false) {
         UINT support = 0;
         if (FAILED(device->CheckFormatSupport(format, &support)) ||
             (support & (D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_LOAD |
@@ -263,6 +264,8 @@ struct Guides::Impl {
         d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         if (format == DXGI_FORMAT_R16G16_FLOAT)
             d.BindFlags |= D3D11_BIND_RENDER_TARGET;
+        if (share)
+            d.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
         return SUCCEEDED(device->CreateTexture2D(&d, nullptr, &t.tex)) &&
                SUCCEEDED(device->CreateShaderResourceView(t.tex.Get(), nullptr, &t.srv)) &&
                SUCCEEDED(device->CreateUnorderedAccessView(t.tex.Get(), nullptr, &t.uav));
@@ -399,6 +402,12 @@ Textures Guides::textures() const {
         return {};
     return {s.color.borrow(), s.depth.borrow(), s.motion.borrow(), s.output.borrow(), s.size, s.historyReset};
 }
+void Guides::shareWithD3D12(bool on) {
+    if (impl->shared == on)
+        return;
+    impl->shared = on;
+    impl->size = {};
+}
 void Guides::reset() {
     impl->prepared = false;
     impl->forceReset = true;
@@ -431,8 +440,10 @@ bool Guides::prepare(const Frame& f) {
     const bool resized = !same(s.size, f.guide) || !s.color.tex;
     if (resized) {
         Target c, d, m, o;
-        if (!s.make(c, DXGI_FORMAT_R16G16B16A16_FLOAT, f.guide) || !s.make(d, DXGI_FORMAT_R32_FLOAT, f.guide) ||
-            !s.make(m, DXGI_FORMAT_R16G16_FLOAT, f.guide) || !s.make(o, DXGI_FORMAT_R16G16B16A16_FLOAT, f.guide))
+        if (!s.make(c, DXGI_FORMAT_R16G16B16A16_FLOAT, f.guide, s.shared) ||
+            !s.make(d, DXGI_FORMAT_R32_FLOAT, f.guide, s.shared) ||
+            !s.make(m, DXGI_FORMAT_R16G16_FLOAT, f.guide, s.shared) ||
+            !s.make(o, DXGI_FORMAT_R16G16B16A16_FLOAT, f.guide))
             return reject("exact-size guide allocation failed");
         s.color = std::move(c);
         s.depth = std::move(d);

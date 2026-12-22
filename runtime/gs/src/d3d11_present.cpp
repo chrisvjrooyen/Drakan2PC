@@ -3,6 +3,8 @@
 #include "d3d11_backend_impl.h"
 #include "ray_status.h"
 
+#include <gsr/latency.h>
+
 namespace gsr::backend_hook {
 
 // Backend interface of gs_present.inl.
@@ -135,6 +137,8 @@ inline void latchCompare(D3D11Backend::Impl& s, const DisplayState& d) {
 }
 inline void displayLatched(D3D11Backend::Impl& s, const DisplayState& d, uint32_t w, uint32_t h) {
     s.renderViewImage(d, w, h);
+    if (s.frameGen)
+        s.frameGenLatched();
     if (s.tpLog && s.frame % 240 == 0)
         std::fprintf(stderr,
                      "[dlss-view] f%llu display %ux%u circuits %d/%d origin %u,%u / %u,%u atOrigin=%d window %ux%u "
@@ -149,7 +153,14 @@ inline void displayLatched(D3D11Backend::Impl& s, const DisplayState& d, uint32_
                         r->wstate = 0;
 }
 inline ID3D11RenderTargetView* acquireWindowImage(D3D11Backend::Impl& s) {
-    return s.gone() ? nullptr : s.swapRtv.Get();
+    if (s.gone())
+        return nullptr;
+    if (s.frameGen) {
+        s.updateFrameGen();
+        if (s.frameGenShows())
+            return s.frameGen->presenter->windowImage();
+    }
+    return s.swapRtv.Get();
 }
 inline void skipPresent(D3D11Backend::Impl&) {}
 inline bool readWindowImage(D3D11Backend::Impl& s, ID3D11RenderTargetView* window, Image& image) {
@@ -269,6 +280,11 @@ inline void afterOverlay(D3D11Backend::Impl& s, ID3D11RenderTargetView* window) 
 inline int presentWindowImage(D3D11Backend::Impl& s, ID3D11RenderTargetView*) {
     s.ctx->OMSetRenderTargets(0, nullptr, nullptr);
     s.gpuPasses.frameBoundary();
+    if (s.frameGenShows()) {
+        const int shown = s.presentFrameGen();
+        s.neuralPresentation.present(false, s.latchedGameWorld, s.latchedWorldEpoch, shown > 0);
+        return shown;
+    }
     if (!s.swap)
         return -1;
     HRESULT hr = (HRESULT)device_loss::kDeviceRemoved;
@@ -284,7 +300,7 @@ inline int presentWindowImage(D3D11Backend::Impl& s, ID3D11RenderTargetView*) {
 }
 inline bool frameEnding(D3D11Backend::Impl& s) {
     s.testLossFrameEnd(); // GSR_TEST_DEVICE_LOSS (d3d11_device_loss.cpp)
-    if (s.upFault)        // DLSS / neural rendering failed this frame: a removed device is not retried as a fault
+    if (s.upFault) // the upscaler or neural rendering failed this frame: a removed device is not retried as a fault
         s.probeDevice("upscaler fault");
     return !s.gone();
 }
@@ -296,8 +312,9 @@ inline void endFrameWorlds(D3D11Backend::Impl& s) {
     if (s.upFault) {
         const std::string failure = s.upStatusText;
         s.setUpscale(0, s.upPreset, s.upSharp);
-        s.upStatusText = "DLSS SR disabled: " + failure;
+        s.upStatusText = "Upscaler disabled: " + failure;
     }
+    s.toggleUpscaler();
 }
 inline void frameAdvanced(D3D11Backend::Impl& s) {
     if (s.upMode) // safety net: a world that never got a UI draw / display, or a resolved target that is never
@@ -458,6 +475,10 @@ void D3D11Backend::Impl::renderViewImage(const DisplayState& d, uint32_t w, uint
 }
 
 HANDLE D3D11Backend::Impl::beginPresentWait() {
+    if (frameGenShows())
+        return frameGen->presenter->waitHandle();
+    if (!vsyncOn) // asked only for the sake of frame generation, which is not running
+        return nullptr;
     HANDLE source = swapWait;
     // Duplicate: the swapchain (and its waitable) may be recreated while the caller waits without the lock.
     HANDLE wait = nullptr;

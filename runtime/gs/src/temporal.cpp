@@ -1,6 +1,7 @@
 // TemporalPipeline: jitter, camera motion vectors from depth, resolve (Upscaler or bilinear fallback). See temporal.h
 // and docs/reference/dlss.md.
 #include "temporal.h"
+#include "upscaler_factory.h"
 #include "upscale_render_size.h"
 #include "runtime_flags.h"
 #include "shader_compile_d3d.h"
@@ -342,7 +343,8 @@ void TemporalPipeline::prewarm(ID3D11Device* dev) {
     warm.init();
 }
 
-TemporalPipeline::TemporalPipeline(ID3D11Device* dev, ID3D11DeviceContext* ctx) : m_impl(new Impl) {
+TemporalPipeline::TemporalPipeline(ID3D11Device* dev, ID3D11DeviceContext* ctx, UpscalerVendor vendor)
+    : m_impl(new Impl), m_vendor(vendor) {
     m_impl->dev = dev;
     m_impl->ctx = ctx;
     if (!m_impl->init()) {
@@ -350,7 +352,7 @@ TemporalPipeline::TemporalPipeline(ID3D11Device* dev, ID3D11DeviceContext* ctx) 
         return;
     }
     std::string st;
-    m_supported = dlssAvailable(dev, st);
+    m_supported = upscalerAvailable(vendor, dev, st);
     m_status = st;
     if (runtimeFlags().dlssDebugMode)
         debugMode = *runtimeFlags().dlssDebugMode;
@@ -446,11 +448,11 @@ bool TemporalPipeline::prepare(const Geom& g, uint32_t mode, uint32_t preset, co
     double matrix[16], inverse[16];
     vuToRowMajor(cam.vp, matrix);
     if (!cam.haveVP || !cam.haveSO || !invert4(matrix, inverse)) {
-        m_status = "DLSS SR camera matrix is invalid";
+        m_status = "Upscaler: the camera matrix is invalid";
         return false;
     }
     if (!s.ensureTargets(g.renderW, g.renderH, g.outW, g.outH)) {
-        m_status = "DLSS SR target allocation failed";
+        m_status = "Upscaler: target allocation failed";
         return false;
     }
     Upscaler::Desc d;
@@ -468,7 +470,7 @@ bool TemporalPipeline::prepare(const Geom& g, uint32_t mode, uint32_t preset, co
     }
     if (!s.up && !s.upFailed) {
         s.upDesc = d;
-        s.up = createDlssUpscaler(s.dev, s.ctx, d, s.upStatus);
+        s.up = createUpscaler(m_vendor, s.dev, s.ctx, d, s.upStatus);
         s.upFailed = !s.up;
         s.historyReset = true;
         std::fprintf(stderr, "[temporal] %s\n", s.upStatus.c_str());
@@ -567,7 +569,7 @@ bool TemporalPipeline::resolve(const ResolveIn& in) {
         }
     }
     if (!upscaled)
-        m_status = "DLSS SR evaluation/camera failed; spatial fallback for this frame";
+        m_status = "Upscaler: evaluation/camera failed; spatial fallback for this frame";
     if (upscaled) {
         StretchCB cb{};
         cb.a[0] = cb.a[1] = 1.0f;
@@ -578,7 +580,7 @@ bool TemporalPipeline::resolve(const ResolveIn& in) {
         upscaled = s.fullscreen(debugMode == 1 ? s.psMvDebug.Get() : s.psStretch.Get(),
                                 debugMode == 1 ? s.mvSrv.Get() : s.outSrv.Get(), in.colorRtv, g.outW, g.outH, cb);
         if (!upscaled)
-            m_status = "DLSS SR output blit failed; spatial fallback for this frame";
+            m_status = "Upscaler: output blit failed; spatial fallback for this frame";
     }
     if (!upscaled) {
         // fallback: bilinear stretch of the render rectangle (colour copy is taken by the caller: in.colorSrv aliases

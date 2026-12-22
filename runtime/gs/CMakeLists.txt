@@ -79,6 +79,10 @@ if(DRAKAN_BUILD_RUNTIME_TESTS)
   target_include_directories(gsr_test_device_loss PRIVATE src)
   target_link_libraries(gsr_test_device_loss PRIVATE drakan::gs_headers)
   add_test(NAME device_loss_policy COMMAND gsr_test_device_loss)
+  # Frame generation decisions (src/framegen_policy.h): generator, pauses, resets, rings, frame numbers.
+  add_executable(gsr_test_framegen_policy tests/test_framegen_policy.cpp)
+  target_include_directories(gsr_test_framegen_policy PRIVATE src)
+  add_test(NAME framegen_policy COMMAND gsr_test_framegen_policy)
   add_executable(gsr_test_texup tests/test_texup.cpp)
   target_link_libraries(gsr_test_texup PRIVATE drakan::texture drakan::options)
   target_include_directories(gsr_test_texup PRIVATE src)
@@ -187,6 +191,7 @@ add_library(gsr_core STATIC
   src/image_io.cpp
   src/runtime_flags.cpp src/runtime_flags.h
   src/thread_name.cpp src/thread_name.h
+  src/latency.cpp include/gsr/latency.h src/framegen_policy.h
   src/motion_history.cpp src/motion_history.h
   src/guide_camera.cpp src/guide_camera.h
   src/ray_scene.cpp src/ray_scene.h src/ray_bvh.cpp src/ray_bvh.h src/ray_normals.h src/surface_geometry.h src/surface_builder.h src/resident_scene.h
@@ -303,13 +308,14 @@ add_library(gsr_d3d11_backend STATIC
   src/d3d11_backend.cpp src/d3d11_backend_impl.h src/gs_backend_shared.h src/gs_texture_cache.inl src/gs_draw.inl src/gs_targets.inl src/gs_backend_api.inl src/gs_present.inl src/gs_images.inl src/gs_pipeline_state.h
   src/d3d11_device.cpp src/d3d11_device_loss.cpp src/d3d11_textures.cpp src/d3d11_targets.cpp src/d3d11_world.cpp src/d3d11_images.cpp src/d3d11_terrain.cpp src/d3d11_material.cpp src/d3d11_vertex_program.cpp src/dlssnr_half.cpp
   src/d3d11_draw.cpp src/d3d11_present.cpp src/d3d11_capture.cpp
-  src/temporal.cpp src/temporal.h
+  src/temporal.cpp src/temporal.h src/upscaler_factory.cpp src/upscaler_factory.h
   src/nr_guides.cpp src/nr_guides.h src/sr_combined.cpp src/sr_combined.h
   src/ray_water.cpp src/ray_water.h
+  src/d3d11_framegen.cpp src/d3d11_framegen.h src/present12.cpp src/present12.h src/framegen_generator.h
   src/gs_mem.h src/gs_texdecode.h src/gs_shaders.h)
 target_include_directories(gsr_d3d11_backend PRIVATE src)
 target_compile_definitions(gsr_d3d11_backend PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(gsr_d3d11_backend PUBLIC gsr_core gsr_shader_compile d3d11 dxgi d3dcompiler PRIVATE drakan::texture drakan::options)
+target_link_libraries(gsr_d3d11_backend PUBLIC gsr_core gsr_shader_compile d3d11 dxgi d3dcompiler PRIVATE d3d12 drakan::texture drakan::options)
 
 # D3D11 only (its tests), and the Windows game's renderer with both backends.
 add_library(gsr STATIC src/backend_select_d3d11.cpp)
@@ -389,6 +395,49 @@ else()
   target_sources(gsr_d3d11_backend PRIVATE src/dlss_stub.cpp src/dlssnr_stub.cpp)
   message(STATUS "gsr: DLSS module OFF")
 endif()
+
+# Optional AMD FSR modules (FidelityFX API on Direct3D 12, any vendor's GPU). The headers come from the user's own SDK
+# download (scripts/buildtool/fetch_fsr_sdk.py); AMD's DLLs are loaded at run time and never linked. Files in src/fsr_*
+# include the SDK headers relative to GSR_FSR_SDK_DIR ("upscalers/include/ffx_upscale.h").
+set(GSR_FSR_SDK_DIR "" CACHE PATH "AMD FSR SDK folder (api/, upscalers/, framegeneration/, signedbin/); user-supplied, never vendored")
+option(GSR_FSR "Build the AMD FSR modules when the SDK is present" OFF)
+if(GSR_FSR AND EXISTS "${GSR_FSR_SDK_DIR}/api/include/dx12/ffx_api_dx12.h" AND EXISTS "${GSR_FSR_SDK_DIR}/upscalers/include/ffx_upscale.h")
+  target_sources(gsr_d3d11_backend PRIVATE src/fsr_runtime.cpp src/fsr_upscaler.cpp src/signed_module.cpp src/nr_interop.cpp)
+  target_include_directories(gsr_d3d11_backend SYSTEM PRIVATE "${GSR_FSR_SDK_DIR}")
+  target_compile_definitions(gsr_d3d11_backend PRIVATE GSR_HAVE_FSR=1)
+  target_link_libraries(gsr_d3d11_backend PRIVATE d3d12 wintrust crypt32)
+  set(GSR_HAVE_FSR ON)
+  message(STATUS "gsr: FSR module ON (${GSR_FSR_SDK_DIR})")
+else()
+  target_sources(gsr_d3d11_backend PRIVATE src/fsr_stub.cpp)
+  message(STATUS "gsr: FSR module OFF")
+endif()
+
+# Frame generation (docs/reference/dlss.md): DLSS Frame Generation through NVIDIA Streamline (headers only; the signed
+# libraries are loaded at run time) and FSR Frame Generation through the FSR module above. Each has a stub.
+set(GSR_STREAMLINE_SDK_DIR "" CACHE PATH "NVIDIA Streamline SDK folder (include/, bin/x64/); user-supplied, never vendored")
+option(GSR_STREAMLINE "Build DLSS Frame Generation when the Streamline SDK is present" OFF)
+if(GSR_STREAMLINE AND EXISTS "${GSR_STREAMLINE_SDK_DIR}/include/sl_dlss_g.h")
+  target_sources(gsr_d3d11_backend PRIVATE src/framegen_streamline.cpp src/streamline_signature.cpp src/streamline_signature.h)
+  set_source_files_properties(src/framegen_streamline.cpp src/streamline_signature.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${GSR_STREAMLINE_SDK_DIR}/include")
+  message(STATUS "gsr: DLSS Frame Generation ON (${GSR_STREAMLINE_SDK_DIR})")
+else()
+  target_sources(gsr_d3d11_backend PRIVATE src/framegen_streamline_stub.cpp)
+  message(STATUS "gsr: DLSS Frame Generation OFF")
+endif()
+if(GSR_HAVE_FSR AND EXISTS "${GSR_FSR_SDK_DIR}/framegeneration/include/ffx_framegeneration.h" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/framegen_fsr.cpp")
+  target_sources(gsr_d3d11_backend PRIVATE src/framegen_fsr.cpp)
+else()
+  target_sources(gsr_d3d11_backend PRIVATE src/framegen_fsr_stub.cpp)
+endif()
+if(GSR_BUILD_TESTS)
+  # A tool, not a ctest: opens a window and records the screen (tests/framegen_scene.cpp).
+  add_executable(gsr_framegen_scene tests/framegen_scene.cpp)
+  target_include_directories(gsr_framegen_scene PRIVATE src)
+  target_compile_definitions(gsr_framegen_scene PRIVATE NOMINMAX)
+  target_link_libraries(gsr_framegen_scene PRIVATE gsr_d3d11_backend)
+endif()
 if(MSVC)
   target_compile_options(gsr_d3d11_backend PRIVATE /MP)
 endif()
@@ -452,6 +501,28 @@ if(GSR_BUILD_TESTS)
   target_link_libraries(gsr_test_scene_geometry PRIVATE gsr)
   target_compile_options(gsr_test_scene_geometry PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>)
   add_test(NAME scene_geometry COMMAND gsr_test_scene_geometry)
+  if(GSR_HAVE_FSR)
+    add_executable(gsr_test_fsr_runtime tests/test_fsr_runtime.cpp)
+    target_include_directories(gsr_test_fsr_runtime PRIVATE src "${GSR_FSR_SDK_DIR}")
+    target_link_libraries(gsr_test_fsr_runtime PRIVATE gsr d3d12)
+    target_compile_definitions(gsr_test_fsr_runtime PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_options(gsr_test_fsr_runtime PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>)
+    add_test(NAME fsr_runtime COMMAND gsr_test_fsr_runtime)
+    set_tests_properties(fsr_runtime PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120
+      ENVIRONMENT "DRAKAN_FSR_DIR=${GSR_FSR_SDK_DIR}/signedbin")
+    # Signs of jitter and motion, reset and the copy path on a synthetic picture with a known answer.
+    add_executable(gsr_test_fsr_upscaler tests/test_fsr_upscaler.cpp)
+    target_include_directories(gsr_test_fsr_upscaler PRIVATE src)
+    target_link_libraries(gsr_test_fsr_upscaler PRIVATE gsr d3d11)
+    target_compile_definitions(gsr_test_fsr_upscaler PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    add_test(NAME fsr_upscaler COMMAND gsr_test_fsr_upscaler)
+    set_tests_properties(fsr_upscaler PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180
+      ENVIRONMENT "DRAKAN_FSR_DIR=${GSR_FSR_SDK_DIR}/signedbin")
+  endif()
+  add_executable(gsr_test_upscaler_choice tests/test_upscaler_choice.cpp)
+  target_include_directories(gsr_test_upscaler_choice PRIVATE include)
+  target_compile_options(gsr_test_upscaler_choice PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>)
+  add_test(NAME upscaler_choice COMMAND gsr_test_upscaler_choice)
   add_executable(gsr_test_surface_builder tests/test_surface_builder.cpp)
   target_include_directories(gsr_test_surface_builder PRIVATE src include)
   target_link_libraries(gsr_test_surface_builder PRIVATE gsr)
@@ -525,7 +596,7 @@ if(GSR_BUILD_TESTS)
   target_compile_definitions(gsr_test_vertex_program_history PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   target_link_libraries(gsr_test_vertex_program_history PRIVATE d3d11 d3dcompiler dxgi)
   add_executable(gsr_test_sr_sharpness tests/test_sr_sharpness.cpp src/sr_combined.cpp)
-  target_include_directories(gsr_test_sr_sharpness PRIVATE src)
+  target_include_directories(gsr_test_sr_sharpness PRIVATE src include)
   target_compile_definitions(gsr_test_sr_sharpness PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   target_link_libraries(gsr_test_sr_sharpness PRIVATE d3d11 d3dcompiler gsr_shader_compile)
   add_executable(gsr_test_alpha_pipeline tests/test_alpha_pipeline.cpp)

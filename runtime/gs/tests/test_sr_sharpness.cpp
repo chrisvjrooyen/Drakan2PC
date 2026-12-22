@@ -1,6 +1,7 @@
 // Synthetic copy upscaler tests composition only: no NVIDIA SDK or DLSS claims.
 #include "sr_combined.h"
 #include "temporal.h"
+#include "upscaler_factory.h"
 #include "upscale_controls.h"
 #include "upscale_render_size.h"
 #include <DirectXPackedVector.h>
@@ -25,8 +26,8 @@ public:
     }
     std::string name() const override { return "synthetic copy, no NGX"; }
 };
-std::unique_ptr<Upscaler> createDlssUpscaler(ID3D11Device*, ID3D11DeviceContext* c, const Upscaler::Desc&,
-                                             std::string& status) {
+std::unique_ptr<Upscaler> createUpscaler(UpscalerVendor, ID3D11Device*, ID3D11DeviceContext* c, const Upscaler::Desc&,
+                                         std::string& status) {
     status = "synthetic copy, no NGX";
     return std::make_unique<CopyUpscaler>(c);
 }

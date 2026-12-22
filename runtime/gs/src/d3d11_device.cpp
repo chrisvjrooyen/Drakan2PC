@@ -301,6 +301,7 @@ bool D3D11Backend::Impl::init() {
             pr = *runtimeFlags().upscalePreset;
         if (runtimeFlags().upscaleSharp)
             sh = *runtimeFlags().upscaleSharp;
+        upVendor = cfg.upscaler;
         tpLog = runtimeFlags().dlssLog;
         tpTiming = runtimeFlags().upscaleTiming;
         if (runtimeFlags().gpuPassTiming)
@@ -674,6 +675,8 @@ void D3D11Backend::Impl::makeSwapRtv() {
 void D3D11Backend::Impl::resize(uint32_t w, uint32_t h) {
     if (!w || !h)
         return;
+    if (!gone() && resizeFrameGen(w, h))
+        return;
     if (!swap || gone())
         return;
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
@@ -832,6 +835,12 @@ void D3D11Backend::Impl::applyLive(const LiveSettings& ls) {
         ensurePool();
     if (ls.mask & L::F_SCALE)
         changeScale(ls.scale);
+    if ((ls.mask & L::F_UPSCALER) && ls.upVendor != upVendor) {
+        upVendor = ls.upVendor;
+        upFault = true; // makes setUpscale start a fresh pipeline although the mode is the same
+        if (!(ls.mask & L::F_UPSCALE))
+            setUpscale(upMode, upPreset, upSharp);
+    }
     if (ls.mask & L::F_UPSCALE)
         setUpscale(ls.upMode, ls.upPreset, ls.upSharp);
     if (ls.mask & L::F_AMBIENT_OCCLUSION) {
@@ -900,6 +909,8 @@ void D3D11Backend::Impl::applyLive(const LiveSettings& ls) {
     }
     if (ls.mask & L::F_VSYNC)
         vsyncOn = ls.vsync;
+    if (ls.mask & L::F_FRAMEGEN)
+        setFrameGeneration(ls.frameGen);
     if (ls.mask & L::F_LATENCY) {
         ComPtr<IDXGISwapChain2> sc2;
         if (swap && SUCCEEDED(swap.As(&sc2)))
