@@ -283,8 +283,8 @@ void GSR_IMPL::drawSegments(const DrawSegment* segments, uint32_t segmentCount, 
 
 // The textures of the segments of a joined draw that are not clipped away (joinKept), in order; `tb` gets the first.
 // False (the draw is refused and drawSegments draws the segments one by one) when one does not resolve or would bind
-// differently from the first: a render target, menu or font artwork, a material map, another upscale factor or mip
-// count (the constants of the draw hold one of each).
+// differently from the first: a render target, menu or font artwork, a material map, lava next to another ground (it
+// has a depth bias of its own), another upscale factor or mip count (the constants of the draw hold one of each).
 bool GSR_IMPL::resolveJoined(TexBind& tb) {
     joinTextures.resize(joinCount);
     bool first = true;
@@ -299,7 +299,7 @@ bool GSR_IMPL::resolveJoined(TexBind& tb) {
         if (first) {
             tb = t;
             first = false;
-        } else if (t.factor != tb.factor || t.mxl != tb.mxl)
+        } else if (t.factor != tb.factor || t.mxl != tb.mxl || t.volcanicLava != tb.volcanicLava)
             return false;
     }
     return !first;
