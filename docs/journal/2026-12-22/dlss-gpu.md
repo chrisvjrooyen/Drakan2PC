@@ -72,9 +72,10 @@ quality mode can choose M.
 | --- | --- | --- |
 | `GSR_RAY_WATER_TILES` | on | The triangles of the drawn water are projected into a map of 8x8 pixel groups on the ray pass thread. Groups that cannot show water run the shader without the water code. Works with DLSS off too. |
 | `GSR_UPSCALE_DIRECT_COMPOSE` | on | The upscaled picture reaches a target of its own size in one pass instead of two. |
-| `GSR_RAY_UPSCALED_HALF_SHADOWS` | off | Shadow receivers at half the render size under DLSS (cause 1 above). |
+| `GSR_RAY_UPSCALED_HALF_SHADOWS` | on | Under DLSS the ray shadows are traced at half the render size when the picture without DLSS has half-size shadows too, that is from a target of 2048 pixels up (cause 1 above). At 1080p (1536x1536 target) it changes nothing. |
+| `GSR_RAY_ATTRIBUTE_REUSE` | on | The ray pass copies and compares only the attributes of models that changed (see "The ray pass thread"). |
 | `GSR_UPSCALE_BEYOND_TARGET` | off | DLSS writes the window's size when the window is larger than the target. |
-| `GSR_DLSS_GPU_TOGGLE=<s>` | off | For measuring: every `<s>` seconds the first three switch to the old way and back. The log says `[dlss-gpu] now old` or `new`. |
+| `GSR_DLSS_GPU_TOGGLE=<s>` | off | For measuring: every `<s>` seconds the first four switch to the old way and back. The log says `[dlss-gpu] now old` or `new`. |
 | `GSR_WATER_COVERAGE_DEBUG=8` | off | Shows the water map: green and blue groups may hold water, red is water that the map misses. |
 
 Tests: `gsr_test_ray_water` draws 48 random scenes with the water map on and off and compares the bytes (45 of them split
@@ -113,6 +114,43 @@ The GPU cost of DLSS is solved in all four scenes. What was left at Surdana and 
 took 5.95 ms (off) and 6.65 ms (quality) per frame at Surdana, 16.20 and 17.40 ms at the Canyons, which is the frame time.
 Second in line is the ray pass thread: at Surdana the GPU waited 3.26 ms for 1.52 ms of ray work.
 
+## DLSS quality against DLSS off, per scene
+
+The "new" columns of the table above as pairs of one run, 4K, quiet PC, build 582276c1 (before the attribute reuse and
+before the CPU work of the same days reached this branch):
+
+| Scene | off, frame | off, fps | quality, frame | quality, fps | ray pass, off to quality | Result |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Islands start | 7.00 | 143 | 5.93 | 169 | 2.15 to 1.36 | quality wins by 1.07 ms |
+| Ravenshold start | 7.95 | 126 | 6.42 | 156 | 5.22 to 2.93 | quality wins by 1.53 ms |
+| Surdana start | 6.71 | 149 | 6.77 | 148 | 2.38 to 1.52 | level, limited by the CPU side |
+| Wartok Canyons start | 15.38 | 65 | 17.65 | 57 | 3.49 to 2.16 | quality loses 2.3 ms, limited by the GS worker |
+
+Later runs with the other CPU work included, both on a loaded PC and therefore only an indication:
+
+- Canyons, 4K, build cdd8768e: 22.14 (off) and 22.45 ms (quality) with a spread of about 7 ms. The loss is no longer visible.
+- Surdana, 4K, build d4dd7b5d, paired by the DLSS CPU work: quality 0.42 ms slower, faster in 3 of 9 rounds. The GPU works
+  about 0.5 ms less than with DLSS off, and then waits longer for the ray pass thread.
+
+Where the GPU time goes at Surdana 4K (build 582276c1, one run, medians in milliseconds per frame):
+
+| Pass | off | quality | |
+| --- | ---: | ---: | --- |
+| raster | 3.48 | 2.14 | shrinks |
+| ray: acceleration structures | 0.77 | 0.76 | fixed |
+| ray: shadow map | 1.11 | 0.51 | shrinks with half-size shadows |
+| ray: water and composition | 0.48 | 0.24 | shrinks |
+| colour and depth entry | 0 | 0.16 | only with DLSS |
+| guides and model motion | 0.09 | 0.06 | |
+| evaluate | 0 | 1.07 | only with DLSS |
+| write-back | 0.05 | 0.15 | |
+| display and present | 0.19 | 0.24 | |
+| waiting for the ray pass thread | 0.55 | 1.74 | no work |
+
+At 1080p (1536x1536 target, quality 1024x1024) with the newer CPU work (build 6e80c2da), Islands start: off 4.36 ms (4.29
+to 4.49), quality 3.49 ms (3.00 to 3.97), performance 2.95 ms (2.64 to 3.67). The other scenes were not measured again at
+1080p with the new build.
+
 ## The ray pass thread
 
 `GSR_WATER_LOG=1` prints its phases. In the Surdana town square (43176 frame triangles, 1318 model instances) a pass took
@@ -123,3 +161,93 @@ Second in line is the ray pass thread: at Surdana the GPU waited 3.26 ms for 1.5
   version. Only meshes that changed or moved are copied and compared (`GSR_RAY_ATTRIBUTE_REUSE`, on by default).
 - "upload", 0.6 to 0.9 ms of it: the new water map itself. It now marks whole words, takes small triangles by their box and
   counts with a population count.
+
+Byte check (`GSR_RAY_CPU_CACHE_CHECK=1`, `gsr_test_ray_water`): the reused array and the mirror equal a fresh copy in more
+than 360 passes.
+
+At the Wartok Canyons the reuse brings nothing: 5.3 of the 7.4 MB of attributes really change in every pass (deforming
+creatures, frame triangles with new lighting), against 1.2 of 12.2 MB at Surdana.
+
+### Packing on two threads (`GSR_RAY_PARALLEL_PACK`, off)
+
+The two remaining packing steps follow each other: the frame's triangles (1.2 ms at Surdana, 2.3 ms at the Canyons) and
+the models (1.5 and 2.5 ms; quality, loaded PC). They write different buffers. The switch packs the triangles on a second
+thread, `RayPack`, that sleeps between passes; if it has not started by the time the result is needed, the ray pass thread
+does the work itself.
+
+`gsr_test_ray_water` gives two renderers the same 64 frames, one packing on one thread and one on two: buffers from 0 to
+20000 triangles, new poses, one to nine models, moving texture slots, another static world and a level change. All
+pictures are equal. With `--cache-check` every packed byte is also compared with a fresh serial pack: 360 passes, no
+difference.
+
+Not measured in the game yet, so it is off: the PC was fully loaded by other programs. To measure it, run the game with
+`GSR_RAY_PARALLEL_PACK=1 GSR_DLSS_GPU_TOGGLE=2 GSR_DLSS_GPU_TOGGLE_PACK=1`: only the packing alternates every 2 s.
+
+### Written down, not built: the rest of the surface drain on the ray thread
+
+At Surdana 4K the GS worker spends 2.0 to 2.2 ms per world in the surface drain, with and without DLSS (measured by the
+DLSS CPU work of the same days; about 0.1 ms at the Canyons). It finishes the reconstruction of the last draws before it
+hands the world to the ray thread. The ray thread could do that instead. That would free the GS worker, but the ray pass
+would not start earlier. Not started, from reading the code:
+
+- `finalizeNeuralWorld` decides from the finished triangles whether there is water, so whether a ray pass runs at all and
+  whether Direct3D 11 must wait for it. That decision would have to be made before the triangles exist.
+- `traceRayScene` publishes the resident scene (`projectedShared`, `changedSince`) after the drain, and `submit` checks the
+  triangle budget and falls back to plain raster. All of it would move behind the hand-over.
+- The next world's draws change the same camera, list and resident scene. The surface builder would have to hold them back
+  until the ray thread is done: a new lock on the path of every draw.
+
+That is well over 150 lines in the most delicate hand-over of the renderer, for a gain only where the GS worker is the limit.
+
+## The same picture in motion
+
+Surdana town, a slow turn, 24 world pictures in a row as DLSS wrote them (`GSR_TEMPORAL_DUMP_EPOCHS`, world rate 30), one
+run with every change off and one with all of them on. The two runs do not stand on exactly the same spot, so the pictures
+are not subtracted from each other. Instead each 128x128 tile is aligned with the next picture of the same run and the
+rest is compared: flicker and crawling edges would raise it.
+
+| Size | tiles | rest, old (median, mean) | rest, new | rise per tile, median (5 % to 95 %) |
+| --- | ---: | --- | --- | --- |
+| 4K | 400 | 0.45, 0.74 | 0.47, 0.78 | +0.018 (-0.04 to +0.23) |
+| 1080p | 144 | 0.47, 0.77 | 0.49, 0.73 | +0.006 (-0.16 to +0.06) |
+
+Values are of 255. At 4K two tiles rise by more than 1, both on the running character, whose pose differs between the
+runs. Strips of four pictures in a row (character shadow, water edge, house wall with grass shadows) show no difference:
+`motion/town4k-shadow.png`, `town4k-water.png`, `town4k-house.png`. At 1080p no tile rises by more than 1
+(`motion/town1080-strips.png`). In the same town at 1080p, turning, 360 ray passes were compared byte for byte with a fresh
+pack: no difference.
+
+## Proposed reference text
+
+For `docs/reference/dlss.md`, a new section at the top:
+
+> ## GPU cost of DLSS Super Resolution, 22 December 2026
+>
+> The render size of DLSS has to make the ray work cheaper too, or DLSS does not pay. Three rules take care of that:
+>
+> - The ray pass knows the picture it stands for (`RayOptions::pictureSide`). If the picture without DLSS has half-size ray
+>   shadows (2048 pixels or more), the smaller DLSS pass has them too (`upscale::rayHalfShadows`).
+> - Water is looked for only where water is drawn: a map of 8x8 pixel groups from the projected water triangles
+>   (`ray_water_tiles.h`). Every other group is composed by the shader without the water code. Same bytes.
+> - The ray pass copies only the attributes of models that changed. Same bytes.
+>
+> `rayWait` in the GPU pass timing is the time from the ray inputs to the ray result on the Direct3D 11 queue. Subtract the
+> ray total: what is left is a GPU that waits for the ray pass thread. DLSS cannot shorten that wait. The faster raster
+> only reaches it earlier, so a scene where it is long gains little or nothing.
+>
+> The preset stays NVIDIA's default of each mode: K in quality (1.05 ms at 1706x1706 to 2560x2560 on an RTX 5080), M in
+> performance (1.30 ms).
+
+For `docs/reference/env-flags.md`:
+
+> | Variable | Values | Default | Effect |
+> | --- | --- | --- | --- |
+> | `GSR_RAY_WATER_TILES` | `0` | on | `0`: the ray composition looks for water in every pixel group. |
+> | `GSR_RAY_UPSCALED_HALF_SHADOWS` | `0` | on | `0`: full-size ray shadow receivers under an upscaler, whatever the picture without it has. |
+> | `GSR_RAY_ATTRIBUTE_REUSE` | `0` | on | `0`: copy and compare the attributes of every model in every ray pass. |
+> | `GSR_UPSCALE_DIRECT_COMPOSE` | `0` | on | `0`: two passes from the upscaler's output to a target of the same size. |
+> | `GSR_UPSCALE_BEYOND_TARGET` | not `0` | off | DLSS writes the window's size when the window is larger than the target. |
+> | `GSR_RAY_PARALLEL_PACK` | not `0` | off | The ray pass packs the frame's triangles on a second thread, beside the models. |
+> | `GSR_DLSS_GPU_TOGGLE` | seconds | off | Test: alternates the old and the new way of the changes above; logs `[dlss-gpu] now old` or `new`. |
+> | `GSR_DLSS_GPU_TOGGLE_PACK` | not `0` | off | Test: with the toggle above, only the packing on two threads alternates. |
+> | `GSR_WATER_COVERAGE_DEBUG` | `8` | off | Shows the water map: green and blue groups may hold water, red is water that the map misses. |
