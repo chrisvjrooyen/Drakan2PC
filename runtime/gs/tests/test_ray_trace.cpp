@@ -305,7 +305,9 @@ int main(int argc, char** argv) {
         check(device->readTexture(*pass.output(), 0, 0, 0, W, H, out) && out.size() == W * H * 4,
               "display-lighting ratio readback");
         if (out.size() == W * H * 4) {
-            const float expected = 128.0f * .3f / (.3f + .5f / std::sqrt(1.25f));
+            // The blocked direct light keeps .35 of its smoothed share as indirect fill (rasterLandShadowRatio).
+            const float ratio = .3f / (.3f + .5f / std::sqrt(1.25f)), blocked = 1 - ratio;
+            const float expected = 128.0f * (ratio + .35f * blocked * blocked * (3 - 2 * blocked));
             check(std::abs(float(out[(34 * W + 32) * 4]) - expected) < 5,
                   "native display-lighting ratio is not gamma weakened");
         }
