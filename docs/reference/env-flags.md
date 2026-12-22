@@ -75,7 +75,12 @@ Fresh settings now default reflections off because they can run on opaque scenes
 | `DRAKAN_DLSS_DIR` | string | unset | Extra folder searched for `nvngx_dlss.dll`. |
 | `DRAKAN_DLSS_DEBUG` | `mv` = 1, other = 0 | unset | Motion-vector debug view. |
 | `DRAKAN_DLSS_VALIDATE` | presence | off | Neural output validation readback. |
-| `GSR_NR_GPU_TIMING` | presence | off | D3D12 GPU time of each NR evaluation; prints `[nr-gpu]` average/max every 240 evaluations. |
+| `GSR_NR_GPU_TIMING` | presence | off | DLSS 5: every 240 evaluations one `[nr-gpu]` line with the model's GPU time and the hand-over time on the calling thread, split into its own work and waiting. |
+| `GSR_NR_CYCLE` | `<seconds>:<state>,...` | unset | Test: walks DLSS 5 through `off`, `output`, `render` and `half` inside one run; `[nr-cycle]` lines. |
+| `GSR_NR_CAPTURE` | `<folder>;<seconds>;<frames>[;<every>[;x;y;w;h]]` | unset | Test: the same frames before and after DLSS 5, copied on the GPU and written after the last one. |
+| `GSR_NR_PRESET` | 0, 1, 2 | 0 | Test: DLSS 5 model: automatic (the same as fast in 310.9.16), main (A), fast (B). |
+| `GSR_NR_STYLE`, `GSR_NR_STRENGTH`, `GSR_NR_DETAIL`, `GSR_NR_TONE`, `GSR_NR_SKIN`, `GSR_NR_MASK`, `GSR_NR_RATIO` | numbers | unset | Test: single options of the DLSS 5 model, see [dlss5-neural.md](../journal/2026-12-22/dlss5-neural.md). `GSR_NR_RATIO` does nothing in 310.9.16. |
+| `GSR_NR_ANY_VERSION` | presence | off | Test: accept another signed version of the DLSS 5 runtime (the option names may not fit). |
 | `DRAKAN_DLSS_PRESENT_LOG` | presence | off | Log neural presents. |
 | `DRAKAN_MOTION_VALIDATE` | presence | off | Object-motion residual validation. |
 | `DRAKAN_MOTION_LOG` | presence | off | Per-epoch object-motion statistics. |
@@ -259,8 +264,9 @@ variable exists it wins over the `drakan.ini` value of `[section] key`. `DRAKAN_
 | `DRAKAN_ROPE_CARRY` | none | on: a rope that winds up or pays out (engine class 0x10049, length change 3e4310) keeps what it carries where the length change moved it, also while it swings (the native group update put the load back every frame, so Grimstone's pulley platform stayed down), switches it carries included (the Grimstone generator cables' crank and release lever ride with the counterweight, `journal/2026-11-29/grimstone-generator-cranks.md`); and a loaded rope gets its saved length back instead of its model's (every Order of the Flame rope came back 8.1 lu long). PAL only; `0` = native, see `journal/2026-11-28/grimstone-pulley-platform.md` |
 | `DRAKAN_SHOW_FPS` / `DRAKAN_FPS_POSITION` | `[video] show_fps` / `fps_position` | 0 / `top-left` |
 | `DRAKAN_DLSS` / `DRAKAN_DLSS_PRESET` / `DRAKAN_DLSS_SHARPNESS` | `[video] dlss` / `dlss_preset` / `dlss_sharpness` | `off` / `auto` / 0.0 |
-| `DRAKAN_DLSS_NEURAL` / `DRAKAN_DLSS_NEURAL_DIR` | `[video] dlss_neural` / `dlss_neural_runtime` | off / empty |
-| `DRAKAN_DLSS_NEURAL_RESOLUTION` | `[video] dlss_neural_resolution` (`output` \| `render`; see `dlss.md` "Neural rendering resolution") | `output` |
+| `DRAKAN_DLSS_NEURAL` | `[video] dlss_neural` | off |
+| `DRAKAN_DLSS_NEURAL_DIR` | `[video] dlss_neural_runtime`: folder with `nvngx_dlssnr.dll` | `nr` in the play folder, then the play folder |
+| `DRAKAN_DLSS_NEURAL_RESOLUTION` / `DRAKAN_DLSS_NEURAL_STYLE` / `DRAKAN_DLSS_NEURAL_STRENGTH` / `DRAKAN_DLSS_NEURAL_KEEP_COLORS` | `[video] dlss_neural_resolution` (`output`, `render`, `half`) / `dlss_neural_style` / `dlss_neural_strength` / `dlss_neural_keep_colors`; see `dlss.md` "DLSS 5 neural rendering" | `output` / `natural` / 1 / on |
 | `GSR_MODERN_WATER` / `GSR_RAY_REFLECTIONS` / `GSR_RAY_SHADOWS` / `GSR_RAY_GI` | `[video] modern_water` / `ray_reflections` / `ray_shadows` / `ray_gi` | see the water table above; a set variable also wins over a live change of any of the four keys (since 2026-11-17) |
 | `GSR_MATERIAL_DETAIL` / `GSR_MATERIAL_STRENGTH` / `GSR_MATERIAL_SPECULAR` | `[video] material_detail` / `material_detail_strength` / `material_specular` | `off` / 1.00 / 0.00 |
 | `DRAKAN_POLY_NEAR_CLIP` / `DRAKAN_POLY_NEAR_W` / `DRAKAN_POLY_NEAR_CLIP_LOG` | `[video] poly_near_clip`: clip the engine's projected fans (ribbons, beams) against the camera near plane and the GS coordinate window before they reach the GIF emitter (0 = original behaviour); near depth for the plane (default 8); log counters (every 16th clipped fan prints fans / clipped / dropped); with `PS2X_PERF=1` the `[perf]` line also shows `clip_fans/s`, `clip_us/s` (time inside the hook, original draw excluded, timer cost subtracted) and `clip_ee_pct` (of the EE thread CPU). PAL and USA | on / 8 / off |
