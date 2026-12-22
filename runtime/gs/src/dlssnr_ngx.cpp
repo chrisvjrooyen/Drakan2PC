@@ -10,6 +10,7 @@
 #include "runtime_flags.h"
 
 #include <dxgi1_6.h>
+#include <intrin.h>
 #include <nvsdk_ngx.h>
 #include <softpub.h>
 #include <wincrypt.h>
@@ -231,9 +232,24 @@ struct Session::Impl {
     Tuning tuning; // of the created feature
     bool broken = false;
     Timing timing;
-    // GSR_NR_GPU_TIMING=1: average over 240 evaluations on stderr.
-    double sumGpu = 0, maxGpu = 0, sumCpu = 0;
+    // GSR_NR_GPU_TIMING=1: averages over 240 evaluations on stderr. While the GPU is the limit most of the hand-over is
+    // waiting, so the thread's own work (cycles) and the wait for a free command list are counted apart from it.
+    double sumGpu = 0, maxGpu = 0, sumCpu = 0, sumWait = 0;
+    ULONG64 sumCycles = 0;
+    unsigned __int64 periodTsc = 0;
+    Clock::time_point periodStart;
     unsigned samples = 0;
+    static bool printTiming() {
+        static const bool on = std::getenv("GSR_NR_GPU_TIMING") != nullptr;
+        return on;
+    }
+    void clearTiming() {
+        sumGpu = maxGpu = sumCpu = sumWait = 0;
+        sumCycles = 0;
+        samples = 0;
+        periodTsc = __rdtsc();
+        periodStart = Clock::now();
+    }
 
     ~Impl() {
         if (queue && fence)
@@ -273,7 +289,10 @@ struct Session::Impl {
 
     Slot& beginList() {
         Slot& slot = slots[next];
-        if (!waitFor(slot.value)) {
+        const auto waitStart = Clock::now();
+        const bool finished = waitFor(slot.value);
+        sumWait += millisecondsSince(waitStart) * 1000.0;
+        if (!finished) {
             broken = true;
             throw std::runtime_error("the GPU did not finish the previous neural rendering work");
         }
@@ -297,18 +316,22 @@ struct Session::Impl {
         slot.timed = false;
         timing.gpuMs =
             static_cast<double>(mapped[index * 2 + 1] - mapped[index * 2]) * 1000.0 / static_cast<double>(frequency);
-        static const bool print = std::getenv("GSR_NR_GPU_TIMING") != nullptr;
-        if (!print)
+        if (!printTiming())
             return;
         sumGpu += timing.gpuMs;
         maxGpu = std::max(maxGpu, timing.gpuMs);
         sumCpu += timing.cpuUs;
         if (++samples == 240) {
-            std::fprintf(stderr, "[nr-gpu] %ux%u gpu %.3f ms average, %.3f max; hand-over %.0f us CPU; %s\n",
-                         extents[kColor].width, extents[kColor].height, sumGpu / samples, maxGpu, sumCpu / samples,
-                         describeOptions(tuning).c_str());
-            sumGpu = maxGpu = sumCpu = 0;
-            samples = 0;
+            const double tscPerUs =
+                static_cast<double>(__rdtsc() - periodTsc) / (millisecondsSince(periodStart) * 1000.0);
+            std::fprintf(
+                stderr,
+                "[nr-gpu] %ux%u gpu %.3f ms average, %.3f max; hand-over %.0f us (thread work %.0f us, waiting "
+                "for the GPU %.0f us); %s\n",
+                extents[kColor].width, extents[kColor].height, sumGpu / samples, maxGpu, sumCpu / samples,
+                static_cast<double>(sumCycles) / tscPerUs / samples, sumWait / samples,
+                describeOptions(tuning).c_str());
+            clearTiming();
         }
     }
 
@@ -382,8 +405,7 @@ struct Session::Impl {
         timing.createMs = millisecondsSince(start);
         const uint64_t after = videoMemory();
         timing.videoMemory = after > before ? after - before : 0;
-        sumGpu = maxGpu = sumCpu = 0;
-        samples = 0;
+        clearTiming();
         std::fprintf(stderr, "[dlss-nr] %s: made in %.0f ms, %.0f MiB of video memory\n", describe().c_str(),
                      timing.createMs, static_cast<double>(timing.videoMemory) / 1048576.0);
         return true;
@@ -399,6 +421,9 @@ struct Session::Impl {
 
     bool evaluate(const Frame& frame, const Tuning& requested, std::string& status) {
         const auto start = Clock::now();
+        ULONG64 cycles = 0;
+        if (printTiming())
+            QueryThreadCycleTime(GetCurrentThread(), &cycles);
         const Tuning wanted = sanitized(requested);
         std::array<NrInterop::Extent, 4> sizes{};
         ID3D11Texture2D* const inputs[4] = {frame.color, frame.output, frame.motion, frame.depth};
@@ -477,6 +502,11 @@ struct Session::Impl {
         tuning = wanted;
         ++timing.evaluations;
         timing.cpuUs = millisecondsSince(start) * 1000.0;
+        if (printTiming()) {
+            ULONG64 now = 0;
+            QueryThreadCycleTime(GetCurrentThread(), &now);
+            sumCycles += now - cycles;
+        }
         return true;
     }
 };

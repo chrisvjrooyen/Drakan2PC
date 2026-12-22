@@ -20,6 +20,7 @@ import time
 import zipfile
 from pathlib import Path, PurePosixPath
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the kit's Python leaves the script's folder out
 from fetch_dlss_sdk import download, sha256
 
 HERE = Path(__file__).resolve().parent

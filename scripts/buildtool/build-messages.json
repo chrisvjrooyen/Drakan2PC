@@ -797,6 +797,13 @@
     "fr": "Dossier du jeu",
     "it": "Cartella del gioco"
   },
+  "play_folder_in_use": {
+    "de": "Schließe zuerst das Spiel. Diese Dateien im Spielordner {0} sind geöffnet: {1}. Es wurde nichts geändert. Starte den Build danach noch einmal.",
+    "en": "Close the game first. These files in the play folder {0} are open: {1}. Nothing was changed. Start the build again afterwards.",
+    "es": "Cierra primero el juego. Estos archivos de la carpeta del juego {0} están abiertos: {1}. No se ha cambiado nada. Después inicia la compilación de nuevo.",
+    "fr": "Fermez d’abord le jeu. Ces fichiers du dossier de jeu {0} sont ouverts : {1}. Rien n’a été modifié. Relancez ensuite la compilation.",
+    "it": "Chiudi prima il gioco. Questi file nella cartella di gioco {0} sono aperti: {1}. Non è stato modificato nulla. Poi avvia di nuovo la compilazione."
+  },
   "play_invalid": {
     "de": "Der Spielordner darf weder ein Laufwerksstamm noch der Ordner des Installationsprogramms oder ein Unterordner von build sein: {0}",
     "en": "The play folder cannot be a drive root, the builder folder or inside its build folder: {0}",

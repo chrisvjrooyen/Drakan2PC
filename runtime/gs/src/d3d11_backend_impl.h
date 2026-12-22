@@ -35,10 +35,11 @@
 #include "motion_history.h"
 #include "vertex_program_draw.h"
 #include "model_motion.h"
+#include "model_motion_worker.h"
 #include "nr_guides.h"
 #include "sr_combined.h"
 #include "dlssnr_capture.h"
-#include "dlssnr_half.h"
+#include "dlssnr_compose.h"
 #include "dlssnr_ngx.h"
 #include "upscale_render_size.h"
 #include "d3d11_gpu_passes.h"
@@ -220,7 +221,8 @@ struct RT {
     ComPtr<ID3D11Texture2D> motionTex;
     ComPtr<ID3D11RenderTargetView> motionRtv;
     ComPtr<ID3D11ShaderResourceView> motionSrv;
-    uint64_t motionEpoch = 0;
+    uint64_t motionEpoch = 0;      // the world the target was last cleared for (its entries belong to that world)
+    uint64_t motionWorldEpoch = 0; // the world beginMotionWorld last ran for
     // [video] velocity_skip (motion_coverage.h): where this world's motion entries may be valid. The shadow target
     // (GSR_VELOCITY_SKIP_VERIFY only) receives every velocity pass, as without the skip, for the comparison.
     motion_coverage::Grid motionCoverage;
@@ -376,8 +378,9 @@ struct D3D11Backend::Impl {
         std::shared_ptr<const SceneModels> scene, previous;
         motion::Models::Frame frame;
         motion::Models::Scratch scratch;
-        bool ready = false;
+        bool ready = false, onWorker = false;
     } pendingModels;
+    motion::ModelWorker modelWorker; // writes pendingModels until finish(); after it in this struct: stops before it
     std::unordered_map<motion::Key, uint32_t, motion::KeyHash> motionOrdinals;
     uint64_t motionEpoch = 0, motionGuideSerial = 0, worldPhaseSerial = 0;
     RT* temporalOwner = nullptr;
@@ -413,6 +416,9 @@ struct D3D11Backend::Impl {
     // GSR_MOTION_TRACK_FUSED (default on): History::track converts, checks and keeps a segment in one pass from the
     // draw's own vertices. Taken at a world's start (GSR_DLSS_CANYON_TOGGLE switches it).
     bool motionTrackFused = true;
+    // GSR_MOTION_LAZY (default on): the target is made and cleared by the first draw that writes to it, and while no
+    // entry of a world can be valid its other draws skip the box test. Taken at a world's start (GSR_DLSS_CPU_TOGGLE).
+    bool motionLazy = true;
     std::vector<motion::Previous> motionPrepareReference; // GSR_MOTION_PREPARE_VERIFY: the stream built as before
     uint64_t motionPrepareChecked = 0, motionPrepareDiffer = 0;
     // Scope notes of the batch being drawn (BackendApi::setMotionNotes), null once prepareObjectMotion walked them.
@@ -682,6 +688,7 @@ struct D3D11Backend::Impl {
     void drawProgramVertices(const VertexProgramBatch& batch);
     void drawProgramVelocity(RT& rt, DepthBuf& db, const VertexProgramBatch& batch, rhi::Compare depthCompare,
                              bool restore, bool materialDraw, bool useHw);
+    void beginMotionWorld(RT& rt);
     bool ensureMotionTarget(RT& rt); // the velocity target of a world target, cleared once per world
     void initTerrain();
     void beginTerrainTiming();
@@ -932,14 +939,14 @@ struct D3D11Backend::Impl {
     bool compile(const char* entry, const char* target, const char* defines, ComPtr<ID3DBlob>& out,
                  bool material = false, bool terrainRepeatFilter = false);
     bool init();
-    void createSwapchain();
+    void createSwapchain(uint32_t width = 0, uint32_t height = 0); // 0: the configured size
     std::wstring neuralDirectory() const;
     bool neuralAvailable(std::string& status) const;
     std::string neuralStatus() const;
     void setNeural(bool on);
     void retireNeural(const std::string& failure);
-    void setNeuralLook(uint32_t style, float strength);
-    std::unique_ptr<dlssnr::HalfPass> neuralHalf; // NeuralResolution::Half
+    void setNeuralLook(uint32_t style, float strength, bool keepColors);
+    std::unique_ptr<dlssnr::ComposePass> neuralCompose; // half size, or the game's colours
     struct NeuralPlan {
         bool on = false;
         NeuralResolution at = NeuralResolution::Output;

@@ -742,6 +742,18 @@ if (-not $NoDist) {
             $textureSource = Join-Path $DistDirectory $relative
         }
     }
+    # DLSS 5 neural rendering: only when the player put NVIDIA's signed runtime there; it is never downloaded.
+    $neuralRuntime = Join-Path $RepoRoot 'local/nvidia/dlss/nvngx_dlssnr.dll'
+    $neuralDest = Join-Path $DistDirectory 'nr'
+    $neuralCopy = $windowsHost -and $dlssBuild -eq 'ON' -and (Test-Path -LiteralPath $neuralRuntime -PathType Leaf) -and
+        -not (Test-BuildFileInPlace $neuralRuntime (Join-Path $neuralDest 'nvngx_dlssnr.dll'))
+    # Nothing is deleted before every file that goes or is replaced is known to be free or can be set aside.
+    $replace = @('previews/*.png','previews/chars/*','mods/drakan-character-motion.zip','subtitles/*.srt')
+    if ($ModDirectory) { $replace += 'mods/*.zip' }
+    if ($OotfSaveMigrations) { $replace += 'save-migrations/*' }
+    if ($neuralCopy) { $replace += 'nr/nvngx_dlssnr.dll' }
+    Assert-BuildPlayFolderFree $DistDirectory $keep $replace
+    foreach ($line in Set-BuildOpenFilesAside $DistDirectory $replace) { Write-Detail "In use by a running game, set aside: $line" }
     New-Item -ItemType Directory -Force -Path $DistDirectory | Out-Null
     foreach ($item in Get-ChildItem -LiteralPath $DistDirectory -Force) {
         $name = $item.Name
@@ -756,11 +768,8 @@ if (-not $NoDist) {
             # from an earlier build that is still in use simply stays until a later build.
             if ($item.PSIsContainer) { throw }
             if ($name -like '*.in-use-*') { continue }
-            $n = 1
-            while (Test-Path -LiteralPath "$resolvedItem.in-use-$n") { $n++ }
             try {
-                Rename-Item -LiteralPath $resolvedItem -NewName "$name.in-use-$n" -ErrorAction Stop
-                Write-Detail "In use by a running game, set aside: $name -> $name.in-use-$n"
+                Write-Detail "In use by a running game, set aside: $name -> $(Move-BuildFileAside $resolvedItem)"
             } catch {
                 # The running game's own log (and session file) is open for writing without rename sharing. The build
                 # ships neither, so it stays where it is.
@@ -832,10 +841,8 @@ if (-not $NoDist) {
                 (Join-Path $DlssSdkDirectory 'lib/Windows_x86_64/rel/nvngx_dlss.dll')) |
                 Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
             if ($dlssRuntime) { Copy-Item -LiteralPath $dlssRuntime -Destination $DistDirectory -Force }
-            # DLSS 5 neural rendering: only when the player put NVIDIA's signed runtime there; it is never downloaded.
-            $neuralRuntime = Join-Path $RepoRoot 'local/nvidia/dlss/nvngx_dlssnr.dll'
-            if (Test-Path -LiteralPath $neuralRuntime -PathType Leaf) {
-                $neuralDest = Join-Path $DistDirectory 'nr'
+            # nr/ is kept across builds: the same file already there is left alone.
+            if ($neuralCopy) {
                 New-Item -ItemType Directory -Force -Path $neuralDest | Out-Null
                 Copy-Item -LiteralPath $neuralRuntime -Destination $neuralDest -Force
             }

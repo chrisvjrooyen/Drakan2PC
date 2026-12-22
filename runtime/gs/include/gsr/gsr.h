@@ -152,6 +152,7 @@ struct Config {
     NeuralResolution neuralResolution = NeuralResolution::Output; // the picture it works on
     uint32_t neuralStyle = 1;     // how neural rendering treats light and contrast: 0 standard, 1 natural, 2 cinematic
     float neuralStrength = 1.0f;  // 0 .. 1: how much of its picture is shown over the game's own
+    bool neuralKeepColors = true; // take only the brightness from it: the hues stay the game's
     std::string neuralRuntimeDir; // folder of the signed nvngx_dlssnr.dll; empty: nr in the executable's folder, then
                                   // that folder
     uint32_t upscalePreset =
@@ -419,8 +420,9 @@ public:
     void setNeuralRendering(bool on);
     // The picture DLSS 5 works on. Resets its history and the upscaler's.
     void setNeuralResolution(NeuralResolution resolution);
-    // Style (0 standard, 1 natural, 2 cinematic) and strength (0 .. 1) of neural rendering; applies to the next frame.
-    void setNeuralLook(uint32_t style, float strength);
+    // Style (0 standard, 1 natural, 2 cinematic) and strength (0 .. 1) of neural rendering, and whether the game keeps
+    // its own hues; applies to the next frame.
+    void setNeuralLook(uint32_t style, float strength, bool keepColors);
     void setWaterRendering(bool modernWater, bool rayReflections, bool rayShadows = false,
                            bool rayGlobalIllumination = false);
     void setAmbientOcclusion(AmbientOcclusion mode);
@@ -548,6 +550,10 @@ bool dlssPathToggledOff();
 // GSR_DLSS_CANYON_TOGGLE=<s> (test only): the same for the changes of 17 November 2026 (the renderer's fused motion
 // tracking, the EE's posed-character capture in one pass); logs "[dlss-canyon] now old|new at <us>".
 bool dlssCanyonToggledOff();
+// The same for the CPU cost of the temporal upscaler, December 2026 (GSR_DLSS_CPU_TOGGLE=<s>, "[dlss-cpu] now old|new"
+// lines): object motion from the model snapshots, the motion target made on demand, the model motion prepared off the
+// GS worker (docs/journal/2026-12-22/dlss-cpu.md).
+bool dlssCpuToggledOff();
 // GSR_DLSS_GPU_TOGGLE=<s> (test only): the same for the GPU pass changes of 22 December 2026 (the composition's water
 // map, the ray work under an upscaler, the upscaler's target passes); logs "[dlss-gpu] now old|new at <us>".
 bool dlssGpuToggledOff();

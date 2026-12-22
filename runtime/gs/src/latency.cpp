@@ -2,6 +2,9 @@
 #include "gsr/latency.h"
 
 #include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <shared_mutex>
 
@@ -21,6 +24,23 @@ void send(uint64_t frame, Marker marker) {
     std::shared_lock lock(g_sinkMutex);
     if (g_sink.marker)
         g_sink.marker(frame, marker);
+}
+// Test: GSR_FRAME_TIMES=<file> gets a line per frame of the game, "milliseconds, generated frames so far".
+void noteFrameTime() {
+    static std::FILE* const file = [] {
+        const char* path = std::getenv("GSR_FRAME_TIMES");
+        return path ? std::fopen(path, "w") : nullptr;
+    }();
+    if (!file)
+        return;
+    static const auto start = std::chrono::steady_clock::now();
+    static double flushed = 0;
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    std::fprintf(file, "%.3f,%llu\n", ms, static_cast<unsigned long long>(g_generated.load(std::memory_order_relaxed)));
+    if (ms - flushed > 1000) {
+        flushed = ms;
+        std::fflush(file);
+    }
 }
 bool attached() {
     return g_attached.load(std::memory_order_acquire);
@@ -65,6 +85,7 @@ uint64_t frameRendered() {
     if (const uint64_t simulated = g_simulated.load(std::memory_order_relaxed); frame + kMostQueued < simulated)
         frame = simulated;
     g_rendered.store(frame, std::memory_order_relaxed);
+    noteFrameTime();
     if (attached()) {
         if (g_worldFrame != frame)
             send(frame, Marker::RenderStart);

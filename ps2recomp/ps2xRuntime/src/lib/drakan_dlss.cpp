@@ -223,6 +223,7 @@ void sceneSink(PS2Runtime& runtime, const gsr::SceneGuideCamera& camera, void*) 
                 }();
                 capture.motionOnly = motionOnlyAllowed && lease->gs->sceneModelsMotionOnly();
                 capture.posedFused = drakan_scene_models::Capture::posedFusedDefault() && !gsr::dlssCanyonToggledOff();
+                capture.poseOnly = drakan_scene_models::Capture::poseOnlyDefault() && !gsr::dlssCpuToggledOff();
                 auto models = capture.capture(ram, bytes, topology, includeSkyForComparison, g_riftCrystal);
                 shadowFrame.begin(models);
                 if (!wasOn || checks % 120 == 0)
@@ -367,6 +368,8 @@ void configure(gsr::Config& cfg) {
         neuralStyleFromText(drakan_cfg::getString("video", "dlss_neural_style", "DRAKAN_DLSS_NEURAL_STYLE", "natural"));
     cfg.neuralStrength =
         (float)drakan_cfg::getFloat("video", "dlss_neural_strength", "DRAKAN_DLSS_NEURAL_STRENGTH", 1.0);
+    cfg.neuralKeepColors =
+        drakan_cfg::getBool("video", "dlss_neural_keep_colors", "DRAKAN_DLSS_NEURAL_KEEP_COLORS", true);
     g_neuralRequested = cfg.neuralRendering;
     g_frameGeneration =
         frameGenerationFromText(drakan_cfg::getString("video", "frame_generation", "DRAKAN_FRAME_GENERATION", "off"),
@@ -493,10 +496,10 @@ uint32_t neuralStyleFromText(const std::string& value) {
            : drakan_cfg::compareNoCase(value.c_str(), "cinematic") == 0 ? 2u
                                                                         : 1u;
 }
-void setNeuralLook(const std::string& style, float strength) {
+void setNeuralLook(const std::string& style, float strength, bool keepColors) {
     Lease lease;
     if (lease.gs)
-        lease.gs->setNeuralLook(neuralStyleFromText(style), strength);
+        lease.gs->setNeuralLook(neuralStyleFromText(style), strength, keepColors);
 }
 bool neuralRequested() {
     return g_neuralRequested.load(std::memory_order_acquire);

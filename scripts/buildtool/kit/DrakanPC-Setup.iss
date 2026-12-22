@@ -122,6 +122,7 @@ var
   SubtitlePage: TInputOptionWizardPage;
   OotfEdit: TNewEdit;
   DlssPage: TInputOptionWizardPage;
+  FsrPage: TInputOptionWizardPage;
   HdPage: TInputOptionWizardPage;
   DefaultsPage: TInputOptionWizardPage;
   OptionsPage: TInputOptionWizardPage;
@@ -314,7 +315,12 @@ begin
     CustomMessage('DlssDescription'), False, False);
   DlssPage.Add(CustomMessage('DlssOption'));
 
-  HdPage := CreateInputOptionPage(DlssPage.ID,
+  FsrPage := CreateInputOptionPage(DlssPage.ID,
+    CustomMessage('FsrTitle'), CustomMessage('FsrSubtitle'),
+    CustomMessage('FsrDescription'), False, False);
+  FsrPage.Add(CustomMessage('FsrOption'));
+
+  HdPage := CreateInputOptionPage(FsrPage.ID,
     CustomMessage('HdTitle'), CustomMessage('HdSubtitle'),
     CustomMessage('HdDescription'), False, False);
   HdPage.Add(CustomMessage('HdOption'));
@@ -636,6 +642,10 @@ begin
     Arguments := Arguments + ' -EnableDlss'
   else
     Arguments := Arguments + ' -EnableDlss:$false';
+  if FsrPage.Values[0] then
+    Arguments := Arguments + ' -EnableFsr'
+  else
+    Arguments := Arguments + ' -EnableFsr:$false';
   Arguments := Arguments + ' -Cores ' + IntToStr(StrToIntDef(Trim(CpuPage.Values[0]), 0));
   if Trim(CpuPage.Values[1]) <> '' then
     Arguments := Arguments + ' -CpuAffinity "' + Trim(CpuPage.Values[1]) + '"'

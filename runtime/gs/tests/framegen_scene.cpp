@@ -5,6 +5,9 @@
 // libraries at hand, not a ctest: it opens a window and needs a graphics card that can generate frames.
 //
 //   gsr_framegen_scene dlss|fsr <multiplier> <game fps> <seconds> [folder for pictures]
+//
+// "<slow>,<fast>" as game fps: only the pacing. The game runs at the slow rate for 2 s, then it could make the fast one
+// (0 = as fast as it can); the rate it really gets is printed for every half second.
 #include "present12.h"
 
 #include <gsr/latency.h>
@@ -246,7 +249,9 @@ int main(int argc, char** argv) {
     const bool dlss = std::string(argv[1]) == "dlss";
     std::setvbuf(stdout, nullptr, _IONBF, 0); // in order with the messages of the libraries
     const uint32_t multiplier = uint32_t(std::atoi(argv[2]));
-    const double fps = std::atof(argv[3]), seconds = std::atof(argv[4]);
+    double fps = std::atof(argv[3]);
+    const double seconds = std::atof(argv[4]);
+    const char* const later = std::strchr(argv[3], ',');
     const std::string folder = argc > 5 ? argv[5] : "";
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     ComPtr<IDXGIFactory6> factory;
@@ -330,7 +335,15 @@ int main(int argc, char** argv) {
         double inPresent = 0, longest = 0;
         uint64_t previousEpoch = 0;
         const auto begin = Clock::now();
-        auto next = begin;
+        auto next = begin, lastStart = begin, half = begin;
+        uint32_t halfPresents = 0;
+        const auto cpu = [] {
+            FILETIME t[4]{};
+            GetProcessTimes(GetCurrentProcess(), &t[0], &t[1], &t[2], &t[3]);
+            const auto value = [](FILETIME f) { return (uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) * 1e-7; };
+            return value(t[2]) + value(t[3]);
+        };
+        const double cpuBefore = cpu();
         while (std::chrono::duration<double>(Clock::now() - begin).count() < playSeconds) {
             MSG msg;
             while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
@@ -412,13 +425,20 @@ int main(int argc, char** argv) {
             out.generate = presenter.world(epoch) != nullptr;
             out.multiplier = multiplier;
             out.reset = previousEpoch + 1 != epoch;
-            out.frameMs = float(1000.0 / (fps > 0 ? fps : 60.0));
             previousEpoch = epoch;
+            out.frameMs = std::clamp(std::chrono::duration<float, std::milli>(start - lastStart).count(), 1.0f, 100.0f);
+            lastStart = start;
             presenter.present(out, epoch, false);
             const double took = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
             inPresent += took;
             longest = std::max(longest, took);
             ++presents;
+            if (later && std::chrono::duration<double>(Clock::now() - half).count() >= 0.5) {
+                std::printf(" %.0f",
+                            (presents - halfPresents) / std::chrono::duration<double>(Clock::now() - half).count());
+                half = Clock::now();
+                halfPresents = presents;
+            }
             if (const std::string why = presenter.failure(); !why.empty()) {
                 std::printf("FAILED: %s\n", why.c_str());
                 result = 1;
@@ -426,12 +446,15 @@ int main(int argc, char** argv) {
             }
         }
         const double ran = std::chrono::duration<double>(Clock::now() - begin).count();
+        const double cores = (cpu() - cpuBefore) / ran;
+        if (later)
+            std::printf("  (game frames/s, every half second)\n");
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         const uint64_t made = gsr::latency::generatedFrames() - before;
         std::printf("%ux%u: %.1f game frames/s, %.1f generated/s, %u dropped, render thread %.2f ms per frame (longest "
-                    "%.1f)  %s\n",
+                    "%.1f), %.2f CPU cores  %s\n",
                     w, h, presents / ran, double(made) / ran, dropped, inPresent / std::max(1u, presents), longest,
-                    presenter.generator().diagnosis().c_str());
+                    cores, presenter.generator().diagnosis().c_str());
         if (recording)
             measure(recorder.stop(), w, folder, h);
     };
@@ -445,6 +468,12 @@ int main(int argc, char** argv) {
         auto presenter = create();
         if (!presenter)
             return 1;
+        if (later) {
+            play(*presenter, 2.0, false);
+            fps = std::atof(later + 1);
+            play(*presenter, seconds, false);
+            return result;
+        }
         play(*presenter, 1.0, false);
         play(*presenter, seconds, true);
         w = 1600, h = 900;

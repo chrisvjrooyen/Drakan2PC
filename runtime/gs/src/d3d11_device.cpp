@@ -510,13 +510,17 @@ surface::RayWater* D3D11Backend::Impl::rayPass() {
         });
 }
 
-void D3D11Backend::Impl::createSwapchain() {
+void D3D11Backend::Impl::createSwapchain(uint32_t width, uint32_t height) {
     closeSwapWait(); // a re-create must not leak the old waitable object or keep waiting on a dead swapchain
     HWND hwnd = (HWND)cfg.hwnd;
     RECT rc{};
     GetClientRect(hwnd, &rc);
-    swapW = cfg.windowWidth ? cfg.windowWidth : std::max<LONG>(rc.right - rc.left, 1);
-    swapH = cfg.windowHeight ? cfg.windowHeight : std::max<LONG>(rc.bottom - rc.top, 1);
+    if (!width || !height) { // the start: the size the window was asked for
+        width = cfg.windowWidth;
+        height = cfg.windowHeight;
+    }
+    swapW = width ? width : std::max<LONG>(rc.right - rc.left, 1);
+    swapH = height ? height : std::max<LONG>(rc.bottom - rc.top, 1);
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> ad;
     ComPtr<IDXGIFactory2> fac;
@@ -611,13 +615,13 @@ void D3D11Backend::Impl::setNeural(bool on) {
     neuralReset = true;
     neuralHistoryValid = false;
     neuralFailures = {};
-    neuralHalf.reset();
+    neuralCompose.reset();
     neuralSession.reset(); // also gives the video memory back
     neuralStatusText = "DLSS 5 neural rendering off";
     const bool was = neuralEnabled;
     neuralEnabled = false;
     if (on) {
-        setNeuralLook(cfg.neuralStyle, cfg.neuralStrength);
+        setNeuralLook(cfg.neuralStyle, cfg.neuralStrength, cfg.neuralKeepColors);
         const auto start = std::chrono::steady_clock::now();
         neuralSession = dlssnr::Session::open(dev.Get(), neuralDirectory(), neuralStatusText);
         neuralEnabled = neuralSession != nullptr;
@@ -630,9 +634,10 @@ void D3D11Backend::Impl::setNeural(bool on) {
     }
 }
 
-void D3D11Backend::Impl::setNeuralLook(uint32_t style, float strength) {
+void D3D11Backend::Impl::setNeuralLook(uint32_t style, float strength, bool keepColors) {
     cfg.neuralStyle = style;
     cfg.neuralStrength = strength;
+    cfg.neuralKeepColors = keepColors; // ours, not an option of the runtime (dlssnr_compose.h)
     dlssnr::Tuning t;
     t.style = static_cast<dlssnr::Style>(style);
     t.strength = strength;
@@ -658,7 +663,7 @@ void D3D11Backend::Impl::retireNeural(const std::string& failure) {
     neuralReset = true;
     neuralHistoryValid = false;
     neuralPresentation.reset();
-    neuralHalf.reset();
+    neuralCompose.reset();
     neuralSession.reset();
     neuralStatusText = "DLSS 5 disabled after failure: " + failure;
     std::fprintf(stderr, "[dlss-nr] %s\n", neuralStatusText.c_str());
@@ -885,12 +890,13 @@ void D3D11Backend::Impl::applyLive(const LiveSettings& ls) {
     if (ls.mask & L::F_NEURAL)
         setNeural(ls.neural);
     if (ls.mask & L::F_NEURAL_LOOK)
-        setNeuralLook(ls.neuralStyle, ls.neuralStrength); // the next evaluation uses it, the history stays
+        setNeuralLook(ls.neuralStyle, ls.neuralStrength,
+                      ls.neuralKeepColors); // the next evaluation uses it, the history stays
     if ((ls.mask & L::F_NEURAL_RES) && ls.neuralResolution != neuralResolution) {
         // NR and SR now see different images: neither history carries over.
         discardTemporalWorlds();
         neuralResolution = ls.neuralResolution;
-        neuralHalf.reset();
+        neuralCompose.reset();
         neuralReset = true;
         neuralHistoryValid = false;
         motionHistory.reset();

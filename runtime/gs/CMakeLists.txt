@@ -306,7 +306,7 @@ target_link_libraries(gsr_shader_compile PUBLIC gsr_shader_cache d3dcompiler PRI
 
 add_library(gsr_d3d11_backend STATIC
   src/d3d11_backend.cpp src/d3d11_backend_impl.h src/gs_backend_shared.h src/gs_texture_cache.inl src/gs_draw.inl src/gs_targets.inl src/gs_backend_api.inl src/gs_present.inl src/gs_images.inl src/gs_pipeline_state.h
-  src/d3d11_device.cpp src/d3d11_device_loss.cpp src/d3d11_textures.cpp src/d3d11_targets.cpp src/d3d11_world.cpp src/d3d11_images.cpp src/d3d11_terrain.cpp src/d3d11_material.cpp src/d3d11_vertex_program.cpp src/dlssnr_half.cpp
+  src/d3d11_device.cpp src/d3d11_device_loss.cpp src/d3d11_textures.cpp src/d3d11_targets.cpp src/d3d11_world.cpp src/d3d11_images.cpp src/d3d11_terrain.cpp src/d3d11_material.cpp src/d3d11_vertex_program.cpp src/dlssnr_compose.cpp
   src/d3d11_draw.cpp src/d3d11_present.cpp src/d3d11_capture.cpp
   src/temporal.cpp src/temporal.h src/upscaler_factory.cpp src/upscaler_factory.h
   src/nr_guides.cpp src/nr_guides.h src/sr_combined.cpp src/sr_combined.h
@@ -452,12 +452,12 @@ if(GSR_BUILD_TESTS)
   target_include_directories(gsr_test_dlssnr_policy PRIVATE src)
   target_compile_options(gsr_test_dlssnr_policy PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>)
   add_test(NAME dlssnr_policy COMMAND gsr_test_dlssnr_policy)
-  add_executable(gsr_test_dlssnr_half tests/test_dlssnr_half.cpp)
-  target_include_directories(gsr_test_dlssnr_half PRIVATE src)
-  target_link_libraries(gsr_test_dlssnr_half PRIVATE gsr d3d11)
-  target_compile_options(gsr_test_dlssnr_half PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>)
-  target_compile_definitions(gsr_test_dlssnr_half PRIVATE NOMINMAX)
-  add_test(NAME dlssnr_half COMMAND gsr_test_dlssnr_half)
+  add_executable(gsr_test_dlssnr_compose tests/test_dlssnr_compose.cpp)
+  target_include_directories(gsr_test_dlssnr_compose PRIVATE src)
+  target_link_libraries(gsr_test_dlssnr_compose PRIVATE gsr d3d11)
+  target_compile_options(gsr_test_dlssnr_compose PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>)
+  target_compile_definitions(gsr_test_dlssnr_compose PRIVATE NOMINMAX)
+  add_test(NAME dlssnr_compose COMMAND gsr_test_dlssnr_compose)
   # Needs an NVIDIA GPU and the player's own nvngx_dlssnr.dll (DRAKAN_DLSS_NEURAL_DIR); skips otherwise.
   add_executable(gsr_test_dlssnr tests/test_dlssnr.cpp)
   target_include_directories(gsr_test_dlssnr PRIVATE src)
@@ -466,7 +466,7 @@ if(GSR_BUILD_TESTS)
   target_compile_definitions(gsr_test_dlssnr PRIVATE NOMINMAX)
   add_test(NAME dlssnr COMMAND gsr_test_dlssnr)
   set_tests_properties(dlssnr PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
-  add_executable(gsr_test_model_motion tests/test_model_motion.cpp)
+  add_executable(gsr_test_model_motion tests/test_model_motion.cpp src/thread_name.cpp)
   target_include_directories(gsr_test_model_motion PRIVATE src include)
   target_compile_options(gsr_test_model_motion PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>)
   add_executable(gsr_test_mem_stamp tests/test_mem_stamp.cpp)

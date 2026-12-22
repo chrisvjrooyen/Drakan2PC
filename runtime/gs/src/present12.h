@@ -69,7 +69,7 @@ public:
     bool resize(Size size, std::string& status);
     // An event that is set once a window image is free, to be waited for outside the lock and closed by the caller;
     // null when one is free now.
-    HANDLE waitHandle() const;
+    HANDLE waitHandle();
 
     Size size() const { return m_size; }
     std::string failure() const; // why this presenter cannot go on; empty while all is well
@@ -119,6 +119,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Fence> m_ready12, m_done12;
     Microsoft::WRL::ComPtr<ID3D11Fence> m_ready11;
     uint64_t m_value = 0;
+    bool m_held = false; // GeneratorFrame::held of the next present
 
     std::array<Window, kWindows> m_windows;
     WindowRing m_windowRing;

@@ -87,6 +87,8 @@ struct RuntimeFlags {
     // triangles last, and compared with what the GPU holds even when their count changed; 0 = the old layout and a
     // full upload whenever the count changed.
     bool rayStableUpload = true;
+    // GSR_RAY_ATTRIBUTE_REUSE=0: copy and compare every model's ray attributes in every pass
+    bool rayAttributeReuse = true;
     uint32_t waterCoverageDebug = 0;         // GSR_WATER_COVERAGE_DEBUG: atoi; default 0
     std::optional<float> waterTime;          // GSR_WATER_TIME: strtof; fixes the water clock (site rejects non-finite)
     std::optional<std::string> raySceneDump; // GSR_RAY_SCENE_DUMP: string; dump at raySceneDumpEpoch
@@ -158,6 +160,9 @@ struct RuntimeFlags {
     bool streamCutsVerify = false; // GSR_STREAM_CUTS_VERIFY=1: decode every such run the register way too and compare
     bool cpuOffloadVerify = false; // GSR_CPU_OFFLOAD_VERIFY=1: check the texture/target shortcuts the old way too
     bool motionPrepareVerify = false; // GSR_MOTION_PREPARE_VERIFY=1: build the old stream too and compare
+    bool motionLazy = true;           // GSR_MOTION_LAZY: '0' = clear the motion target and test boxes in every world
+    bool modelMotionWorker = true;    // GSR_MODEL_MOTION_WORKER: '0' = prepare it on the surface builder's thread
+    bool modelMotionGpu = true;       // GSR_MODEL_MOTION_GPU: '0' = project its vertices on the GS worker
     bool motionTrackFused = true;     // GSR_MOTION_TRACK_FUSED: '0' = convert a segment, then track it (before 17 Nov)
     std::optional<float> terrainStrength; // GSR_TERRAIN_STRENGTH: atof
     uint32_t terrainDebug = 0;            // GSR_TERRAIN_DEBUG: 1 = tint terrain layers

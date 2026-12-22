@@ -292,7 +292,8 @@ public:
             return result;
         sl::DLSSGState state{};
         if (passed(g_sl.dlssgGetState(kViewport, state, nullptr))) {
-            result.shown = std::max(1u, state.numFramesActuallyPresented);
+            // The count runs since the last question, which a pause without generated images does not ask.
+            result.shown = std::clamp(state.numFramesActuallyPresented, 1u, std::max(1u, frame.multiplier));
             checkStatus(state.status);
         }
         // NVIDIA's plugin generates only for the window that has the focus.

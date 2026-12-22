@@ -253,7 +253,7 @@ a plain "Rebuild Drakan" does not pass them, so it never overwrites the player's
 
 Both are made on the player's PC from files the player owns (`scripts/buildtool/extras.py`, standard library only, so it
 runs under the kit's embeddable Python; nothing is uploaded or committed). The setup has an "Order of the Flame" page
-(`/OOTF=<path>`), separate pages for NVIDIA DLSS and HD texture generation (`/HD=1`), and one for the other options
+(`/OOTF=<path>`), separate pages for NVIDIA DLSS, AMD FSR and HD texture generation (`/HD=1`), and one for the other options
 (browser build, low priority, start when done, VU1 blocks). The builder asks about Order of the Flame on its first
 interactive run and remembers the answer and the HD generation choice in `build/build-options.json`.
 

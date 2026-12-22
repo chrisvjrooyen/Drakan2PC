@@ -6,6 +6,7 @@
 #include "runtime/object_motion_capture.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include <gsr/gsr.h>
 #include "runtime/ee_scheduler.h"
 #include "runtime/ps2_memory.h"
 #include <atomic>
@@ -68,6 +69,7 @@ enum Diag {
     DRejected,
     DNoObject,
     DForward,
+    DModels,
     DCount
 };
 std::array<std::atomic<uint64_t>, DCount> diagnostics{};
@@ -135,7 +137,7 @@ void diagSummary() {
         "partStable",      "partEligible",   "partRejected",   "animated",       "inlineCall",   "inlineGroup",
         "cpuUnsupported",  "chainOwner",     "chainMissing",   "jobs",           "sidecars",     "markers",
         "replayBegin",     "replayValid",    "replayStable",   "replayEligible", "replayReset",  "replayClipped",
-        "replayAmbiguous", "replayRejected", "replayNoObject", "forwardBegin"};
+        "replayAmbiguous", "replayRejected", "replayNoObject", "forwardBegin",   "fromModels"};
     static_assert(sizeof(names) / sizeof(names[0]) == DCount);
     // Cumulative atomics: includes worker progress; no unbounded per-object log.
     char line[2048];
@@ -184,6 +186,19 @@ void trace(const Scope& p, const char* where) {
                      (unsigned long long)p.submissionSerial, p.objectAddress, (unsigned long long)p.generation,
                      p.meshAddress, p.partAddress, p.passKey, (unsigned long long)p.topologyHash, p.flags);
 }
+// DRAKAN_MOTION_SOURCE=models (default): only the draws of objects the model snapshots do not describe are tracked;
+// draws: every object's, as before 22 December 2026. Latched at a world's start (GSR_DLSS_CPU_TOGGLE switches it).
+bool& fromModels() {
+    static bool on = false;
+    return on;
+}
+void latchSource() {
+    static const bool models = [] {
+        const char* s = std::getenv("DRAKAN_MOTION_SOURCE");
+        return !(s && std::strcmp(s, "draws") == 0);
+    }();
+    fromModels() = models && !gsr::dlssCpuToggledOff();
+}
 void object(uint8_t* ram, R5900Context* c, PS2Runtime* rt, uint32_t expectedRa, uint32_t stackOffset, uint32_t pc) {
     const int id = tid(rt);
     active.erase(id);
@@ -215,6 +230,12 @@ void object(uint8_t* ram, R5900Context* c, PS2Runtime* rt, uint32_t expectedRa, 
         if (sample(4))
             std::fprintf(stderr, "[object-motion-diag-owner] pc=%x ra=%x sp=%x owner=%x vt=%x mesh=%x\n", pc,
                          GPR_U32(c, 31), sp, obj, vt, mesh);
+        return;
+    }
+    // The renderer has this object's motion from the model snapshots: no scope, and so no markers in its command
+    // chains, no notes in the renderer's queue and no vertex history there.
+    if (fromModels() && drakan_scene_models::describes(obj)) {
+        bump(DModels);
         return;
     }
     Scope p = tracker.object(obj, obj, 0x120, vt, mesh, pc);
@@ -282,6 +303,7 @@ void frameHook(uint8_t* r, R5900Context* c, PS2Runtime* rt) {
         tracker.nextFrame();
         active.clear();
         finalSend.clear();
+        latchSource();
     }
     origFrame(r, c, rt);
 }
