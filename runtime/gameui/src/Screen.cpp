@@ -259,6 +259,7 @@ float InventoryScreen::fontPx(FontRole f) const {
         case FontRole::Title:
             d = th.sizeTitle;
             break;
+        case FontRole::Game:
         case FontRole::Heading:
             d = th.sizeHeading;
             break;
@@ -801,6 +802,7 @@ void InventoryScreen::press(Prompt p, const Snapshot& s, FrameOutput& out) {
         }
         case Prompt::Navigate:
         case Prompt::Adjust:
+        case Prompt::Campaigns:
             break;
     }
 }

@@ -189,13 +189,16 @@ gameui::UiInput scriptInput(bool take, float bbW, float bbH) {
         switch (e.kind) {
             case InputModule::HostScreenEvent::Wheel:
                 in.wheel += float(e.code);
+                g_tabUi.device = gameui::InputDevice::KeyboardMouse;
                 break;
             case InputModule::HostScreenEvent::Cursor:
                 if (e.clientW > 0 && e.clientH > 0) {
                     px = float(e.x) * bbW / float(e.clientW);
                     py = float(e.y) * bbH / float(e.clientH);
-                    in.pointerMoved = true;
-                    g_tabUi.device = gameui::InputDevice::KeyboardMouse;
+                    if (e.cursorMoved) {
+                        in.pointerMoved = true;
+                        g_tabUi.device = gameui::InputDevice::KeyboardMouse;
+                    }
                 }
                 break;
             case InputModule::HostScreenEvent::Key: {

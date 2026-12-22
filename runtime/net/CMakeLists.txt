@@ -83,12 +83,12 @@ if(NOT EMSCRIPTEN)
             target_link_options(drakan_server_window PRIVATE /ENTRY:mainCRTStartup) # keep main(), no WinMain
         endif()
         foreach(server_target drakan_server drakan_server_window)
-            target_sources(${server_target} PRIVATE server/ServerWindow.cpp server/DrakanServer.rc)
+            target_sources(${server_target} PRIVATE server/ServerWindow.cpp server/ServerTheme.cpp server/DrakanServer.rc)
             target_compile_definitions(${server_target} PRIVATE DRAKAN_SERVER_WINDOW=1)
             # third_party/fonts: the vendored Gelasio faces (OFL), compressed into sources.
             target_include_directories(${server_target} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../third_party/fonts")
-            # windowscodecs: map pictures; ole32 / shell32: the file and folder pickers.
-            target_link_libraries(${server_target} PRIVATE drakan::imgui_dx11 d3d11 dxgi windowscodecs ole32 shell32
+            # Direct2D renders the site's SVGs. WIC decodes maps. Shell / COM provide streams and pickers.
+            target_link_libraries(${server_target} PRIVATE drakan::imgui_dx11 d3d11 dxgi d2d1 shlwapi windowscodecs ole32 shell32
                                                            uuid)
         endforeach()
         # The arena map pictures (tracked and SHA-pinned in scripts/repository_guard.py, shipped in the builder kit too)

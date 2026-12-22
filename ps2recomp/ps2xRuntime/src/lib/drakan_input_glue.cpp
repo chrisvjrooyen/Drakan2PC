@@ -1800,14 +1800,9 @@ bool mapModern() {
     static const bool v = modernSetting("map_screen", "DRAKAN_MAP_SCREEN");
     return v;
 }
-std::string levelDisplayName(const std::string& path) {
-    size_t slash = path.find_last_of("/\\");
-    std::string stem = slash == std::string::npos ? path : path.substr(slash + 1);
-    if (const size_t dot = stem.rfind('.'); dot != std::string::npos)
-        stem.resize(dot);
-    if (const size_t dash = stem.find(" - "); dash != std::string::npos)
-        stem = stem.substr(dash + 3);
-    return stem;
+std::string levelDisplayName(const std::string& level) {
+    const size_t dash = level.find(" - ");
+    return dash == std::string::npos ? level : level.substr(dash + 3);
 }
 } // namespace drakan_tab
 
@@ -1855,9 +1850,8 @@ void setSaveModern(bool on) {
 }
 bool titleModern() {
     // An explicit title_menu (drakan.ini or DRAKAN_TITLE_MENU, i.e. the player's Gameplay > Title menu pick saved in an
-    // earlier run) wins: Original keeps the game's own title even with campaigns or new mod packs installed (the
-    // native title cannot list them; the Mods page says so). Only a missing value falls back to the modern title when
-    // it is needed for them.
+    // earlier run) wins. Original keeps the game's own title and offers extra pages through the shortcut bar.
+    // A missing value still defaults to Modern when there are campaigns or new packs to present.
     if (g_titleChosen.load())
         return g_title.load() == 1;
     const std::string explicitMode = drakan_cfg::getString("general", "title_menu", "DRAKAN_TITLE_MENU", "");

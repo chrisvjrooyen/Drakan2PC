@@ -1,4 +1,5 @@
 // MultiplayerScreen / drawHud: navigation, forms, text entry, the actions the glue receives. Headless, std only.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -75,9 +76,175 @@ LanServer lan(const char* name, bool pw = false) {
     return l;
 }
 
+bool hasPanel(const DrawList& draw, PanelStyle style) {
+    for (const DrawCmd& c : draw.commands())
+        if (c.kind == DrawKind::Panel && c.panel == style)
+            return true;
+    return false;
+}
+
+void testOriginalPages() {
+    MpConfig cfg;
+    cfg.screen.original = true;
+    for (MpScope scope : {MpScope::Coop, MpScope::Versus}) {
+        Rig r;
+        r.s = MultiplayerScreen(cfg);
+        r.s.open(r.st, scope);
+        r.send({});
+        CHECK(hasPanel(r.last.draw, PanelStyle::OriginalWindow) && hasPanel(r.last.draw, PanelStyle::PlateFocus));
+        const auto clickRect = [&](Rect rect) {
+            UiInput in;
+            in.pointerValid = in.pointerMoved = in.leftClick = true;
+            in.pointerX = rect.cx();
+            in.pointerY = rect.cy();
+            r.send(in);
+        };
+        const auto bounds = [&](RowId row) { return r.s.rows().at(static_cast<size_t>(r.rowOf(row))).rect; };
+        const auto click = [&](RowId row) { clickRect(bounds(row)); };
+        const auto clickArrow = [&](RowId row, uint32_t side) {
+            Rect arrow;
+            for (const DrawCmd& c : r.last.draw.commands())
+                if (c.kind == DrawKind::Image && c.image == ImageRef{ImageKind::SkinArrow, side} &&
+                    bounds(row).contains(c.rect.cx(), c.rect.cy()))
+                    arrow = c.rect;
+            CHECK(!arrow.empty());
+            clickRect(arrow);
+        };
+        click(RowId::MenuHost);
+        CHECK(r.s.page() == MpPage::Host && r.rowOf(RowId::HostRegister) == -1);
+        CHECK((r.rowOf(RowId::HostFrag) == -1) == (scope == MpScope::Coop));
+        CHECK(r.rowOf(RowId::HostMax) >= 0 && r.rowOf(RowId::HostLevel) >= 0);
+        const int slots = r.s.host().maxPlayers;
+        clickArrow(RowId::HostMax, 0);
+        CHECK(r.focused().id == RowId::HostMax && r.s.host().maxPlayers == slots - 1);
+        clickArrow(RowId::HostMax, 1);
+        CHECK(r.s.host().maxPlayers == slots);
+        if (scope == MpScope::Coop) {
+            // The old mode cards covered the first two fields. The campaign form must accept a click here.
+            click(RowId::HostName);
+            CHECK(r.s.editing() && r.focused().id == RowId::HostName);
+            r.press(UiKey::Back);
+        }
+        click(RowId::HostStart);
+        CHECK(r.s.page() == MpPage::Lobby && r.actions.back().kind == MpActionKind::HostMatch);
+        CHECK(r.actions.back().host.coop == (scope == MpScope::Coop));
+        r.st.conn = Conn::Connected;
+        r.st.hosting = true;
+        r.st.roster = {{1, "Tester", -1, false, true, true}, {2, "Visitor"}, {3, "Guest"}};
+        r.send({});
+        CHECK(hasPanel(r.last.draw, PanelStyle::OriginalWindow));
+        // The chat history must stop above the host's kick selector.
+        const Rect kick = bounds(RowId::LobbyKick);
+        Rect kickAction;
+        for (const DrawCmd& c : r.last.draw.commands()) {
+            if (c.kind == DrawKind::Text && c.text == "Kick player")
+                kickAction = c.rect;
+            if (!kickAction.empty() && c.kind == DrawKind::Panel && c.panel == PanelStyle::Inset)
+                CHECK(!c.rect.contains(kick.x + 8, kick.cy()));
+        }
+        CHECK(!kickAction.empty());
+        r.actions.clear();
+        clickArrow(RowId::LobbyKick, 1);
+        CHECK(r.focused().value == "Guest" && r.actions.empty());
+        clickArrow(RowId::LobbyKick, 0);
+        CHECK(r.focused().value == "Visitor" && r.actions.empty());
+        clickRect(kickAction);
+        CHECK(r.actions.size() == 1 && r.actions[0].kind == MpActionKind::KickPlayer && r.actions[0].player == 2);
+        click(RowId::LobbyLeave);
+        CHECK(r.s.page() == MpPage::Menu && r.actions.back().kind == MpActionKind::Leave);
+        r.st = {};
+        click(RowId::MenuJoin);
+        CHECK(r.s.page() == MpPage::Join && r.actions.back().kind == MpActionKind::RefreshLan);
+        CHECK(hasPanel(r.last.draw, PanelStyle::OriginalWindow));
+        click(RowId::JoinAdd);
+        CHECK(r.s.editing());
+        r.press(UiKey::Back);
+        r.press(UiKey::Back);
+        CHECK(r.s.page() == MpPage::Menu);
+    }
+    HudState hs;
+    hs.results = true;
+    hs.resultsButtons = {{ResultsButtonId::BackToLobby, "Back to lobby", true},
+                         {ResultsButtonId::NextMap, "Next map", true},
+                         {ResultsButtonId::Rematch, "Rematch", true},
+                         {ResultsButtonId::Leave, "Leave", true}};
+    hs.resultsFocus = 0;
+    CHECK(hasPanel(drawHud(hs, kVp, cfg.screen), PanelStyle::PlateFocus));
+    CHECK(!hasPanel(drawHud(hs, kVp, {}), PanelStyle::PlateFocus));
+    const auto buttons = resultsButtonRects(hs.resultsButtons.size(), kVp, cfg.screen);
+    ResultsMenu results;
+    for (size_t i = 0; i < buttons.size(); ++i) {
+        CHECK(!i || buttons[i].x > buttons[i - 1].right());
+        UiInput click;
+        click.pointerValid = click.pointerMoved = click.leftClick = true;
+        click.pointerX = buttons[i].x + 12;
+        click.pointerY = buttons[i].cy();
+        CHECK(results.frame(hs.resultsButtons, click, kVp, cfg.screen) == static_cast<int>(i));
+    }
+    Rig modern;
+    modern.send({});
+    CHECK(!hasPanel(modern.last.draw, PanelStyle::OriginalWindow));
+}
+
+void testStandingsFit() {
+    for (bool original : {true, false}) {
+        ScreenConfig cfg;
+        cfg.original = original;
+        for (int teams : {0, 2, 3, 4, -2}) {
+            HudState hs;
+            hs.mode = teams ? GameMode::TeamDeathmatch : GameMode::Deathmatch;
+            hs.teamCount = std::abs(teams);
+            for (int i = 0; i < kMaxPlayers; ++i) {
+                // The last case has eleven players on the same team.
+                const int team = teams < 0 ? int(i == 0) : teams ? i % teams : -1;
+                hs.roster.push_back({i + 1, "Player" + std::to_string(i), team});
+            }
+            hs.resultsButtons = {{ResultsButtonId::Leave, "Leave", true}};
+            for (int stage = 0; stage < 3; ++stage) {
+                hs.results = stage != 0;
+                hs.scoreboard = !hs.results;
+                if (stage == 2)
+                    hs.vote = {{"Forest"}, {"Meadow"}, {"Ruins"}};
+                const DrawList draw = drawHud(hs, kVp, cfg);
+                std::vector<Rect> names;
+                float bottom = 1080;
+                for (const DrawCmd& c : draw.commands()) {
+                    if (c.kind != DrawKind::Text)
+                        continue;
+                    if (c.text == "VOTE FOR THE NEXT MAP" || c.text == "Leave" ||
+                        c.text == "Hold F4 for the scoreboard")
+                        bottom = std::min(bottom, c.rect.y);
+                    for (const auto& row : hs.roster)
+                        if (c.text == row.name) {
+                            for (Rect other : names)
+                                CHECK(c.rect.x != other.x || c.rect.y >= other.bottom());
+                            names.push_back(c.rect);
+                        }
+                }
+                CHECK(names.size() == hs.roster.size());
+                CHECK(bottom < 1080);
+                for (Rect r : names)
+                    CHECK(r.bottom() <= bottom);
+            }
+        }
+    }
+    HudState small;
+    small.scoreboard = true;
+    small.roster = {{1, "A"}, {2, "B"}};
+    ScreenConfig cfg;
+    cfg.original = true;
+    const DrawList board = drawHud(small, kVp, cfg);
+    CHECK(hasPanel(board, PanelStyle::OriginalWindow));
+    for (const auto& c : board.commands())
+        if (c.kind == DrawKind::Panel && c.panel == PanelStyle::OriginalWindow)
+            CHECK(c.rect.h < kVp.h * 0.5f && c.rect.cy() == kVp.h * 0.5f);
+}
+
 } // namespace
 
 int main() {
+    testOriginalPages();
+    testStandingsFit();
     // The Multiplayer page is OotF's player setup screen: name, colour, skins, Host / Join buttons.
     {
         Rig r;

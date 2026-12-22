@@ -21,6 +21,7 @@ struct PauseGlue {
     std::string levelTitle;
     bool child = false;    // a native child screen / box is the active screen (not one the host owns)
     bool fallBack = false; // the native page is back for this opening (watchdog / switched off)
+    bool original = false; // the PC Menu, over the native pause page
     gameui::ReaderState reader;
     std::optional<gameui::PauseAction> action;
     int wait = 0;
@@ -144,19 +145,21 @@ int pausePageScreen(int32_t page) {
 
 std::vector<gameui::AuthoredObjective> g_pauseObjectives; // the level's authored objectives, looked up at bind
 
-void pauseBegin(uint8_t* ram, uint32_t screen) {
+void pauseBegin(uint8_t* ram, uint32_t screen, bool original = false) {
     g_pause = {};
     g_pause.screen = screen;
-    const std::string path = readLevelPath(ram);
-    g_pause.levelTitle = levelTitleFromPath(path);
+    g_pause.original = original;
+    g_pause.levelTitle = drakan_lifecycle::levelNameForPath(readLevelPath(ram));
     auto& sh = drakan_pause_screen::shared();
     sh.actions.clear();
+    sh.original.store(original);
+    sh.closeOriginal.store(false);
     sh.childUp.store(false);
     sh.resuming.store(false);
     {
         std::lock_guard<std::mutex> l(sh.m);
         sh.state = {};
-        sh.state.location = drakan_tab::levelDisplayName(path);
+        sh.state.location = drakan_tab::levelDisplayName(g_pause.levelTitle);
     }
     g_pauseObjectives = levelObjectivesFor(g_pause.levelTitle, "pause");
     g_pause.drawnSeen = sh.hostDrawn.load();
@@ -164,12 +167,12 @@ void pauseBegin(uint8_t* ram, uint32_t screen) {
     sh.session.fetch_add(1);
     sh.active.store(true);
     module().setHostScreen(true);
-    pauseLog("modern pause bound to %x", screen);
+    pauseLog(original ? "Original pause overlay bound to %x" : "modern pause bound to %x", screen);
 }
 void pauseEnd(const char* why) {
     if (!g_pause.screen)
         return;
-    pauseLog("modern pause ended (%s)", why);
+    pauseLog(g_pause.original ? "Original pause overlay ended (%s)" : "modern pause ended (%s)", why);
     g_pause = {};
     auto& sh = drakan_pause_screen::shared();
     sh.active.store(false);
@@ -187,7 +190,7 @@ void pauseFallBack(const char* why) {
     sh.active.store(false);
     sh.resuming.store(false);
     sh.actions.clear();
-    module().setHostScreen(false);
+    module().closeHostScreen();
 }
 
 // 431f00(screen, widget, msg): the pause handler. Message 3 opens (binds the host screen), 6 closes.
@@ -775,6 +778,8 @@ void pauseExecute(RecompGuest& g) {
 // EE thread, every PadMgr update: binding, child screens, input mode, snapshot, executor, watchdog.
 void pauseTick(uint8_t* ram, RecompGuest& g) {
     hiddenDrawRestorePending(g); // a frame boundary: unfinished hidden draws (of any host screen) are done
+    if (g_pause.original && drakan_pause_screen::enabled() && !g_pause.action)
+        pauseEnd("modern pause chosen");
     if ((!g_pause.screen || g_pause.fallBack) && drakan_pause_screen::enabled() &&
         drakan_tab::shared().layerReady.load()) {
         // Pause menu switched to Modern while the native pause page is up (or after it fell back): bind to the open
@@ -813,7 +818,11 @@ void pauseTick(uint8_t* ram, RecompGuest& g) {
     }
     if (g_pause.fallBack)
         return;
-    if (!drakan_pause_screen::enabled() || !drakan_tab::shared().layerReady.load()) {
+    if (g_pause.original && sh.closeOriginal.exchange(false)) {
+        pauseFallBack("PC menu closed");
+        return;
+    }
+    if ((!g_pause.original && !drakan_pause_screen::enabled()) || !drakan_tab::shared().layerReady.load()) {
         pauseFallBack("pause_menu switched to native while the pause was open");
         return;
     }

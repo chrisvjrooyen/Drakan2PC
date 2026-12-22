@@ -1,4 +1,4 @@
-// Drakan: the modern title menu (gameui TitleScreen, EE side drakan_menu_screens.inl), the Switch Campaigns button
+// Drakan: the modern title menu (gameui TitleScreen, EE side drakan_menu_screens.inl), the PC shortcuts
 // over the Original title menu, and the title backdrop picture of the chosen game.
 #if defined(PS2X_HAVE_DRAKAN_SETTINGS)
 #include "drakan_settings_host_internal.h"
@@ -189,7 +189,8 @@ void dispatchTitleActions(const gameui::TitleFrameOutput& out, gameui::TitleScre
             titleNative ||
             (a.kind != gameui::TitleActionKind::QuitToDesktop && a.kind != gameui::TitleActionKind::SelectGame &&
              a.kind != gameui::TitleActionKind::ModsEnable && a.kind != gameui::TitleActionKind::ModsKeepOff &&
-             a.kind != gameui::TitleActionKind::OpenMods && a.kind != gameui::TitleActionKind::ReportIssue);
+             a.kind != gameui::TitleActionKind::OpenMods && a.kind != gameui::TitleActionKind::ReportIssue &&
+             a.kind != gameui::TitleActionKind::ReturnToOriginal);
     hostUiSound(out.sound, titleNative);
 }
 } // namespace
@@ -238,10 +239,11 @@ void titleDraw(const dsettings::SettingsOverlay::ScreenFrame& f, bool background
         const char* e = std::getenv("DRAKAN_DEBUG_TITLE_PC_PAGES");
         return e && e[0] == '0';
     }();
-    const auto titleConfig = [&tu] {
+    const auto titleConfig = [&tu, &st] {
         gameui::TitleConfig cfg; // its Theme reads the active skin
         cfg.screen.measure = tu.renderer.measure();
-        cfg.pcSettingsPages = cfg.unifiedOptions = g_pcs != nullptr && !debugNoPages;
+        cfg.screen.original = st.classicGameChoice;
+        cfg.pcSettingsPages = cfg.unifiedOptions = !cfg.screen.original && g_pcs != nullptr && !debugNoPages;
         cfg.showMultiplayer = drakan_region::supports(drakan_region::Feature::Arena) && drakan_netplay::wanted();
         cfg.showSwitchCampaigns = true; // shown only while more than one game is installed
         cfg.showCoop = drakan_region::supports(drakan_region::Feature::CampaignCoop) && drakan_netplay::wanted();
@@ -261,22 +263,16 @@ void titleDraw(const dsettings::SettingsOverlay::ScreenFrame& f, bool background
     if (show && sh.titleSession.load() != ui.session) {
         ui.session = sh.titleSession.load();
         ui.reactivated = sh.titleReactivated.load();
+        if (st.originalEntry != gameui::OriginalEntry::None)
+            tu.device = sh.barState().gamepad ? gameui::InputDevice::Gamepad : gameui::InputDevice::KeyboardMouse;
         ui.skin = &gameui::activeUiSkin();
         ui.screen = gameui::TitleScreen(titleConfig());
         ui.screen.open();
-        { // Back from a match with the session still up: the lobby page again (the next match starts from there).
-            const drakan_netplay::State ns = drakan_netplay::state();
-            // (Not while a match is loading or running: the shortcut launches, DRAKAN_NET_HOST / _CONNECT, bring the
-            // title up under a live session and the lobby page would sit over the level, holding the world.)
-            const bool matchOver =
-                ns.phase == drakan_netplay::Phase::Lobby || ns.phase == drakan_netplay::Phase::Results;
-            if (drakan_netplay::policy::resumeLobby(ns.inSession, ns.conn == drakan_netplay::Conn::Rejected,
-                                                    ns.conn == drakan_netplay::Conn::Connected, matchOver)) {
-                // A lost session returns here with its error retained. Reopen the lobby so its rejection path
-                // shows the reason and issues Leave, completing network/launch/co-op cleanup before another join.
-                ui.screen.resumeMultiplayer(mpState(false));
-                std::fprintf(stderr, "[menu-screens] title: resumed the multiplayer lobby\n");
-            }
+        // Wait until a match has ended. A lost connection also reopens the lobby, whose rejection path shows
+        // the reason and issues Leave, completing cleanup before another join.
+        if (drakan_netplay::resumeLobbyAtTitle()) {
+            ui.screen.resumeMultiplayer(mpState(false));
+            std::fprintf(stderr, "[menu-screens] title: resumed the multiplayer lobby\n");
         }
         tu.gate.reset();
         ui.fade = std::max(ui.fade, 0.5f);
@@ -309,8 +305,8 @@ void titleDraw(const dsettings::SettingsOverlay::ScreenFrame& f, bool background
     }
     tu.renderer.setGamepadPrompts(tu.device == gameui::InputDevice::Gamepad);
     if (visible && ui.screen.isOpen()) {
-        if (!background && !st.classicGameChoice && !ui.screen.gameChoicePending() &&
-            ui.screen.page() == gameui::TitlePage::Main && pollTitleUpdate(st))
+        if (!background && (!st.classicGameChoice || st.originalEntry == gameui::OriginalEntry::PcMenu) &&
+            !ui.screen.gameChoicePending() && ui.screen.page() == gameui::TitlePage::Main && pollTitleUpdate(st))
             return; // the game closes for the update: nothing more to draw
         setGamePictures(st, f.w, f.h);
         st.multiplayer = mpState(ui.screen.page() == gameui::TitlePage::Multiplayer &&
@@ -321,8 +317,10 @@ void titleDraw(const dsettings::SettingsOverlay::ScreenFrame& f, bool background
             st.newMods = mc.names;
             st.newModCampaigns = mc.campaigns;
         }
-        st.gameChoiceNote =
-            dsettings::gameChoiceNoteText(dsettings::gameChoiceNote(harnessMods(), harnessMods().gameChoice()), true);
+        const auto choice = dsettings::gameChoiceNote(harnessMods(), harnessMods().gameChoice());
+        // Switch Campaigns is available here even with a pinned starting game.
+        if (!st.classicGameChoice || choice.reason != dsettings::GameChoiceReason::Pinned || st.games.size() < 2)
+            st.gameChoiceNote = dsettings::gameChoiceNoteText(choice, true);
         st.modsNote = dsettings::unreadablePacksText(harnessMods(), true);
         st.missingModsNote = dsettings::missingPacksText(harnessMods(), true);
         setConnectionNote(st, ui.screen.page() == gameui::TitlePage::Multiplayer, now);
@@ -357,69 +355,22 @@ void titleDraw(const dsettings::SettingsOverlay::ScreenFrame& f, bool background
         dsettings::drawMenuCursor(in.pointerX, in.pointerY, std::clamp(f.h / 1080.0f, 0.62f, 3.0f));
 }
 
-// The Original title menu is the game's own page: with several games installed the host draws a Switch Campaigns button
-// over it (mouse click, G or the pad's Back button). It only sets a request; the EE glue (drakan_menu_screens.inl
-// titleTick) brings the plain game list back, the same path as at start-up. It takes no input from the game.
-bool switchButtonShown() {
-    return drakan_menu_screens::shared().switchShown.load();
+// The native title receives normal game input. Its PC shortcuts use the same coordinates on the EE and overlay.
+bool originalBarShown() {
+    return drakan_menu_screens::shared().originalBarShown.load();
 }
-void switchButtonDraw(const dsettings::SettingsOverlay::ScreenFrame& f) {
-    if (g_overlayView.titleBackdropRevision != gsr::titleBackdropRevision())
+void originalBarDraw(const dsettings::SettingsOverlay::ScreenFrame& f) {
+    const gameui::OriginalBar bar = drakan_menu_screens::shared().barState();
+    // The pause screen is drawn over gameplay, which has no latched title image.
+    if (!bar.pause && g_overlayView.titleBackdropRevision != gsr::titleBackdropRevision())
         return;
-    auto& sh = drakan_menu_screens::shared();
     TabUi& tu = g_tabUi;
     tu.renderer.setFonts(*f.fonts);
     tu.renderer.setSkin(f.skin);
-    const gameui::Viewport vp{0, 0, f.w, f.h};
-    const gameui::Rect r = gameui::TitleScreen::switchButtonRect(vp);
-    // ImGui is not fed the mouse while the native title owns the input (OverlayEvents: only a screen that wants input
-    // is), so the pointer is read from the OS (client area scaled to the back buffer) and the click is the physical
-    // left button's press edge.
-    ImVec2 mp = ImGui::GetIO().MousePos;
-    bool pointerOk = ImGui::IsMousePosValid(&mp);
-#ifdef _WIN32
-    if (HWND hw = static_cast<HWND>(drakan_win::surface().window)) {
-        POINT pt{};
-        RECT rc{};
-        if (GetCursorPos(&pt) && ScreenToClient(hw, &pt) && GetClientRect(hw, &rc) && rc.right > 0 && rc.bottom > 0) {
-            mp = ImVec2(static_cast<float>(pt.x) * f.w / static_cast<float>(rc.right),
-                        static_cast<float>(pt.y) * f.h / static_cast<float>(rc.bottom));
-            pointerOk = true;
-        }
-    }
-#endif
-    const bool hover = pointerOk && r.contains(mp.x, mp.y);
-    static bool lHeld = false;
-    const bool lDown = drakan_win::focused() && drakan_win::keyDown(drakan_win::vk::LeftButton);
-    const bool click = lDown && !lHeld;
-    lHeld = lDown;
-    static bool gHeld = false;
-    const bool gDown = drakan_win::focused() && drakan_win::keyDown('G');
-    const bool key = gDown && !gHeld;
-    gHeld = gDown;
-    const bool pad = ImGui::IsKeyPressed(ImGuiKey_GamepadBack, false);
-    if ((hover && click) || key || pad) {
-        sh.switchRequest.store(true);
-        std::fprintf(stderr, "[menu-screens] Switch Campaigns pressed (%s) at (%.0f, %.0f) of %.0fx%.0f\n",
-                     hover && click ? "click"
-                     : key          ? "G"
-                                    : "pad",
-                     mp.x, mp.y, f.w, f.h);
-    }
-    { // Test aid: DRAKAN_DEBUG_SWITCH_CLICK=<seconds> presses the button once when the log clock passes it.
-        static const double at = [] {
-            const char* e = std::getenv("DRAKAN_DEBUG_SWITCH_CLICK");
-            return e ? std::atof(e) : -1.0;
-        }();
-        static bool done = false;
-        if (at >= 0 && !done && drakan_menu_screens::clockSeconds() >= at) {
-            done = true;
-            sh.switchRequest.store(true);
-        }
-    }
+    tu.renderer.setGamepadPrompts(bar.gamepad);
     gameui::ScreenConfig cfg;
     cfg.measure = tu.renderer.measure();
-    drawHostList(f, gameui::TitleScreen::drawSwitchButton(vp, hover, cfg), ImGui::GetTime(), 1.0f, {});
+    drawHostList(f, bar.draw({0, 0, f.w, f.h}, cfg), ImGui::GetTime(), 1.0f, {});
 }
 
 namespace {

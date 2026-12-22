@@ -9,6 +9,7 @@ float themeSize(const Theme& th, FontRole f) {
     switch (f) {
         case FontRole::Title:
             return th.sizeTitle;
+        case FontRole::Game:
         case FontRole::Heading:
             return th.sizeHeading;
         case FontRole::Numeric:
@@ -142,10 +143,17 @@ void drawLabel(DrawList& d, const Theme& th, const LayoutFrame& lf, const Rect& 
 }
 
 void Paint::label(DrawList& d, const Rect& design, std::string_view s, Color c, TextAlign a, float size) const {
+    if (cfg_.original)
+        return fittedText(d, design, std::string(s), FontRole::Body, c, a, std::max(size, 21.0f));
     drawLabel(d, cfg_.theme, lf_, design, s, c, a, size);
 }
 
 void Paint::focus(DrawList& d, const Rect& r) const {
+    if (cfg_.original) {
+        d.rect(r, rgba(244, 157, 37, 34));
+        d.outline(r, rgba(255, 202, 73), std::max(1.0f, px(2)));
+        return;
+    }
     drawFocus(d, cfg_.theme, lf_, r);
 }
 
@@ -189,8 +197,26 @@ void Paint::rule(DrawList& d, float x, float y, float w) const {
     d.line({r.x, r.y}, {r.right(), r.y}, withAlpha(cfg_.theme.brassDim, 220), lf_.px(1.25f));
 }
 
+Rect Paint::plate(DrawList& d, const Rect& design, bool hot, bool enabled) const {
+    const Color tint = !enabled ? rgba(103, 93, 80, 215) : hot ? rgba(255, 238, 200) : rgba(194, 172, 140);
+    d.panel(map(design), hot && enabled ? PanelStyle::PlateFocus : PanelStyle::Plate, tint);
+    // The end caps are 30 pixels wide on the 31-pixel high source bar.
+    const float cap = std::min(design.h, design.w * 0.34f);
+    return {design.x + cap, design.y, design.w - 2 * cap, design.h};
+}
+
+void Paint::plateButton(DrawList& d, const Rect& design, const std::string& label, bool hot, bool enabled,
+                        float size) const {
+    const Rect slot = plate(d, design, hot, enabled);
+    const Color ink = !enabled ? rgba(161, 145, 119) : hot ? rgba(255, 239, 176) : rgba(246, 207, 119);
+    fittedText(d, slot, label, FontRole::Game, ink, TextAlign::Center, size > 0 ? size : design.h * 0.5f);
+}
+
 void Paint::button(DrawList& d, const Rect& design, const std::string& label, bool focused, bool hovered, bool enabled,
                    TextAlign align, const std::string& detail) const {
+    // Pointer motion moves focus. A resting cursor must not light a second row during keyboard or pad navigation.
+    if (cfg_.original && detail.empty())
+        return plateButton(d, design, label, focused, enabled);
     const Theme& th = cfg_.theme;
     const Rect rp = map(design);
     d.panel(rp, PanelStyle::Card, !enabled ? withAlpha(th.panel, 120) : (hovered ? th.panelRaised : th.panel));
@@ -218,9 +244,10 @@ void Paint::button(DrawList& d, const Rect& design, const std::string& label, bo
 void Paint::confirmCard(DrawList& d, const Rect& c, const std::string& title, const std::string& body) const {
     const Theme& th = cfg_.theme;
     d.rect({lf_.view.x, lf_.view.y, lf_.view.w, lf_.view.h}, withAlpha(th.backdropEdge, 120));
-    d.panel(map(c), PanelStyle::Main, th.panelRaised);
+    d.panel(map(c), cfg_.original ? PanelStyle::OriginalWindow : PanelStyle::Main, th.panelRaised);
     constexpr float pad = 44;
-    fittedText(d, {c.x + pad, c.y + 28, c.w - 2 * pad, 52}, title, FontRole::Title, th.heading);
+    fittedText(d, {c.x + pad, c.y + 28, c.w - 2 * pad, 52}, title, cfg_.original ? FontRole::Game : FontRole::Title,
+               th.heading);
     rule(d, c.x + pad, c.y + 92, c.w - 2 * pad);
     const std::vector<std::string> lines = wrap(body, c.w - 2 * pad, FontRole::Body);
     float y = c.y + 104;

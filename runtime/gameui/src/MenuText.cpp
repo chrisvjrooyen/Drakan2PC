@@ -18,6 +18,7 @@ const Entry kEntries[] = {
     {"Options", {"Optionen", "Options", "Opzioni", "Opciones"}},
     {"Credits", {"Mitwirkende", "Crédits", "Riconoscimenti", "Créditos"}},
     {"PC Settings", {"PC-Einstellungen", "Paramètres PC", "Impostazioni PC", "Ajustes de PC"}},
+    {"PC Menu", {"PC-Menü", "Menu PC", "Menu PC", "Menú de PC"}},
     {"Quit", {"Beenden", "Quitter", "Esci", "Salir"}},
     {"Report an Issue", {"Problem melden", "Signaler un problème", "Segnala un problema", "Informar de un problema"}},
     {"Save a log and open the bug report form.",
@@ -30,6 +31,9 @@ const Entry kEntries[] = {
     {"Cancel", {"Abbrechen", "Annuler", "Annulla", "Cancelar"}},
     {"Solo", {"Einzelspieler", "Solo", "Giocatore singolo", "En solitario"}},
     {"Co-op", {"Koop", "Coopération", "Cooperativa", "Cooperativo"}},
+    {"Fight through the campaign together.",
+     {"Spielt die Kampagne zusammen.", "Jouez la campagne ensemble.", "Giocate insieme la campagna.",
+      "Jugad juntos la campaña."}},
     {"Main Menu", {"Hauptmenü", "Menu principal", "Menu principale", "Menú principal"}},
     {"Your newest save",
      {"Dein neuester Spielstand", "Votre dernière sauvegarde", "Il tuo ultimo salvataggio",
@@ -742,6 +746,7 @@ const Entry kEntries[] = {
     {"Clear", {"Löschen", "Effacer", "Cancella", "Borrar"}},
     {"Replace", {"Ersetzen", "Remplacer", "Sostituisci", "Reemplazar"}},
     {"Use for Both", {"Für beide nutzen", "Utiliser pour les deux", "Usa per entrambi", "Usar para ambos"}},
+#include "MenuTextMultiplayer.inc"
 };
 struct RussianEntry {
     const char* english;

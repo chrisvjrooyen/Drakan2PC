@@ -190,6 +190,7 @@ void InputModule::queueHostScreenEvents(const FrameInput& f) {
         e.y = f.cursorY;
         e.clientW = f.clientW;
         e.clientH = f.clientH;
+        e.cursorMoved = f.cursorX != frame_.cursorX || f.cursorY != frame_.cursorY;
         hostEv_.push_back(e);
     }
     for (int k = 0; k < 256; ++k) {
@@ -396,8 +397,10 @@ void InputModule::beginFrame(const FrameInput& injected) {
         menuCtx_.load(); // a game menu / inventory / map / the overlay is really up (the cursor is needed); cut scenes
                          // and loading are "menu layer" but keep the mouse captured
     aimPitchSaved_ = false; // a before/after pair must belong to one input snapshot
-    frame_ = injected;
     const bool hostScreen = hostScreen_.load();
+    if (scripted_ && hostScreen)
+        queueHostScreenEvents(injected); // compare against the previous frame, including the last native menu frame
+    frame_ = injected;
     if (hostScreen)
         hostHeldButtons_ = {injected.keyDown, injected.gamepad.buttons, injected.mouseDown};
     consumedHostButtons_.keys &= ~injected.keyPressed;
@@ -419,8 +422,6 @@ void InputModule::beginFrame(const FrameInput& injected) {
             if (b.act == Binding::Save && b.value == kQuickLoad && sourceLevel(b, edge, true))
                 titleQuickLoad_ = true;
     }
-    if (scripted_ && hostScreen)
-        queueHostScreenEvents(injected);
     const bool suspended = hostOwned();
     hostFrame_ = muted_.load() && !suspended_.load() && !hostScreen && frame_.focused ? frame_ : FrameInput{};
     if (!frame_.focused || suspended) {
