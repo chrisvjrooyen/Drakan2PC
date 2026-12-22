@@ -136,6 +136,8 @@ before and after (2 or 3 pairs per row). No other game and no compiler was runni
 | quality | render | 1024x1024 | 173 (170 to 175) | 0 | 1.58 ms |
 | quality | half | 768x768 | 172 (164 to 178) | 0 | 1.32 ms |
 
+- **Do not read DLSS against no DLSS from these tables.** Those blocks ran almost a minute apart and their ranges overlap
+  (149 and 132 fps at 4K without NR). Only the rows within one DLSS mode were alternated.
 - At 4K the graphics card is the limit, so the whole cost of the model reaches the frame rate. At 1080p the processor is
   the limit and part of the cost disappears in time the card had to spare, all of it with DLSS Quality.
 - Switching NR in the PC settings while the game runs gives the same numbers: 151 fps off, 77 to 79 on at output size,
