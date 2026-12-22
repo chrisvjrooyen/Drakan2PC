@@ -116,9 +116,6 @@ public:
     bool modelMotion(std::span<const ModelMotionVertex>, std::span<const ModelMotionTexture>);
     // Where modelMotion projects its vertices (default: on the GPU). Both give the same motion (test_nr_guides).
     void projectModelsOnGpu(bool on);
-    // Whether modelMotion also covers the pixels along a model's edges that its triangles touch without covering their
-    // centres (default: on). Returns whether it will: the device may lack conservative rasterisation.
-    bool modelMotionRims(bool on);
     // Lifetime allocation count for diagnosing motion-guide resource churn.
     uint64_t modelAlphaAllocations() const;
     // Borrowed handles, invalid after resize/destruction. Failed prepare clears

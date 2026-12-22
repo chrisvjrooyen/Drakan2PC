@@ -37,7 +37,7 @@ struct Fixture {
     Frame frame{};
     explicit Fixture(D3D_DRIVER_TYPE driver) {
         D3D_FEATURE_LEVEL got{};
-        // As the renderer asks for them; conservative rasterisation needs 11.1.
+        // As the renderer asks for them.
         D3D_FEATURE_LEVEL wanted[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
         HRESULT hr = D3D11CreateDevice(nullptr, driver, nullptr, D3D11_CREATE_DEVICE_DEBUG, wanted, 2,
                                        D3D11_SDK_VERSION, &device, &got, &context);
@@ -259,48 +259,6 @@ void run(const Shaders& shaders, D3D_DRIVER_TYPE driver, bool modelsOnGpu) {
             mesh[i].current[2] = .5f;
             std::copy(mesh[i].current, mesh[i].current + 3, mesh[i].previous);
             mesh[i].previous[0] += 2.f / 7;
-        }
-        {
-            // A triangle whose left edge runs just right of the centres of column 2: the game drew that column (its
-            // depth is the model's), a plain draw misses it. Where something else is visible the edge adds nothing.
-            const float edge = -1 + 2 * 2.55f / 7; // clip x of 2.55 guide pixels
-            std::vector<ModelMotionVertex> rim = mesh;
-            for (auto& v : rim) {
-                if (v.current[0] < 0)
-                    v.current[0] = edge;
-                v.previous[0] = v.current[0] + 2.f / 7;
-            }
-            const auto column = [&](int x) {
-                const auto bytes = f.read(g.textures().motion.texture, 4);
-                uint16_t v[2];
-                std::memcpy(v, bytes.data() + (2 * 7 + x) * 4, 4);
-                return half(v[0]);
-            };
-            const auto draw = [&](bool rims) {
-                const bool will = g.modelMotionRims(rims);
-                ++f.frame.frameIndex;
-                require(g.prepare(f.frame), g.status());
-                require(g.modelMotion(rim, {}), g.status());
-                return will;
-            };
-            draw(false);
-            require(column(1) == 0 && column(2) == 0, "a pixel centre outside the triangle has no motion");
-            expectNear(column(3), 1, .003f, "motion inside the triangle");
-            if (draw(true)) {
-                require(column(1) == 0, "no motion beyond the touched pixels");
-                expectNear(column(2), 1, .003f, "motion of the touched edge pixel");
-                expectNear(column(3), 1, .003f, "motion inside the triangle with edges");
-                std::vector<float> z(13 * 10, .5f);
-                for (int y = 0; y < 10; ++y)
-                    z[y * 13 + 4 + 2] = .25f; // guide column 2 shows something farther away
-                f.depthValues(z);
-                draw(true);
-                require(column(2) == 0, "an edge pixel of another surface keeps the camera motion");
-                expectNear(column(3), 1, .003f, "motion next to it");
-                f.depthValues(std::vector<float>(13 * 10, .5f));
-                std::cout << "PASS model motion covers the edge pixels the game drew and no others\n";
-            } else
-                std::cout << "SKIP model motion edges: no conservative rasterisation on this device\n";
         }
         ++f.frame.frameIndex;
         require(g.prepare(f.frame), g.status());

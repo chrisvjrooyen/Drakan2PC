@@ -196,8 +196,6 @@ RuntimeFlags parse() {
         f.modelMotionWorker = v[0] != '0';
     if (const char* v = env("GSR_MODEL_MOTION_GPU"))
         f.modelMotionGpu = v[0] != '0';
-    if (const char* v = env("GSR_MODEL_MOTION_RIMS"))
-        f.modelMotionRims = v[0] != '0';
     if (const char* v = env("GSR_MOTION_TRACK_FUSED"))
         f.motionTrackFused = v[0] != '0';
     if (const char* v = env("GSR_TERRAIN_STRENGTH"))
