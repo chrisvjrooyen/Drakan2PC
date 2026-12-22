@@ -40,6 +40,10 @@ int main() {
     b.networkRatio = 0.5f;
     assert(needsNewFeature(a, b));
 
+    // Half size: covers odd sizes, stays usable for very small pictures and never exceeds the picture.
+    assert((halfSize({2560, 2560}) == Size{1280, 1280}) && (halfSize({1707, 961}) == Size{854, 481}));
+    assert((halfSize({300, 200}) == Size{256, 200}));
+
     // Only the tested line of runtimes.
     assert(versionAccepted({310, 9, 16, 0}) && versionAccepted({310, 9, 17, 1}));
     assert(!versionAccepted({310, 9, 15, 0}) && !versionAccepted({310, 8, 0, 0}) && !versionAccepted({310, 10, 1, 0}));

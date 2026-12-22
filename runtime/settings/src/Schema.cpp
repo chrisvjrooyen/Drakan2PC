@@ -567,11 +567,12 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
     if (caps.dlssNeural)
         b.choice(
              "video.dlss_neural_resolution", "Neural rendering resolution",
-             "Where DLSS 5 runs when DLSS SR renders the world at a reduced size. Output: on the upscaled image (best "
-             "detail, most expensive). Render: on the reduced image before Super Resolution, which then upscales it "
-             "(much cheaper). Same result with DLAA or SR off.",
-             {{"output", "Output resolution"}, {"render", "Render resolution"}}, false,
-             (caps.dlssNeural || v.dlssNeural) && v.dlssNeural)
+             "The picture DLSS 5 works on. Output: the finished 3D picture (most detail, highest cost). Render: the "
+             "smaller picture before DLSS SR enlarges it (same as Output without a reduced SR mode). Half: at half "
+             "size, "
+             "and only its changes are added to the full picture (lowest cost).",
+             {{"output", "Output resolution"}, {"render", "Render resolution"}, {"half", "Half resolution"}}, false,
+             v.dlssNeural)
             .needs = "Needs DLSS 5 neural rendering.";
     if (caps.dlssNeural) {
         b.choice("video.dlss_neural_style", "Neural rendering style",

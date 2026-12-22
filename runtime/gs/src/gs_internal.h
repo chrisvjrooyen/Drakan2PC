@@ -195,8 +195,8 @@ struct LiveSettings {
     uint32_t upMode = 0, upPreset = 0; // temporal upscaler (DLSS): mode 0 off .. 4 performance, preset 0 auto / 10..13
     float upSharp = 0.0f;
     bool neural = false;
-    bool neuralRender = false; // F_NEURAL_RES: NR on the reduced raster before SR
-    uint32_t neuralStyle = 1;  // F_NEURAL_LOOK
+    NeuralResolution neuralResolution = NeuralResolution::Output; // F_NEURAL_RES
+    uint32_t neuralStyle = 1;                                     // F_NEURAL_LOOK
     float neuralStrength = 1.0f;
     bool modernWater = false, rayReflections = false, rayShadows = false, rayGlobalIllumination = false;
     AmbientOcclusion ambientOcclusion = AmbientOcclusion::Off;

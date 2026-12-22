@@ -38,6 +38,7 @@
 #include "nr_guides.h"
 #include "sr_combined.h"
 #include "dlssnr_capture.h"
+#include "dlssnr_half.h"
 #include "dlssnr_ngx.h"
 #include "upscale_render_size.h"
 #include "d3d11_gpu_passes.h"
@@ -503,7 +504,7 @@ struct D3D11Backend::Impl {
     dlssnr::FailureGate neuralFailures;
     dlssnr::Capture neuralCapture; // GSR_NR_CAPTURE
     bool neuralEnabled = false;
-    bool neuralAtRender = false; // NR on the reduced raster before SR (cfg.neuralAtRenderResolution / live setting)
+    NeuralResolution neuralResolution = NeuralResolution::Output; // cfg.neuralResolution / live setting
     std::string neuralStatusText = "DLSS 5 neural rendering off";
     TemporalPresentation neuralPresentation;
     bool modernWater = runtimeFlags().modernWater;
@@ -912,14 +913,16 @@ struct D3D11Backend::Impl {
     void setNeural(bool on);
     void retireNeural(const std::string& failure);
     void setNeuralLook(uint32_t style, float strength);
+    std::unique_ptr<dlssnr::HalfPass> neuralHalf; // NeuralResolution::Half
     struct NeuralPlan {
-        bool on = false, atRender = false;
+        bool on = false;
+        NeuralResolution at = NeuralResolution::Output;
     };
     NeuralPlan neuralPlan();
     // One neural evaluation of `color` into `output` (may be the same texture) with this world's guides. False: the
     // picture is unchanged.
-    bool evaluateNeural(ID3D11Texture2D* color, ID3D11Texture2D* output, const nr::guides::Textures& guides,
-                        bool reset);
+    bool evaluateNeural(ID3D11Texture2D* color, ID3D11Texture2D* output, const nr::guides::Textures& guides, bool reset,
+                        bool half);
     void makeSwapRtv();
     void resize(uint32_t w, uint32_t h);
 

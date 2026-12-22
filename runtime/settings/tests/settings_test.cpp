@@ -265,11 +265,13 @@ static void testLoad() {
     CHECK(f.video.dlssNeuralResolution == "output"); // default
     f = loadAll("[video]\ndlss_neural_resolution = Render\n", "");
     CHECK(f.video.dlssNeuralResolution == "render");
-    f = loadAll("[video]\ndlss_neural_resolution = half\n", "");
+    f = loadAll("[video]\ndlss_neural_resolution = quarter\n", "");
     CHECK(f.video.dlssNeuralResolution == "output"); // unknown value -> default
     CHECK(f.video.dlssNeuralStyle == "natural" && f.video.dlssNeuralStrength == 1.0f);
     f = loadAll("[video]\ndlss_neural_style = Cinematic\ndlss_neural_strength = 0.5\n", "");
     CHECK(f.video.dlssNeuralStyle == "cinematic" && f.video.dlssNeuralStrength == 0.5f);
+    f = loadAll("[video]\ndlss_neural_resolution = Half\n", "");
+    CHECK(f.video.dlssNeuralResolution == "half");
     f = loadAll("[video]\ndlss_neural_style = 7\n", "");
     CHECK(f.video.dlssNeuralStyle == "natural");
 }

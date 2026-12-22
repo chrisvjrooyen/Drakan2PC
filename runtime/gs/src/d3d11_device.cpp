@@ -308,7 +308,7 @@ bool D3D11Backend::Impl::init() {
         if (m)
             setUpscale(m, pr, sh);
     }
-    neuralAtRender = cfg.neuralAtRenderResolution;
+    neuralResolution = cfg.neuralResolution;
     if (cfg.neuralRendering)
         setNeural(true);
     warmMainPipelines();
@@ -610,6 +610,7 @@ void D3D11Backend::Impl::setNeural(bool on) {
     neuralReset = true;
     neuralHistoryValid = false;
     neuralFailures = {};
+    neuralHalf.reset();
     neuralSession.reset(); // also gives the video memory back
     neuralStatusText = "DLSS 5 neural rendering off";
     const bool was = neuralEnabled;
@@ -656,6 +657,7 @@ void D3D11Backend::Impl::retireNeural(const std::string& failure) {
     neuralReset = true;
     neuralHistoryValid = false;
     neuralPresentation.reset();
+    neuralHalf.reset();
     neuralSession.reset();
     neuralStatusText = "DLSS 5 disabled after failure: " + failure;
     std::fprintf(stderr, "[dlss-nr] %s\n", neuralStatusText.c_str());
@@ -875,10 +877,11 @@ void D3D11Backend::Impl::applyLive(const LiveSettings& ls) {
         setNeural(ls.neural);
     if (ls.mask & L::F_NEURAL_LOOK)
         setNeuralLook(ls.neuralStyle, ls.neuralStrength); // the next evaluation uses it, the history stays
-    if ((ls.mask & L::F_NEURAL_RES) && ls.neuralRender != neuralAtRender) {
+    if ((ls.mask & L::F_NEURAL_RES) && ls.neuralResolution != neuralResolution) {
         // NR and SR now see different images: neither history carries over.
         discardTemporalWorlds();
-        neuralAtRender = ls.neuralRender;
+        neuralResolution = ls.neuralResolution;
+        neuralHalf.reset();
         neuralReset = true;
         neuralHistoryValid = false;
         motionHistory.reset();

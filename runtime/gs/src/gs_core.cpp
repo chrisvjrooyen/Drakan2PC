@@ -2687,10 +2687,10 @@ void Renderer::setNeuralRendering(bool on) {
         p.neural = on;
     });
 }
-void Renderer::setNeuralResolution(bool renderResolution) {
+void Renderer::setNeuralResolution(NeuralResolution resolution) {
     m_impl->queue([&](LiveSettings& p) {
         p.mask |= LiveSettings::F_NEURAL_RES;
-        p.neuralRender = renderResolution;
+        p.neuralResolution = resolution;
     });
 }
 void Renderer::setNeuralLook(uint32_t style, float strength) {

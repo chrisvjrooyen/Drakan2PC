@@ -112,8 +112,8 @@ struct VideoSettings {
     // far_scenery: with view_distance above 1, also draw the layers the level lists from nearby places (no edge)
     bool farScenery = true;
     bool dlssNeural = false; // dlss_neural: DLSS 5 neural rendering, independent of Super Resolution
-    std::string dlssNeuralResolution = "output"; // dlss_neural_resolution: output | render (NR on the SR output, or
-                                                 // on the reduced raster before SR; only differs with a reduced mode)
+    std::string dlssNeuralResolution = "output"; // dlss_neural_resolution: output | render | half (the finished 3D
+                                                 // picture, the reduced one before SR, half size + only its change)
     float dlssNeuralStrength = 1.0f;             // dlss_neural_strength: 0.1 .. 1, how much of its picture is shown
     std::string dlssNeuralStyle = "natural";     // dlss_neural_style: natural | standard | cinematic
     bool operator==(const VideoSettings&) const = default;

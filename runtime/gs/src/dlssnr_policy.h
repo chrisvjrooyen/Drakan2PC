@@ -45,6 +45,17 @@ constexpr bool needsNewFeature(const Tuning& a, const Tuning& b) {
     return a.preset != b.preset || a.networkRatio != b.networkRatio;
 }
 
+struct Size {
+    uint32_t width = 0, height = 0;
+    bool operator==(const Size&) const = default;
+};
+// The model's picture at half size: every full pixel is covered, and it never gets smaller than the model was tried
+// with.
+constexpr Size halfSize(Size full) {
+    return {std::max((full.width + 1) / 2, std::min(full.width, 256u)),
+            std::max((full.height + 1) / 2, std::min(full.height, 256u))};
+}
+
 struct Version {
     uint32_t major = 0, minor = 0, build = 0, revision = 0;
     bool operator==(const Version&) const = default;

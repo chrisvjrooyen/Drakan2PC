@@ -619,11 +619,11 @@ const std::vector<Field>& fields() {
         {"video", "dlss_neural_resolution", false, GETS(video.dlssNeuralResolution),
          [](Settings& s, const std::string& v) {
              std::string u = lower(trim(v));
-             if (u == "output" || u == "render")
+             if (u == "output" || u == "render" || u == "half")
                  s.video.dlssNeuralResolution = u;
          },
-         "where DLSS 5 neural rendering runs with a reduced-resolution DLSS SR mode: output (on the upscaled image) | "
-         "render (on the reduced image before SR; about half the NR cost)"},
+         "the picture DLSS 5 neural rendering works on: output (the finished 3D picture) | render (with a reduced DLSS "
+         "SR mode, the reduced picture before SR) | half (half the width and height; only its change is added; fastest)"},
         {"video", "dlss_neural_strength", false, GETF(video.dlssNeuralStrength, "%.2f"),
          SETF(video.dlssNeuralStrength),
          "how much of the DLSS 5 picture is shown over the game's own, 0.1 .. 1; costs the same at any value"},

@@ -43,9 +43,8 @@ bool available(std::string* why = nullptr);
 // "DLSS SR Quality 1024x1024 -> 1536x1536, preset K" or the reason it is off / unavailable.
 std::string status();
 void setNeural(bool on);
-// [video] dlss_neural_resolution: "output" (default; NR on the SR output) | "render" (NR on the reduced raster
-// before SR). Anything else reads as output. Live.
-bool neuralResolutionIsRender(const std::string& value);
+// [video] dlss_neural_resolution: "output" (default; NR on the finished 3D picture) | "render" (on the reduced
+// raster before SR) | "half" (at half size, only the change is added). Anything else reads as output. Live.
 void setNeuralResolution(const std::string& value);
 // [video] dlss_neural_style: natural | standard | cinematic; dlss_neural_strength: 0.1 .. 1. Live.
 uint32_t neuralStyleFromText(const std::string& value);

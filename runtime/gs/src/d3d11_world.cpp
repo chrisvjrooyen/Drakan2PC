@@ -748,7 +748,8 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
     // meaningful with a reduced-resolution SR mode; without SR the raster already is output-sized. NR keeps the
     // raster's sample positions (measured: its output follows the input jitter, docs/journal/2026-10-23/
     // nr-resolution.md), so SR still sees jittered samples. An evaluation that fails leaves the plain picture.
-    const bool neuralBeforeSr = wantNR && wantSR && neural.atRender;
+    const bool neuralBeforeSr = wantNR && wantSR && neural.at == NeuralResolution::Render;
+    const bool neuralAtHalf = neural.at == NeuralResolution::Half;
     bool neuralDone = false;
     bool haveSROutput = false;
     sr_combined::Outputs srOutput;
@@ -756,7 +757,8 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
         neuralStatusText = neuralGuides->status();
     // The ray-scene result is already in textures.color, leaving textures.output available for NR.
     if (success && wantNR && (neuralBeforeSr || !wantSR))
-        neuralDone = evaluateNeural(textures.color.texture, textures.output.texture, textures, constants.reset);
+        neuralDone =
+            evaluateNeural(textures.color.texture, textures.output.texture, textures, constants.reset, neuralAtHalf);
     if (success && wantSR) {
         CpuProfile::Scope stage(cpuProfile, CpuProfile::SuperResolution);
         sr_combined::Inputs in;
@@ -794,7 +796,7 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
         // On the upscaler's picture, in place: everything after this (sharpening, write-back, the presenter's
         // unscaled view) reads that texture. The guides stay render-sized.
         const auto picture = upscaleWindowOutput() ? srOutput.upscaled : srOutput.color;
-        neuralDone = evaluateNeural(picture.texture, picture.texture, textures, constants.reset);
+        neuralDone = evaluateNeural(picture.texture, picture.texture, textures, constants.reset, neuralAtHalf);
     }
     {
         gpuPasses.mark(gpupass::Pass::Compose);
@@ -834,7 +836,10 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
         std::fprintf(stderr, "[dlss-nr] f%llu present=%llu scene=%llu evaluate=%d reset=%d guides=%ux%u (%s): %s\n",
                      (unsigned long long)frame, (unsigned long long)presentCount,
                      (unsigned long long)rt.neuralCamera.serial, (int)neuralDone, (int)constants.reset,
-                     textures.size.width, textures.size.height, neuralBeforeSr ? "render" : "output",
+                     textures.size.width, textures.size.height,
+                     neuralBeforeSr ? "render"
+                     : neuralAtHalf ? "half"
+                                    : "output",
                      neuralStatusText.c_str());
     neuralHistoryValid = success && neuralDone;
     neuralReset = !success;
@@ -1050,9 +1055,10 @@ void D3D11Backend::Impl::keepCompareImage(RT& rt, const RaySceneRun& run, bool n
 }
 
 // What neural rendering does with the next world. GSR_NR_CYCLE=<seconds>:<state>,<state>,... with the states off,
-// output and render walks through them inside one run (measurements and picture comparisons); the runtime stays loaded.
+// output, render and half walks through them inside one run (measurements and picture comparisons); the runtime stays
+// loaded.
 D3D11Backend::Impl::NeuralPlan D3D11Backend::Impl::neuralPlan() {
-    NeuralPlan plan{neuralEnabled && neuralSession != nullptr, neuralAtRender};
+    NeuralPlan plan{neuralEnabled && neuralSession != nullptr, neuralResolution};
     static const std::string cycle = [] {
         const char* e = std::getenv("GSR_NR_CYCLE");
         return std::string(e ? e : "");
@@ -1081,25 +1087,30 @@ D3D11Backend::Impl::NeuralPlan D3D11Backend::Impl::neuralPlan() {
                      state.c_str());
     }
     plan.on = state != "off";
-    plan.atRender = state == "render";
+    plan.at = state == "render" ? NeuralResolution::Render
+              : state == "half" ? NeuralResolution::Half
+                                : NeuralResolution::Output;
     return plan;
 }
 
 bool D3D11Backend::Impl::evaluateNeural(ID3D11Texture2D* color, ID3D11Texture2D* output,
-                                        const nr::guides::Textures& guides, bool reset) {
+                                        const nr::guides::Textures& guides, bool reset, bool half) {
     CpuProfile::Scope stage(cpuProfile, CpuProfile::NeuralEvaluation);
     if (!color || !output)
         return false;
     ctx->OMSetRenderTargets(0, nullptr, nullptr); // the picture may still be bound
-    dlssnr::Frame f;
-    f.color = color;
-    f.depth = guides.depth.texture;
-    f.motion = guides.motion.texture;
-    f.output = output;
-    f.reset = reset || neuralReset || !neuralHistoryValid;
     dumpTemporalStage("neural-in", color);
     neuralCapture.before(ctx.Get(), color);
-    const bool evaluated = neuralSession->evaluate(f, neuralTuning, neuralStatusText);
+    if (half && !neuralHalf)
+        neuralHalf = std::make_unique<dlssnr::HalfPass>(dev.Get(), ctx.Get());
+    dlssnr::Frame f;
+    f.color = half ? neuralHalf->reduce(color, neuralStatusText) : color;
+    f.output = half ? neuralHalf->enhanced() : output;
+    f.depth = guides.depth.texture;
+    f.motion = guides.motion.texture;
+    f.reset = reset || neuralReset || !neuralHistoryValid;
+    const bool evaluated = f.color && neuralSession->evaluate(f, neuralTuning, neuralStatusText) &&
+                           (!half || neuralHalf->combine(color, output, neuralStatusText));
     neuralCapture.after(ctx.Get(), output, evaluated);
     if (evaluated) {
         neuralFailures.succeeded();

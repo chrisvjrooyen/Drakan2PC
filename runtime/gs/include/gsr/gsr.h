@@ -56,6 +56,11 @@ struct ClutEvent // a CLUT was loaded into the CLUT buffer
     uint32_t cpsm = 0;
 };
 
+// The picture DLSS 5 neural rendering works on. Output: the finished 3D picture. Render: with a reduced-resolution SR
+// mode, the reduced raster before SR, which then upscales the enhanced picture; the same as Output otherwise. Half:
+// half the width and height of the finished picture; only the change made there is added to it.
+enum class NeuralResolution : uint32_t { Output, Render, Half };
+
 struct Config {
     AmbientOcclusion ambientOcclusion = AmbientOcclusion::Off;
     // The GS backend: Auto = WebGPU when the build has it (every platform), else Direct3D 11 (Windows builds have
@@ -141,8 +146,7 @@ struct Config {
     uint32_t upscaleMode = 0;     // temporal upscaler (DLSS, optional module): 0 off, 1 DLAA, 2 quality, 3 balanced, 4
                                   // performance. Env GSR_UPSCALE=off|dlaa|quality|balanced|performance
     bool neuralRendering = false; // DLSS 5 neural rendering; does not select an SR quality mode
-    bool neuralAtRenderResolution = false; // with a reduced-resolution SR mode, evaluate NR on the reduced raster
-                                           // before SR (cheaper) instead of on the SR output. See setNeuralResolution
+    NeuralResolution neuralResolution = NeuralResolution::Output; // the picture it works on
     uint32_t neuralStyle = 1;     // how neural rendering treats light and contrast: 0 standard, 1 natural, 2 cinematic
     float neuralStrength = 1.0f;  // 0 .. 1: how much of its picture is shown over the game's own
     std::string neuralRuntimeDir; // folder of the signed nvngx_dlssnr.dll; empty: nr in the executable's folder, then
@@ -392,9 +396,8 @@ public:
     bool
     upscaleAvailable(std::string& status) const; // preliminary adapter/library probe; feature creation may still fail
     void setNeuralRendering(bool on);
-    // Where DLSS 5 runs when DLSS SR renders the world at a reduced size: false = on the SR output (output size),
-    // true = on the reduced raster before SR, which then upscales the enhanced image. Resets both histories.
-    void setNeuralResolution(bool renderResolution);
+    // The picture DLSS 5 works on. Resets its history and the upscaler's.
+    void setNeuralResolution(NeuralResolution resolution);
     // Style (0 standard, 1 natural, 2 cinematic) and strength (0 .. 1) of neural rendering; applies to the next frame.
     void setNeuralLook(uint32_t style, float strength);
     void setWaterRendering(bool modernWater, bool rayReflections, bool rayShadows = false,
