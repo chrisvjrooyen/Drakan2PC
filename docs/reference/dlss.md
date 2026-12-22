@@ -1,7 +1,7 @@
 # Optional DLSS integration: actual status
 
-DLSS Super Resolution / DLAA and DLSS 5 neural rendering are optional parts of the Direct3D 11 renderer. All of it is off by
-default. Neural rendering came back in December 2026 through NGX directly; the Streamline bridge of October (`gsr_nr`,
+DLSS Super Resolution / DLAA, AMD FSR and DLSS 5 neural rendering are optional parts of the Direct3D 11 renderer. All of it is
+off by default. Neural rendering came back in December 2026 through NGX directly; the Streamline bridge of October (`gsr_nr`,
 `nr_prototype`), removed on 28 October 2026, is not used. Dated sections below that describe that bridge are history.
 
 ## DLSS 5 neural rendering
@@ -37,6 +37,26 @@ status line. Modified models and driver or capability overrides are not supporte
 The model runs on Direct3D 12 (NGX refuses it on Direct3D 11) next to the renderer, over shared textures
 (`nr_interop.*`). `dlssnr_compose.*` does the half size and the game's colours. Measurements and the review of the picture:
 [dlss5-neural.md](../journal/2026-12-22/dlss5-neural.md).
+
+## AMD FSR next to DLSS
+
+- The upscaling modes have two vendors: `[video] upscaler = auto | dlss | fsr` (env `DRAKAN_UPSCALER`). `dlss` stays
+  the key of the quality mode for either one. `auto` takes DLSS where NGX accepts the card, else FSR, else off with a
+  reason. A vendor that was named is never replaced.
+- FSR runs on every GPU with Direct3D 12 through AMD's signed DLLs (`amd_fidelityfx_loader_dx12.dll`,
+  `amd_fidelityfx_upscaler_dx12.dll`), which the build fetches after the player accepts AMD's licence. AMD's loader
+  picks the version: 3.1.6 on the RTX 5080. The machine learning version for Radeon cards has not been run.
+- It gets the textures and numbers that DLSS gets. They are shared with Direct3D 12 in place, ordered by two fences.
+- Known fault: snow flakes and other small blended particles are fainter than with DLSS, because they have no depth or
+  motion of their own. A reactive mask for them needs a second draw of each such batch or a copy of the picture.
+- After an error FSR stops: one log line, no retry, and the game draws at full size. The settings page says why. Turning
+  upscaling off and on starts it again, except after a lost graphics device. After a lost graphics device (driver reset)
+  ray-traced water and shadows stop as well, since they use the same Direct3D 12 device. **Only a restart of the game
+  brings both back for certain.** DLSS can still be chosen.
+- AMD's DLLs throw C++ exceptions through their C interface when the device is lost. Call them through `fsr::load`
+  only, which returns an error code instead, and do not use a context again after an error.
+
+Measurements and pictures: [fsr-upscaling.md](../journal/2026-12-22/fsr-upscaling.md).
 
 ## Motion tracking and the posed capture in one pass, 17 November 2026
 

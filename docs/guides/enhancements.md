@@ -11,7 +11,7 @@ Everything here is optional. Windows has the full set; Linux and browser builds 
 | Frame rate | 30 FPS | 30, 60 or uncapped |
 | Resolution | Standard definition, 4:3 | Up to 4K, widescreen |
 | Textures | Original | HD texture pack generated from your disc, or live upscaling |
-| Rendering | Original | Optional DLSS / DLAA, ray-traced water and shadows |
+| Rendering | Original | Optional DLSS / DLAA or AMD FSR, ray-traced water and shadows |
 | Controls | DualShock | Mouse look, WASD, rebindable keys, Xbox, PlayStation, Switch, Stadia and other controllers with their own button icons |
 | Bow | Original sight | Crosshair aiming: hold left mouse to aim, release to shoot |
 | Combat | Weapon and shield | Optional dual wielding |
@@ -43,7 +43,7 @@ Choose **30** (the original), **60** or **Uncapped** under PC Settings → Displ
 
 <!-- media:rt-compare -->
 
-On NVIDIA RTX cards, **DLSS** upscales the 3D world for a higher frame rate, and **DLAA** uses the same model purely for antialiasing.
+On NVIDIA RTX cards, **DLSS** upscales the 3D world, and **DLAA** uses the same model purely for antialiasing. **AMD FSR** does the same on any card with Direct3D 12; its picture is a little softer. Both raise the frame rate where the graphics card is the limit, and do little where the processor is.
 
 <!-- media:dlaa-compare -->
 

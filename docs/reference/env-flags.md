@@ -67,7 +67,11 @@ Fresh settings now default reflections off because they can run on opaque scenes
 | `GSR_UPSCALE` | `dlaa`/`quality`/`balanced`/`performance` (case-insens.), else 0 | config | Overrides the upscale mode. |
 | `GSR_UPSCALE_PRESET` | `j`/`k`/`l`/`m`, else auto | config | Overrides the DLSS preset. |
 | `GSR_UPSCALE_SHARP` | atof | config | Overrides sharpness. |
-| `GSR_UPSCALE_TIMING` | presence | off | Print upscaler GPU timing. Times a resolve path that no longer runs with DLSS Super Resolution; use `GSR_GPU_PASS_TIMING`. |
+| `GSR_UPSCALE_TIMING` | presence | off | Print upscaler GPU timing. Times a resolve path that no longer runs with DLSS Super Resolution; use `GSR_GPU_PASS_TIMING`. With FSR: `[fsr]` lines, medians of 300 calls, GPU time and the CPU time of each part. |
+| `GSR_UPSCALER_TOGGLE` | `<s>:<list>` | off | Test: every s seconds the next of `dlss`, `fsr`, `off` upscales. Renderer only, the game keeps capturing for the configured mode, so compare whole frames through the settings (`scene_ab_bench.py --cycle`). |
+| `GSR_TEST_FSR_DEVICE_LOSS` | number n | off | Test: FSR removes its own Direct3D 12 device at its n-th evaluation, once. |
+| `DRAKAN_FSR_DIR` | folder | the executable's | Where AMD's FSR DLLs are. |
+| `DRAKAN_FSR_QUEUE` | `compute` | direct queue | Test: Direct3D 12 queue of the FSR work. No gain measured on an RTX 5080. |
 | `GSR_GPU_PASS_TIMING` | `1`, `2` | off | D3D11: timestamp queries at every pass boundary, read a few frames later without waiting; every 120 presented frames one `[gpu-pass]` line with the GPU milliseconds per world of each pass (`world`, `worldEntry`, `guides`, `modelMotion`, `evaluate`, `convert`, `compose`, `display`, `presentBlit`, `overlay`, and `surfaces`: the kernel of `GSR_VERTEX_SURFACE=gpu`). `2` also prints the raw marks of the first frames of a window. `overlay` runs through `Present` to the next world and is mostly idle time. See `../journal/2026-11-12/dlss-speed.md`. |
 | `GSR_UPSCALE_WINDOW_OUTPUT` | `0` | on | D3D11: `0` restores the DLSS pipeline from before 12 November 2026 (the upscaler writes the whole square internal target, the output-sized guides are rebuilt, two write-back passes). Default: quality, balanced and performance write the window's pixels and render the mode's ratio of that. For comparisons only. |
 | `GSR_UPSCALE_VIEW_DEBUG` | presence | off | D3D11: tints the window pixels that show the upscaler's own pixel one to one, so the HUD and anything resampled stand out untinted. |
@@ -264,6 +268,7 @@ variable exists it wins over the `drakan.ini` value of `[section] key`. `DRAKAN_
 | `DRAKAN_ROPE_CARRY` | none | on: a rope that winds up or pays out (engine class 0x10049, length change 3e4310) keeps what it carries where the length change moved it, also while it swings (the native group update put the load back every frame, so Grimstone's pulley platform stayed down), switches it carries included (the Grimstone generator cables' crank and release lever ride with the counterweight, `journal/2026-11-29/grimstone-generator-cranks.md`); and a loaded rope gets its saved length back instead of its model's (every Order of the Flame rope came back 8.1 lu long). PAL only; `0` = native, see `journal/2026-11-28/grimstone-pulley-platform.md` |
 | `DRAKAN_SHOW_FPS` / `DRAKAN_FPS_POSITION` | `[video] show_fps` / `fps_position` | 0 / `top-left` |
 | `DRAKAN_DLSS` / `DRAKAN_DLSS_PRESET` / `DRAKAN_DLSS_SHARPNESS` | `[video] dlss` / `dlss_preset` / `dlss_sharpness` | `off` / `auto` / 0.0 |
+| `DRAKAN_UPSCALER` | `[video] upscaler` (`auto`, `dlss`, `fsr`): vendor of the upscaling modes | `auto` |
 | `DRAKAN_DLSS_NEURAL` | `[video] dlss_neural` | off |
 | `DRAKAN_DLSS_NEURAL_DIR` | `[video] dlss_neural_runtime`: folder with `nvngx_dlssnr.dll` | `nr` in the play folder, then the play folder |
 | `DRAKAN_DLSS_NEURAL_RESOLUTION` / `DRAKAN_DLSS_NEURAL_STYLE` / `DRAKAN_DLSS_NEURAL_STRENGTH` / `DRAKAN_DLSS_NEURAL_KEEP_COLORS` | `[video] dlss_neural_resolution` (`output`, `render`, `half`) / `dlss_neural_style` / `dlss_neural_strength` / `dlss_neural_keep_colors`; see `dlss.md` "DLSS 5 neural rendering" | `output` / `natural` / 1 / on |
