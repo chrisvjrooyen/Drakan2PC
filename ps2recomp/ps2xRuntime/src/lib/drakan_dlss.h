@@ -47,6 +47,9 @@ void setNeural(bool on);
 // before SR). Anything else reads as output. Live.
 bool neuralResolutionIsRender(const std::string& value);
 void setNeuralResolution(const std::string& value);
+// [video] dlss_neural_style: natural | standard | cinematic; dlss_neural_strength: 0.1 .. 1. Live.
+uint32_t neuralStyleFromText(const std::string& value);
+void setNeuralLook(const std::string& style, float strength);
 bool neuralRequested(); // host/GS presentation handoff; does not query the renderer
 bool neuralAvailable(std::string* why = nullptr);
 std::string neuralStatus();

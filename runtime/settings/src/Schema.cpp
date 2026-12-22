@@ -510,12 +510,12 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
     const bool portableAa = caps.dlss && !caps.dlssNvidia;
     pg.sections.push_back({portableAa ? "Anti-aliasing" : "NVIDIA DLSS", {}});
     b.sec = &pg.sections.back();
-    // Neural rendering rows only appear for a renderer that reports the capability; this build has no such backend.
+    // Neural rendering rows only appear when the player has added NVIDIA's runtime (and on an NVIDIA GPU).
     if (caps.dlssNeural)
         b.toggle("video.dlss_neural", "DLSS 5 neural rendering",
-                 caps.dlssNeuralStatus.empty() ? "Enhances the 3D scene before the HUD is drawn. Requires a supported "
-                                                 "NVIDIA GPU and the signed neural rendering runtime."
-                                               : caps.dlssNeuralStatus,
+                 "NVIDIA's neural model repaints light, skin and surface detail of the 3D scene before the HUD is "
+                 "drawn. It changes the look of the game and always lowers the frame rate. Needs a supported NVIDIA "
+                 "GPU.",
                  false, true);
     if (caps.dlssNeural && !caps.dlssNeuralStatus.empty()) {
         SettingRow& r =
@@ -573,6 +573,16 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
              {{"output", "Output resolution"}, {"render", "Render resolution"}}, false,
              (caps.dlssNeural || v.dlssNeural) && v.dlssNeural)
             .needs = "Needs DLSS 5 neural rendering.";
+    if (caps.dlssNeural) {
+        b.choice("video.dlss_neural_style", "Neural rendering style",
+                 "How strongly DLSS 5 changes light and contrast. Natural stays closest to the game.",
+                 {{"natural", "Natural"}, {"standard", "Standard"}, {"cinematic", "Cinematic"}}, false, v.dlssNeural)
+            .needs = "Needs DLSS 5 neural rendering.";
+        b.slider("video.dlss_neural_strength", "Neural rendering strength",
+                 "How much of the DLSS 5 picture is shown over the game's own. The cost is the same at any value.",
+                 v.dlssNeuralStrength, 0.1f, 1.0f, "%.2f", 0.05f, v.dlssNeural)
+            .needs = "Needs DLSS 5 neural rendering.";
+    }
     {
         SettingRow& r =
             b.choice("video.dlss_preset", "DLSS model",

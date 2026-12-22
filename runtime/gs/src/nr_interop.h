@@ -10,6 +10,14 @@
 class NrInterop {
 public:
     NrInterop(ID3D12Device* device, UINT width, UINT height, ID3D11Device* rendererDevice = nullptr);
+    // One size per texture (colour, output, motion, depth): a consumer that takes guides smaller than its picture
+    // (neural rendering at output size with render-sized guides) needs no enlarged copies of them.
+    struct Extent {
+        UINT width = 0, height = 0;
+        DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN; // unknown: this class' format for the texture
+        bool operator==(const Extent&) const = default;
+    };
+    NrInterop(ID3D12Device* device, const std::array<Extent, 4>& extents, ID3D11Device* rendererDevice = nullptr);
     ID3D12Resource* texture(unsigned index) const { return textures12.at(index).Get(); }
     ID3D11Device* device11() const { return d11.Get(); }
     ID3D11DeviceContext4* context11() const { return context.Get(); }

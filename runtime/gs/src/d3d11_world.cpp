@@ -630,7 +630,6 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
     rt.neuralState = 2;
     if (cfg.ambientOcclusion != AmbientOcclusion::Off)
         drawAmbientOcclusion(rt);
-    bool wantNR = neuralEnabled;
     // Pose correspondence has independent immutable inputs. Do it here while the builder
     // finishes reconstructing the current world's surfaces.
     if (surfaceBuilder->hasIndependentTask()) {
@@ -660,14 +659,11 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
     // While the background thread still builds the ray pass, this frame draws the plain raster (the settings say "Ray
     // tracing is starting"); the first frame after the build finished adopts it. Never waits for the compile.
     const bool wantRayScene = wantRayEffect && rayPass();
-    wantNR = false;
+    const NeuralPlan neural = neuralPlan();
+    const bool wantNR = neural.on;
     const bool wantSR = rt.temporalSR && combinedSr;
     if ((!wantNR && !wantSR && !wantRayScene) || !neuralGuides)
         return;
-    if (wantNR && neuralLastPresent == presentCount) {
-        recoverReducedWorld(rt);
-        return;
-    }
     auto* depth = getDepth(rt.neuralDepth, rt.w, rt.h);
     if (!depth || !depth->srv) {
         recoverReducedWorld(rt);
@@ -748,40 +744,31 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
         endGpuSurfaceWorld(rt);
     if (success && (wantNR || wantSR) && nativeModels)
         prepareModelGuides(constants, success);
-    nr::guides::Size neuralSize{};
-    // Evaluates NR on the given exact-size guides into t.output. Output mode runs it on the SR output (output size);
-    // render mode runs it on the reduced raster before SR. NR keeps the raster sample positions (measured: its output
-    // follows the input jitter, see docs/journal/2026-10-23/nr-resolution.md), so SR still sees jittered samples.
-    auto evaluateNeural = [&](const nr::guides::Textures& t, const nr::guides::FrameConstants& k) {
-        bool ok = false;
-        (void)t;
-        (void)k;
-        return ok;
-    };
     // Render-resolution NR: the reduced raster goes through NR first and SR upscales the enhanced image. Only
-    // meaningful with a reduced-resolution SR mode; without SR the raster already is output-sized.
-    const bool neuralBeforeSr = wantNR && wantSR && neuralAtRender;
-    bool neuralBeforeSrOk = false;
+    // meaningful with a reduced-resolution SR mode; without SR the raster already is output-sized. NR keeps the
+    // raster's sample positions (measured: its output follows the input jitter, docs/journal/2026-10-23/
+    // nr-resolution.md), so SR still sees jittered samples. An evaluation that fails leaves the plain picture.
+    const bool neuralBeforeSr = wantNR && wantSR && neural.atRender;
+    bool neuralDone = false;
     bool haveSROutput = false;
     sr_combined::Outputs srOutput;
     if (!success)
         neuralStatusText = neuralGuides->status();
-    if (success && neuralBeforeSr) {
-        // The ray-scene result is already in textures.color, leaving textures.output available for NR.
-        neuralBeforeSrOk = evaluateNeural(textures, constants);
-    }
+    // The ray-scene result is already in textures.color, leaving textures.output available for NR.
+    if (success && wantNR && (neuralBeforeSr || !wantSR))
+        neuralDone = evaluateNeural(textures.color.texture, textures.output.texture, textures, constants.reset);
     if (success && wantSR) {
         CpuProfile::Scope stage(cpuProfile, CpuProfile::SuperResolution);
         sr_combined::Inputs in;
-        in.color = neuralBeforeSrOk ? textures.output.srv : textures.color.srv;
-        in.alphaRender = neuralBeforeSrOk ? textures.color.srv : nullptr; // GS alpha, not NR output alpha
+        in.color = neuralDone ? textures.output.srv : textures.color.srv;
+        in.alphaRender = neuralDone ? textures.color.srv : nullptr; // GS alpha, not NR output alpha
         in.depth = textures.depth.srv;
         in.motion = textures.motion.srv;
         in.jitterPixels[0] = rt.wjx;
         in.jitterPixels[1] = rt.wjy;
         in.reset = constants.reset;
         in.frameIndex = motionGuideSerial;
-        in.guides = !upscaleWindowOutput(); // no neural consumer: the picture goes back with composeTarget
+        in.guides = !upscaleWindowOutput(); // NR takes the render-sized guides: composeTarget writes the picture back
         in.afterEvaluate = [](void* timer) { static_cast<GpuPassTimer*>(timer)->mark(gpupass::Pass::Convert); };
         in.afterEvaluateContext = &gpuPasses;
         gpuPasses.mark(gpupass::Pass::Evaluate);
@@ -803,13 +790,12 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
                          rt.wgeom.resolveH, (unsigned long long)motionGuideSerial, (int)constants.reset,
                          upStatusText.c_str());
     }
-    if (neuralBeforeSr) {
-        // A failed render-resolution NR still presents the plain SR image this frame and resets both histories.
-        if (success && !neuralBeforeSrOk && neuralStatusText.empty())
-            neuralStatusText = "DLSS 5 render-resolution evaluation failed";
-        success = success && neuralBeforeSrOk;
-    } else if (success && wantNR)
-        success = evaluateNeural(textures, constants);
+    if (success && wantNR && wantSR && !neuralBeforeSr) {
+        // On the upscaler's picture, in place: everything after this (sharpening, write-back, the presenter's
+        // unscaled view) reads that texture. The guides stay render-sized.
+        const auto picture = upscaleWindowOutput() ? srOutput.upscaled : srOutput.color;
+        neuralDone = evaluateNeural(picture.texture, picture.texture, textures, constants.reset);
+    }
     {
         gpuPasses.mark(gpupass::Pass::Compose);
         CpuProfile::Scope stage(cpuProfile, CpuProfile::TemporalCompose);
@@ -836,7 +822,7 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
                 neuralStatusText = "Temporal output depth restoration failed: " + upStatusText;
             success = success && composed && restoredDepth;
         } else if (!wantSR && success)
-            success = neuralGuides->composeRgb(rt.rtv.Get(), wantNR);
+            success = neuralGuides->composeRgb(rt.rtv.Get(), neuralDone);
         else if (wantSR) {
             auto* image = snapshot(rt, nullptr);
             tp->stretch(image, rt.w * scale, rt.h * scale, rt.wgeom.renderW, rt.wgeom.renderH, rt.rtv.Get(),
@@ -847,8 +833,10 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
     if (tpLog && wantNR)
         std::fprintf(stderr, "[dlss-nr] f%llu present=%llu scene=%llu evaluate=%d reset=%d guides=%ux%u (%s): %s\n",
                      (unsigned long long)frame, (unsigned long long)presentCount,
-                     (unsigned long long)rt.neuralCamera.serial, (int)success, (int)constants.reset, neuralSize.width,
-                     neuralSize.height, neuralBeforeSr ? "render" : "output", neuralStatusText.c_str());
+                     (unsigned long long)rt.neuralCamera.serial, (int)neuralDone, (int)constants.reset,
+                     textures.size.width, textures.size.height, neuralBeforeSr ? "render" : "output",
+                     neuralStatusText.c_str());
+    neuralHistoryValid = success && neuralDone;
     neuralReset = !success;
     if (!success) {
         if (combinedSr)
@@ -858,14 +846,15 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
     }
     if (success) {
         dumpTemporalStage("composed-color", rt.tex.Get());
-        if (wantNR)
+        if (neuralDone)
             rt.neuralOutputEpoch = motionEpoch;
         if (run.waterEvaluated)
             rt.waterOutputEpoch = motionEpoch;
         if (run.rayEvaluated)
             rt.rayOutputEpoch = motionEpoch;
-        // The NR on/off compare needs a separate NR image; render-resolution NR has none (its SR image includes it).
-        keepCompareImage(rt, run, wantNR && !neuralBeforeSr, wantSR);
+        // The NR on/off compare needs the picture without NR next to it: NR before or on the SR picture leaves none
+        // (GSR_NR_CYCLE switches it inside a run).
+        keepCompareImage(rt, run, neuralDone && !wantSR, wantSR);
         neuralPrevious = rt.neuralCamera;
         motionHistory.commitFrame();
         modelMotion.commit(nativeModels);
@@ -876,7 +865,7 @@ void D3D11Backend::Impl::finalizeNeuralWorld(RT& rt) {
         ++rt.writes;
         rt.dy0 = 0;
         rt.dy1 = std::min(rt.h, guide.frame.height);
-        if (wantNR)
+        if (neuralDone)
             neuralStatusText = "DLSS 5 evaluated and composed; awaiting presentation";
     }
     rt.copyValid = false;
@@ -1058,6 +1047,69 @@ void D3D11Backend::Impl::keepCompareImage(RT& rt, const RaySceneRun& run, bool n
         if (offComposed)
             rt.compareEpoch = motionEpoch;
     }
+}
+
+// What neural rendering does with the next world. GSR_NR_CYCLE=<seconds>:<state>,<state>,... with the states off,
+// output and render walks through them inside one run (measurements and picture comparisons); the runtime stays loaded.
+D3D11Backend::Impl::NeuralPlan D3D11Backend::Impl::neuralPlan() {
+    NeuralPlan plan{neuralEnabled && neuralSession != nullptr, neuralAtRender};
+    static const std::string cycle = [] {
+        const char* e = std::getenv("GSR_NR_CYCLE");
+        return std::string(e ? e : "");
+    }();
+    if (cycle.empty() || !plan.on)
+        return plan;
+    static const auto start = std::chrono::steady_clock::now();
+    static const std::vector<std::string> states = [] {
+        std::vector<std::string> v;
+        for (size_t at = cycle.find(':'); at != std::string::npos;) {
+            const size_t next = cycle.find(',', at + 1);
+            v.push_back(cycle.substr(at + 1, next == std::string::npos ? next : next - at - 1));
+            at = next;
+        }
+        return v;
+    }();
+    const double seconds = std::max(0.1, std::atof(cycle.c_str()));
+    if (states.empty())
+        return plan;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    const std::string& state = states[static_cast<size_t>(now / seconds) % states.size()];
+    static std::string last;
+    if (state != last) {
+        last = state;
+        std::fprintf(stderr, "[nr-cycle] t=%.2f epoch=%llu state=%s\n", now, (unsigned long long)motionEpoch,
+                     state.c_str());
+    }
+    plan.on = state != "off";
+    plan.atRender = state == "render";
+    return plan;
+}
+
+bool D3D11Backend::Impl::evaluateNeural(ID3D11Texture2D* color, ID3D11Texture2D* output,
+                                        const nr::guides::Textures& guides, bool reset) {
+    CpuProfile::Scope stage(cpuProfile, CpuProfile::NeuralEvaluation);
+    if (!color || !output)
+        return false;
+    ctx->OMSetRenderTargets(0, nullptr, nullptr); // the picture may still be bound
+    dlssnr::Frame f;
+    f.color = color;
+    f.depth = guides.depth.texture;
+    f.motion = guides.motion.texture;
+    f.output = output;
+    f.reset = reset || neuralReset || !neuralHistoryValid;
+    dumpTemporalStage("neural-in", color);
+    const bool ok = neuralSession->evaluate(f, neuralTuning, neuralStatusText);
+    if (ok) {
+        neuralFailures.succeeded();
+        dumpTemporalStage("neural-out", output);
+        return true;
+    }
+    probeDevice("DLSS 5 evaluate");
+    if (neuralSession->lost() || neuralFailures.failed())
+        retireNeural(neuralStatusText);
+    else
+        std::fprintf(stderr, "[dlss-nr] %s\n", neuralStatusText.c_str());
+    return false;
 }
 
 void D3D11Backend::Impl::finalizeWorld(RT& rt) {

@@ -770,6 +770,13 @@ if (-not $NoDist) {
                 (Join-Path $DlssSdkDirectory 'lib/Windows_x86_64/rel/nvngx_dlss.dll')) |
                 Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
             if ($dlssRuntime) { Copy-Item -LiteralPath $dlssRuntime -Destination $DistDirectory -Force }
+            # DLSS 5 neural rendering: only when the player put NVIDIA's signed runtime there; it is never downloaded.
+            $neuralRuntime = Join-Path $RepoRoot 'local/nvidia/dlss/nvngx_dlssnr.dll'
+            if (Test-Path -LiteralPath $neuralRuntime -PathType Leaf) {
+                $neuralDest = Join-Path $DistDirectory 'nr'
+                New-Item -ItemType Directory -Force -Path $neuralDest | Out-Null
+                Copy-Item -LiteralPath $neuralRuntime -Destination $neuralDest -Force
+            }
         }
         # Launchers are tracked in scripts/launchers; a fresh play folder gets them, edited ones are kept.
         foreach ($launcher in Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'scripts/launchers') -Filter 'Play*.cmd') {

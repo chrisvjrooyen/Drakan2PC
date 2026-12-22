@@ -172,6 +172,7 @@ struct LiveSettings {
         F_HWFILTER = 1u << 25,
         F_AMBIENT_OCCLUSION = 1u << 26,
         F_TONE = 1u << 27,
+        F_NEURAL_LOOK = 1u << 29,
     };
     uint32_t mask = 0;
     bool terrainDetail = false, terrainCliffs = false;
@@ -195,6 +196,8 @@ struct LiveSettings {
     float upSharp = 0.0f;
     bool neural = false;
     bool neuralRender = false; // F_NEURAL_RES: NR on the reduced raster before SR
+    uint32_t neuralStyle = 1;  // F_NEURAL_LOOK
+    float neuralStrength = 1.0f;
     bool modernWater = false, rayReflections = false, rayShadows = false, rayGlobalIllumination = false;
     AmbientOcclusion ambientOcclusion = AmbientOcclusion::Off;
 };

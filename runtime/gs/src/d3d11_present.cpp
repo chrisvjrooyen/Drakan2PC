@@ -279,7 +279,7 @@ inline int presentWindowImage(D3D11Backend::Impl& s, ID3D11RenderTargetView*) {
     s.deviceOk(hr, "Present"); // DXGI_ERROR_DEVICE_REMOVED / _RESET end the session (d3d11_device_loss.cpp)
     s.presentSlotHeld = false;
     const bool shown = SUCCEEDED(hr) && hr != DXGI_STATUS_OCCLUDED;
-    s.neuralPresentation.present(false, s.latchedGameWorld, s.latchedWorldEpoch, shown);
+    s.neuralPresentation.present(s.latchedNeuralWorld, s.latchedGameWorld, s.latchedWorldEpoch, shown);
     return shown ? 1 : 0;
 }
 inline bool frameEnding(D3D11Backend::Impl& s) {

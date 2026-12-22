@@ -114,6 +114,8 @@ struct VideoSettings {
     bool dlssNeural = false; // dlss_neural: DLSS 5 neural rendering, independent of Super Resolution
     std::string dlssNeuralResolution = "output"; // dlss_neural_resolution: output | render (NR on the SR output, or
                                                  // on the reduced raster before SR; only differs with a reduced mode)
+    float dlssNeuralStrength = 1.0f;             // dlss_neural_strength: 0.1 .. 1, how much of its picture is shown
+    std::string dlssNeuralStyle = "natural";     // dlss_neural_style: natural | standard | cinematic
     bool operator==(const VideoSettings&) const = default;
 };
 

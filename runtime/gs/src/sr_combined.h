@@ -42,6 +42,9 @@ struct Texture {
 };
 struct Outputs {
     Texture color, depth, motion, nrOutput; // RGBA16F, R32F, RG16F, RGBA16F; all exact output size
+    // What the upscaler wrote and composeTarget reads, also without guides. A pass that edits the finished picture
+    // (output-size neural rendering) replaces its RGB in place.
+    Texture upscaled;
     Size size;
     float motionScale[2]{};  // 1/output dimensions, for NR normalized motion
     float jitterPixels[2]{}; // always zero: NR sees the unjittered SR result

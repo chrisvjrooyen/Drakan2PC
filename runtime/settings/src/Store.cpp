@@ -614,8 +614,8 @@ const std::vector<Field>& fields() {
          "1 = draw_distance extends scenery to at most 70000 units and large props keep their own distance, "
          "0 = full draw_distance factor; pickups always bypass this cap"},
         {"video", "dlss_neural", false, GETB(video.dlssNeural), SETB(video.dlssNeural),
-         "DLSS 5 neural rendering: 0 off, 1 on; independent of Super Resolution; requires a supported NVIDIA GPU and "
-         "matching signed runtime bundle"},
+         "DLSS 5 neural rendering: 0 off, 1 on; independent of Super Resolution; always costs frame rate; requires a "
+         "supported NVIDIA GPU and NVIDIA's signed nvngx_dlssnr.dll in the nr folder"},
         {"video", "dlss_neural_resolution", false, GETS(video.dlssNeuralResolution),
          [](Settings& s, const std::string& v) {
              std::string u = lower(trim(v));
@@ -624,6 +624,16 @@ const std::vector<Field>& fields() {
          },
          "where DLSS 5 neural rendering runs with a reduced-resolution DLSS SR mode: output (on the upscaled image) | "
          "render (on the reduced image before SR; about half the NR cost)"},
+        {"video", "dlss_neural_strength", false, GETF(video.dlssNeuralStrength, "%.2f"),
+         SETF(video.dlssNeuralStrength),
+         "how much of the DLSS 5 picture is shown over the game's own, 0.1 .. 1; costs the same at any value"},
+        {"video", "dlss_neural_style", false, GETS(video.dlssNeuralStyle),
+         [](Settings& s, const std::string& v) {
+             const std::string u = lower(trim(v));
+             if (u == "natural" || u == "standard" || u == "cinematic")
+                 s.video.dlssNeuralStyle = u;
+         },
+         "how DLSS 5 treats light and contrast: natural (keeps the game's tones) | standard | cinematic"},
         {"subtitles", "narration", false, GETB(subtitles.narration), SETB(subtitles.narration),
          "1 = show subtitles for the intro / outro narration (text files in the subtitles folder)"},
         {"subtitles", "size", false,

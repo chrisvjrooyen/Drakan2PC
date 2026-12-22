@@ -264,6 +264,17 @@ void testRoundTrip() {
         CHECK(!sc.find("video.dlss_preset")->enabled);
         CHECK(sc.find("video.dlss_preset")->needs.find("Direct3D 11") != std::string::npos);
         CHECK(!sc.find("video.dlss_sharpness")->enabled);
+        // Neural rendering: rows only with the runtime; its options only while it is on.
+        CHECK(sc.find("video.dlss_neural") && sc.find("video.dlss_neural_style"));
+        CHECK(!sc.find("video.dlss_neural_style")->enabled && !sc.find("video.dlss_neural_strength")->enabled);
+        owner.video.dlssNeural = true;
+        CHECK(buildSettingsSchema(owner, shared).find("video.dlss_neural_style")->enabled);
+        CHECK(buildSettingsSchema(owner, shared).find("video.dlss_neural_strength")->enabled);
+        owner.video.dlssNeural = false;
+        shared.caps.dlssNeural = false;
+        CHECK(!buildSettingsSchema(owner, shared).find("video.dlss_neural"));
+        CHECK(!buildSettingsSchema(owner, shared).find("video.dlss_neural_strength"));
+        shared.caps.dlssNeural = true;
         owner.video.dlss = "off";
         const auto off = buildSettingsSchema(owner, shared);
         CHECK(off.find("video.dlss")->choices.size() == 2 && off.find("video.dlss")->choices[1].value == "dlaa");

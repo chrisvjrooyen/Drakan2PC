@@ -515,6 +515,7 @@ Outputs Pipeline::outputs() const {
     out.depth = s.depth.borrow();
     out.motion = s.motion.borrow();
     out.nrOutput = s.nrOutput.borrow();
+    out.upscaled = s.rawSr.borrow();
     out.size = s.config.output;
     out.motionScale[0] = 1.0f / out.size.width;
     out.motionScale[1] = 1.0f / out.size.height;

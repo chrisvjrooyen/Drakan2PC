@@ -2693,6 +2693,13 @@ void Renderer::setNeuralResolution(bool renderResolution) {
         p.neuralRender = renderResolution;
     });
 }
+void Renderer::setNeuralLook(uint32_t style, float strength) {
+    m_impl->queue([&](LiveSettings& p) {
+        p.mask |= LiveSettings::F_NEURAL_LOOK;
+        p.neuralStyle = style;
+        p.neuralStrength = strength;
+    });
+}
 bool Renderer::neuralRenderingAvailable(std::string& status) const {
     std::lock_guard<std::recursive_mutex> lk(m_impl->mtx);
     return m_impl->backend->neuralRenderingAvailable(status);

@@ -321,6 +321,10 @@ void configure(gsr::Config& cfg) {
     cfg.neuralRuntimeDir = drakan_cfg::getString("video", "dlss_neural_runtime", "DRAKAN_DLSS_NEURAL_DIR", "");
     cfg.neuralAtRenderResolution = neuralResolutionIsRender(
         drakan_cfg::getString("video", "dlss_neural_resolution", "DRAKAN_DLSS_NEURAL_RESOLUTION", "output"));
+    cfg.neuralStyle =
+        neuralStyleFromText(drakan_cfg::getString("video", "dlss_neural_style", "DRAKAN_DLSS_NEURAL_STYLE", "natural"));
+    cfg.neuralStrength =
+        (float)drakan_cfg::getFloat("video", "dlss_neural_strength", "DRAKAN_DLSS_NEURAL_STRENGTH", 1.0);
     g_neuralRequested = cfg.neuralRendering;
     cfg.upscalePreset = presetFromText(p);
     cfg.upscaleSharpness = (float)drakan_cfg::getFloat("video", "dlss_sharpness", "DRAKAN_DLSS_SHARPNESS", 0.0);
@@ -410,6 +414,16 @@ void setNeuralResolution(const std::string& value) {
     Lease lease;
     if (lease.gs)
         lease.gs->setNeuralResolution(neuralResolutionIsRender(value));
+}
+uint32_t neuralStyleFromText(const std::string& value) {
+    return drakan_cfg::compareNoCase(value.c_str(), "standard") == 0    ? 0u
+           : drakan_cfg::compareNoCase(value.c_str(), "cinematic") == 0 ? 2u
+                                                                        : 1u;
+}
+void setNeuralLook(const std::string& style, float strength) {
+    Lease lease;
+    if (lease.gs)
+        lease.gs->setNeuralLook(neuralStyleFromText(style), strength);
 }
 bool neuralRequested() {
     return g_neuralRequested.load(std::memory_order_acquire);

@@ -382,6 +382,8 @@ struct DrakanSettingsHost final : CommonSettingsHost {
             drakan_dlss::setMode(n.dlss, n.dlssPreset, n.dlssSharpness);
         if (n.dlssNeuralResolution != p.dlssNeuralResolution)
             drakan_dlss::setNeuralResolution(n.dlssNeuralResolution);
+        if (n.dlssNeuralStyle != p.dlssNeuralStyle || n.dlssNeuralStrength != p.dlssNeuralStrength)
+            drakan_dlss::setNeuralLook(n.dlssNeuralStyle, n.dlssNeuralStrength);
         if (n.dlssNeural != p.dlssNeural)
             drakan_dlss::setNeural(n.dlssNeural);
         if (n.ambientOcclusion != p.ambientOcclusion)

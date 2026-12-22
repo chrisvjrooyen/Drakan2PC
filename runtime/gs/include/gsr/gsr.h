@@ -143,7 +143,10 @@ struct Config {
     bool neuralRendering = false; // DLSS 5 neural rendering; does not select an SR quality mode
     bool neuralAtRenderResolution = false; // with a reduced-resolution SR mode, evaluate NR on the reduced raster
                                            // before SR (cheaper) instead of on the SR output. See setNeuralResolution
-    std::string neuralRuntimeDir; // signed Streamline / NR runtime bundle; empty selects executable directory / nr
+    uint32_t neuralStyle = 1;     // how neural rendering treats light and contrast: 0 standard, 1 natural, 2 cinematic
+    float neuralStrength = 1.0f;  // 0 .. 1: how much of its picture is shown over the game's own
+    std::string neuralRuntimeDir; // folder of the signed nvngx_dlssnr.dll; empty: nr in the executable's folder, then
+                                  // that folder
     uint32_t upscalePreset =
         0; // 0 = SDK default for the mode, 10..13 = render preset J K L M. Env GSR_UPSCALE_PRESET=auto|j|k|l|m
     float upscaleSharpness = 0.0f; // optional post sharpen of the upscaled 3D image, 0..1
@@ -392,6 +395,8 @@ public:
     // Where DLSS 5 runs when DLSS SR renders the world at a reduced size: false = on the SR output (output size),
     // true = on the reduced raster before SR, which then upscales the enhanced image. Resets both histories.
     void setNeuralResolution(bool renderResolution);
+    // Style (0 standard, 1 natural, 2 cinematic) and strength (0 .. 1) of neural rendering; applies to the next frame.
+    void setNeuralLook(uint32_t style, float strength);
     void setWaterRendering(bool modernWater, bool rayReflections, bool rayShadows = false,
                            bool rayGlobalIllumination = false);
     void setAmbientOcclusion(AmbientOcclusion mode);

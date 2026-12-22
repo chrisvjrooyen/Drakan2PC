@@ -37,6 +37,7 @@
 #include "model_motion.h"
 #include "nr_guides.h"
 #include "sr_combined.h"
+#include "dlssnr_ngx.h"
 #include "upscale_render_size.h"
 #include "d3d11_gpu_passes.h"
 #include "draw_state_cache.h"
@@ -495,6 +496,10 @@ struct D3D11Backend::Impl {
     std::unique_ptr<TemporalPipeline> tp; // after dev / ctx: destroyed first
     std::unique_ptr<nr::guides::Guides> neuralGuides;
     std::unique_ptr<sr_combined::Pipeline> combinedSr;
+    // DLSS 5 neural rendering: exists only while the option is on (it holds several hundred MiB of video memory).
+    std::unique_ptr<dlssnr::Session> neuralSession;
+    dlssnr::Tuning neuralTuning; // the options and their GSR_NR_* overrides
+    dlssnr::FailureGate neuralFailures;
     bool neuralEnabled = false;
     bool neuralAtRender = false; // NR on the reduced raster before SR (cfg.neuralAtRenderResolution / live setting)
     std::string neuralStatusText = "DLSS 5 neural rendering off";
@@ -528,6 +533,7 @@ struct D3D11Backend::Impl {
     SceneGuideCamera neuralPrevious;
     float neuralPreviousXY[2]{};
     bool neuralReset = true;
+    bool neuralHistoryValid = false; // the runtime saw the previous world of this history
     uint64_t neuralLastPresent = ~0ull;
     bool latchedNeuralWorld = false, latchedGameWorld = false;
     uint64_t latchedWorldEpoch = 0;
@@ -903,6 +909,15 @@ struct D3D11Backend::Impl {
     std::string neuralStatus() const;
     void setNeural(bool on);
     void retireNeural(const std::string& failure);
+    void setNeuralLook(uint32_t style, float strength);
+    struct NeuralPlan {
+        bool on = false, atRender = false;
+    };
+    NeuralPlan neuralPlan();
+    // One neural evaluation of `color` into `output` (may be the same texture) with this world's guides. False: the
+    // picture is unchanged.
+    bool evaluateNeural(ID3D11Texture2D* color, ID3D11Texture2D* output, const nr::guides::Textures& guides,
+                        bool reset);
     void makeSwapRtv();
     void resize(uint32_t w, uint32_t h);
 

@@ -267,6 +267,11 @@ static void testLoad() {
     CHECK(f.video.dlssNeuralResolution == "render");
     f = loadAll("[video]\ndlss_neural_resolution = half\n", "");
     CHECK(f.video.dlssNeuralResolution == "output"); // unknown value -> default
+    CHECK(f.video.dlssNeuralStyle == "natural" && f.video.dlssNeuralStrength == 1.0f);
+    f = loadAll("[video]\ndlss_neural_style = Cinematic\ndlss_neural_strength = 0.5\n", "");
+    CHECK(f.video.dlssNeuralStyle == "cinematic" && f.video.dlssNeuralStrength == 0.5f);
+    f = loadAll("[video]\ndlss_neural_style = 7\n", "");
+    CHECK(f.video.dlssNeuralStyle == "natural");
 }
 
 static void testWorldRate() {
@@ -380,6 +385,8 @@ static void testSaveMinimalDiff() {
     s.video.anisotropic = 8;
     s.video.dlssNeural = true;
     s.video.dlssNeuralResolution = "render";
+    s.video.dlssNeuralStyle = "standard";
+    s.video.dlssNeuralStrength = 0.6f;
     s.audio.volume = 80;
     st.render(s, a, b);
     CHECK(contains(a, "vsync = 0   ; keep\r\n"));
@@ -390,6 +397,8 @@ static void testSaveMinimalDiff() {
     CHECK(contains(a, "anisotropic = 8\r\n"));
     CHECK(contains(a, "dlss_neural = 1\r\n"));
     CHECK(contains(a, "dlss_neural_resolution = render\r\n"));
+    CHECK(contains(a, "dlss_neural_style = standard\r\n"));
+    CHECK(contains(a, "dlss_neural_strength = 0.60\r\n"));
     CHECK(contains(a, "volume = 80\r\n"));
     CHECK(contains(a, "device = Speakers (Realtek #2)\r\n"));
     CHECK(contains(a, "mystery = 42  # keep me\r\n"));

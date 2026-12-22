@@ -555,6 +555,7 @@ void D3D11Backend::Impl::createSwapchain() {
     makeSwapRtv();
 }
 
+// The folder with nvngx_dlssnr.dll: DRAKAN_DLSS_NEURAL_DIR, the play folder's nr, the play folder.
 std::wstring D3D11Backend::Impl::neuralDirectory() const {
     if (!cfg.neuralRuntimeDir.empty())
         return std::filesystem::u8path(cfg.neuralRuntimeDir).wstring();
@@ -562,18 +563,28 @@ std::wstring D3D11Backend::Impl::neuralDirectory() const {
     const DWORD n = GetModuleFileNameW(nullptr, executable, (DWORD)std::size(executable));
     if (!n || n >= std::size(executable))
         return {};
-    return (std::filesystem::path(executable).parent_path() / L"nr").wstring();
+    const auto folder = std::filesystem::path(executable).parent_path();
+    std::error_code ignored;
+    if (!std::filesystem::exists(folder / L"nr" / L"nvngx_dlssnr.dll", ignored) &&
+        std::filesystem::exists(folder / L"nvngx_dlssnr.dll", ignored))
+        return folder.wstring();
+    return (folder / L"nr").wstring();
 }
 
 bool D3D11Backend::Impl::neuralAvailable(std::string& status) const {
-    status = "DLSS 5 bridge is not included in this build";
-    return false;
+    return dlssnr::runtimePresent(dev.Get(), neuralDirectory(), status);
 }
 
 std::string D3D11Backend::Impl::neuralStatus() const {
     if (!cfg.neuralRendering || !neuralEnabled)
         return neuralStatusText;
-    return neuralPresentation.status(neuralStatusText);
+    std::string text = neuralPresentation.status(neuralStatusText);
+    if (neuralSession && neuralSession->timing().evaluations) {
+        char cost[96];
+        std::snprintf(cost, sizeof cost, " Costs %.1f ms of GPU time per frame.", neuralSession->timing().gpuMs);
+        text += cost;
+    }
+    return text;
 }
 
 void D3D11Backend::Impl::setNeural(bool on) {
@@ -584,6 +595,7 @@ void D3D11Backend::Impl::setNeural(bool on) {
         if (target->wstate == 1)
             finalizeWorld(*target);
         target->neuralState = 0;
+        target->neuralOutputEpoch = 0;
     }
     motionHistory.reset();
     motionOrdinals.clear();
@@ -595,34 +607,57 @@ void D3D11Backend::Impl::setNeural(bool on) {
     cfg.neuralRendering = on;
     upReset = true;
     camPrevValid = false;
+    neuralReset = true;
+    neuralHistoryValid = false;
+    neuralFailures = {};
+    neuralSession.reset(); // also gives the video memory back
+    neuralStatusText = "DLSS 5 neural rendering off";
+    const bool was = neuralEnabled;
     neuralEnabled = false;
-    neuralStatusText = on ? "DLSS 5 bridge is not included in this build" : "DLSS 5 neural rendering off";
+    if (on) {
+        setNeuralLook(cfg.neuralStyle, cfg.neuralStrength);
+        const auto start = std::chrono::steady_clock::now();
+        neuralSession = dlssnr::Session::open(dev.Get(), neuralDirectory(), neuralStatusText);
+        neuralEnabled = neuralSession != nullptr;
+        std::fprintf(stderr, "[dlss-nr] %s (%.0f ms)\n", neuralStatusText.c_str(),
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
+    if (was != neuralEnabled) {
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
+        depths.clear(); // depth buffers are readable while a pass needs them (createDepthTexture)
+    }
 }
 
+void D3D11Backend::Impl::setNeuralLook(uint32_t style, float strength) {
+    cfg.neuralStyle = style;
+    cfg.neuralStrength = strength;
+    dlssnr::Tuning t;
+    t.style = static_cast<dlssnr::Style>(style);
+    t.strength = strength;
+    // Test overrides of single options (docs/reference/dlss.md).
+    const auto number = [](const char* name, float fallback) {
+        const char* e = std::getenv(name);
+        return e && *e ? static_cast<float>(std::atof(e)) : fallback;
+    };
+    t.preset = static_cast<dlssnr::Preset>(static_cast<uint32_t>(number("GSR_NR_PRESET", 0.0f)));
+    t.style = static_cast<dlssnr::Style>(static_cast<uint32_t>(number("GSR_NR_STYLE", static_cast<float>(style))));
+    t.strength = number("GSR_NR_STRENGTH", strength);
+    t.detail = number("GSR_NR_DETAIL", t.detail);
+    t.tone = number("GSR_NR_TONE", t.tone);
+    t.skin = number("GSR_NR_SKIN", t.skin);
+    t.networkRatio = number("GSR_NR_RATIO", t.networkRatio);
+    t.characterMask = number("GSR_NR_MASK", 1.0f) != 0.0f;
+    neuralTuning = dlssnr::sanitized(t);
+}
+
+// After a failure: the game goes on with its own picture until the option is switched on again.
 void D3D11Backend::Impl::retireNeural(const std::string& failure) {
-    foreignContext(); // its passes and the upscaler use the context, partly through their own pointers
-    discardTemporalWorlds();
     neuralEnabled = false;
     neuralReset = true;
-    neuralWorldClosed = true;
+    neuralHistoryValid = false;
     neuralPresentation.reset();
-    motionHistory.reset();
-    motionOrdinals.clear();
-    motionWorldOpen = false;
-    objectScope = {};
-    if (combinedSr)
-        combinedSr->reset();
-    for (auto& target : rts)
-        target->neuralState = 0;
-    ctx->OMSetRenderTargets(0, nullptr, nullptr);
-    swapRtv.Reset();
-    ctx->Flush();
-    createSwapchain();
+    neuralSession.reset();
     neuralStatusText = "DLSS 5 disabled after failure: " + failure;
-    if (!swapRtv) {
-        ok = false;
-        neuralStatusText += "; presentation unavailable, restart required";
-    }
     std::fprintf(stderr, "[dlss-nr] %s\n", neuralStatusText.c_str());
 }
 
@@ -838,11 +873,14 @@ void D3D11Backend::Impl::applyLive(const LiveSettings& ls) {
     }
     if (ls.mask & L::F_NEURAL)
         setNeural(ls.neural);
+    if (ls.mask & L::F_NEURAL_LOOK)
+        setNeuralLook(ls.neuralStyle, ls.neuralStrength); // the next evaluation uses it, the history stays
     if ((ls.mask & L::F_NEURAL_RES) && ls.neuralRender != neuralAtRender) {
         // NR and SR now see different images: neither history carries over.
         discardTemporalWorlds();
         neuralAtRender = ls.neuralRender;
         neuralReset = true;
+        neuralHistoryValid = false;
         motionHistory.reset();
         if (neuralGuides)
             neuralGuides->reset();

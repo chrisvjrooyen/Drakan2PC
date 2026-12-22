@@ -110,9 +110,10 @@ public:
 #else
         c.unavailableSettings.insert({"subtitles.dialogue_scale", "video.ambient_occlusion"});
 #endif
-        require(Feature::SceneHooks, {"video.dlss", "video.dlss_neural", "video.dlss_neural_resolution",
-                                      "video.dlss_preset", "video.dlss_sharpness", "video.ray_shadows", "video.ray_gi",
-                                      "video.ray_reflections", "video.modern_water"});
+        require(Feature::SceneHooks,
+                {"video.dlss", "video.dlss_neural", "video.dlss_neural_resolution", "video.dlss_neural_style",
+                 "video.dlss_neural_strength", "video.dlss_preset", "video.dlss_sharpness", "video.ray_shadows",
+                 "video.ray_gi", "video.ray_reflections", "video.modern_water"});
         c.restartKeys = {"video.world_rate", "general.language", "general.cpu_affinity", "general.ui_prompts"};
         return c;
     }
