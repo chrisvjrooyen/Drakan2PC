@@ -3,10 +3,10 @@
 Goal: DLSS quality must cost less GPU time than DLSS off at 3840x2160 with render scale auto (5, a 2560x2560 target),
 modern water, ray reflections and ray shadows on. Machine: RTX 5080. Evidence: `build/review/dlss-gpu/`.
 
-The attached screen is 1920x1080. Numbers marked 4K come from runs whose borderless window was resized to 3840x2160 from
-outside with `PS2X_GS_SCALE=5`. Every one of them was checked in its log: screenshots of 3840x2160, DLSS quality from
-1706x1706 to 2560x2560. Numbers marked 1080p use the attached screen and scale auto (a 1536x1536 target, DLSS quality
-from 1024x1024).
+The attached screen was 1920x1080 until the morning of 23 December and is 3840x2160 since then. Numbers marked 4K come
+from runs with a borderless window of 3840x2160 and `PS2X_GS_SCALE=5`, resized from outside while the screen was smaller.
+Every one of them was checked in its log: screenshots of 3840x2160, DLSS quality from 1706x1706 to 2560x2560. Numbers marked
+1080p come from the 1920x1080 screen with scale auto (a 1536x1536 target, DLSS quality from 1024x1024).
 
 ## Baseline: why DLSS did not pay
 
@@ -89,6 +89,13 @@ for byte. `gsr_test_upscale_render_size` covers the sizes.
   guide pass compares within 4 steps to decide whether the motion belongs to the visible surface. A half-float format
   loses that. The size has to equal the depth buffer's, because Direct3D 11 needs both views to match. Drawing it costs
   0.03 to 0.05 ms, so there is memory to win here but no time.
+- **Window-sized output (`GSR_UPSCALE_BEYOND_TARGET`).** At 4K DLSS then goes from 2560x1440 to 3840x2160 instead of from
+  1706x1706 to 2560x2560. Surdana town, GPU ms, two runs one after the other: evaluate 1.10 to 1.33, ray pass 2.10 to 2.30,
+  write-back 0.14 to 0.18, display and present 0.23 to 0.29, together about 0.5 ms more. Fine edges and grass are slightly
+  crisper (`runs/beyond-4k-town/crops.png`, standing still, one picture each; motion not judged). At 1080p it is the other
+  way round, 1280x720 to 1920x1080 instead of 1024x1024 to 1536x1536: raster 1.12 to 1.02, ray pass 1.39 to 1.30, evaluate
+  0.49 to 0.46 (Islands, two separate runs), a slightly crisper picture, and a frame time without a clear difference (3.49 and
+  3.67 ms with a spread of about 1 ms). Off at both sizes: at 4K it costs time, at 1080p no gain in frame time is shown.
 - **An ultra performance mode.** Not measured, an estimate from the numbers above: it would render 853x853 for a
   2560x2560 target. NVIDIA's default there is preset L, 1.6 times the cost of K in the performance mode, against about
   0.3 ms less ray work. The picture would come from a ninth of the pixels.
@@ -129,8 +136,13 @@ before the CPU work of the same days reached this branch):
 Later runs with the other CPU work included, both on a loaded PC and therefore only an indication:
 
 - Canyons, 4K, build cdd8768e: 22.14 (off) and 22.45 ms (quality) with a spread of about 7 ms. The loss is no longer visible.
-- Surdana, 4K, build d4dd7b5d, paired by the DLSS CPU work: quality 0.42 ms slower, faster in 3 of 9 rounds. The GPU works
-  about 0.5 ms less than with DLSS off, and then waits longer for the ray pass thread.
+- Surdana, 4K, build d4dd7b5d, paired by the DLSS CPU work: quality 0.42 ms slower, faster in 3 of 9 rounds.
+- Surdana, 4K, build 5ecf47c1, second packing run: 8.75 ms (off) and 9.12 ms (quality) of mean frame time, quality slower
+  by 0.34 ms (0.19 to 0.39) in 4 of 4 pairs. The GPU works 5.97 ms with DLSS off and 5.51 ms with quality, and has no work for
+  2.78 and 3.61 ms of the frame.
+
+**So Surdana at 4K is a scene where DLSS quality does not pay.** It takes 0.5 ms of work off the GPU, but the GPU is not the
+limit there: it stands idle for a third of the frame. On the quiet PC the two modes were level.
 
 Where the GPU time goes at Surdana 4K (build 582276c1, one run, medians in milliseconds per frame):
 
@@ -180,8 +192,20 @@ does the work itself.
 pictures are equal. With `--cache-check` every packed byte is also compared with a fresh serial pack: 360 passes, no
 difference.
 
-Not measured in the game yet, so it is off: the PC was fully loaded by other programs. To measure it, run the game with
-`GSR_RAY_PARALLEL_PACK=1 GSR_DLSS_GPU_TOGGLE=2 GSR_DLSS_GPU_TOGGLE_PACK=1`: only the packing alternates every 2 s.
+Measured at Surdana 4K (build 5ecf47c1, `GSR_RAY_PARALLEL_PACK=1 GSR_DLSS_GPU_TOGGLE=2 GSR_DLSS_GPU_TOGGLE_PACK=1`: only the
+packing alternates every 2 s), two runs, neighbouring steps as pairs. **Under full load only**: other programs used 11 to 15
+of the 16 cores all the time. Pairs whose two steps differ by more than 1.5 cores are left out. Medians, milliseconds:
+
+| Run | DLSS | pairs | ray pass thread | frame | lower in | CPU time of the game per frame |
+| --- | --- | ---: | --- | --- | --- | --- |
+| 1 | off | 7 | -1.15 | -3.55 (-5.06 to +0.02) | 6 of 7 | -0.48 (-3.02 to +3.56) |
+| 1 | quality | 7 | -1.21 | -1.13 (-10.15 to +0.53) | 4 of 7 | +0.65 (-6.39 to +3.49) |
+| 2 | off | 5 | -1.13 | -0.03 (-0.32 to +0.86) | 3 of 5 | +0.53 (2 pairs) |
+| 2 | quality | 8 | -1.21 | -0.00 (-0.26 to +0.41) | 4 of 8 | -0.49 (-1.01 to +1.92) |
+
+The ray pass thread gets 1.2 ms shorter in 26 of 27 pairs. The frame does not: in the second run, whose frame times were
+steady, nothing changes. So the thread is not the limit of this scene under that load, and the switch stays off. On a quiet
+PC this is not measured.
 
 ### Written down, not built: the rest of the surface drain on the ray thread
 
@@ -247,7 +271,7 @@ For `docs/reference/env-flags.md`:
 > | `GSR_RAY_ATTRIBUTE_REUSE` | `0` | on | `0`: copy and compare the attributes of every model in every ray pass. |
 > | `GSR_UPSCALE_DIRECT_COMPOSE` | `0` | on | `0`: two passes from the upscaler's output to a target of the same size. |
 > | `GSR_UPSCALE_BEYOND_TARGET` | not `0` | off | DLSS writes the window's size when the window is larger than the target. |
-> | `GSR_RAY_PARALLEL_PACK` | not `0` | off | The ray pass packs the frame's triangles on a second thread, beside the models. |
+> | `GSR_RAY_PARALLEL_PACK` | not `0` | off | The ray pass packs the frame's triangles on a second thread, beside the models. Same bytes; shortens the ray pass thread, no gain in frame time measured (full load only). |
 > | `GSR_DLSS_GPU_TOGGLE` | seconds | off | Test: alternates the old and the new way of the changes above; logs `[dlss-gpu] now old` or `new`. |
 > | `GSR_DLSS_GPU_TOGGLE_PACK` | not `0` | off | Test: with the toggle above, only the packing on two threads alternates. |
 > | `GSR_WATER_COVERAGE_DEBUG` | `8` | off | Shows the water map: green and blue groups may hold water, red is water that the map misses. |
