@@ -267,8 +267,8 @@ performance (`GSR_FRAMEGEN_ALWAYS`, 4K window, build d4dd7b5d). There was no cra
 held at 30 fps the log counts 30 generated frames a second beside it.
 
 But **switching frame generation on froze the game for 21 s in 2 of 7 starts**, and afterwards modern water and ray shadows
-were off for the session. The other five starts took 49 to 63 ms. NR was on in all seven, so these runs do not say whether
-it is needed for the freeze. The stacks of the stalled threads point to the swap chain change and the ray pass:
+were off for the session. The other five starts took 49 to 63 ms. NR was on in five of the seven, both freezes among them,
+and off in the other two (1080p window, 30 fps), so these runs do not say whether it is needed for the freeze. The stacks of the stalled threads point to the swap chain change and the ray pass:
 
 - the window thread is in `startFrameGen`, in a Direct3D 11 call that waits for the graphics card;
 - the card waits for a ray pass that Direct3D 11 was already told to wait for;
