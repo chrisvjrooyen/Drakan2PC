@@ -510,13 +510,17 @@ surface::RayWater* D3D11Backend::Impl::rayPass() {
         });
 }
 
-void D3D11Backend::Impl::createSwapchain() {
+void D3D11Backend::Impl::createSwapchain(uint32_t width, uint32_t height) {
     closeSwapWait(); // a re-create must not leak the old waitable object or keep waiting on a dead swapchain
     HWND hwnd = (HWND)cfg.hwnd;
     RECT rc{};
     GetClientRect(hwnd, &rc);
-    swapW = cfg.windowWidth ? cfg.windowWidth : std::max<LONG>(rc.right - rc.left, 1);
-    swapH = cfg.windowHeight ? cfg.windowHeight : std::max<LONG>(rc.bottom - rc.top, 1);
+    if (!width || !height) { // the start: the size the window was asked for
+        width = cfg.windowWidth;
+        height = cfg.windowHeight;
+    }
+    swapW = width ? width : std::max<LONG>(rc.right - rc.left, 1);
+    swapH = height ? height : std::max<LONG>(rc.bottom - rc.top, 1);
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> ad;
     ComPtr<IDXGIFactory2> fac;
