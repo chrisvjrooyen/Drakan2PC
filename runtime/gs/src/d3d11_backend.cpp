@@ -21,7 +21,7 @@ inline void releaseBeforeWorkers(D3D11Backend::Impl& s) {
     s.joinPrewarm(); // its shader objects and ray device use the device
     s.tp.reset();    // release the upscaler before context/device teardown
     s.combinedSr.reset();
-    s.neuralHalf.reset();
+    s.neuralCompose.reset();
     s.neuralSession.reset();
     s.neuralGuides.reset();
     dlssShutdown(s.dev.Get());

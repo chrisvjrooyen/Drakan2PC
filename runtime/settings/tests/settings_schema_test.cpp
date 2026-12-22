@@ -290,6 +290,7 @@ void testRoundTrip() {
         owner.video.dlssNeural = true;
         CHECK(buildSettingsSchema(owner, shared).find("video.dlss_neural_style")->enabled);
         CHECK(buildSettingsSchema(owner, shared).find("video.dlss_neural_strength")->enabled);
+        CHECK(buildSettingsSchema(owner, shared).find("video.dlss_neural_keep_colors")->enabled);
         owner.video.dlssNeural = false;
         shared.caps.dlssNeural = false;
         CHECK(!buildSettingsSchema(owner, shared).find("video.dlss_neural"));

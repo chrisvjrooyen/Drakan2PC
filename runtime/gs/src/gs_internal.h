@@ -202,6 +202,7 @@ struct LiveSettings {
     NeuralResolution neuralResolution = NeuralResolution::Output; // F_NEURAL_RES
     uint32_t neuralStyle = 1;                                     // F_NEURAL_LOOK
     float neuralStrength = 1.0f;
+    bool neuralKeepColors = true;
     bool modernWater = false, rayReflections = false, rayShadows = false, rayGlobalIllumination = false;
     AmbientOcclusion ambientOcclusion = AmbientOcclusion::Off;
     framegen::Request frameGen; // F_FRAMEGEN

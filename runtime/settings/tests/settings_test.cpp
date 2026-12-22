@@ -280,6 +280,9 @@ static void testLoad() {
     CHECK(f.video.dlssNeuralStyle == "cinematic" && f.video.dlssNeuralStrength == 0.5f);
     f = loadAll("[video]\ndlss_neural_resolution = Half\n", "");
     CHECK(f.video.dlssNeuralResolution == "half");
+    CHECK(f.video.dlssNeuralKeepColors);
+    f = loadAll("[video]\ndlss_neural_keep_colors = 0\n", "");
+    CHECK(!f.video.dlssNeuralKeepColors);
     f = loadAll("[video]\ndlss_neural_style = 7\n", "");
     CHECK(f.video.dlssNeuralStyle == "natural");
 }
@@ -397,6 +400,7 @@ static void testSaveMinimalDiff() {
     s.video.dlssNeuralResolution = "render";
     s.video.dlssNeuralStyle = "standard";
     s.video.dlssNeuralStrength = 0.6f;
+    s.video.dlssNeuralKeepColors = false;
     s.audio.volume = 80;
     st.render(s, a, b);
     CHECK(contains(a, "vsync = 0   ; keep\r\n"));
@@ -409,6 +413,7 @@ static void testSaveMinimalDiff() {
     CHECK(contains(a, "dlss_neural_resolution = render\r\n"));
     CHECK(contains(a, "dlss_neural_style = standard\r\n"));
     CHECK(contains(a, "dlss_neural_strength = 0.60\r\n"));
+    CHECK(contains(a, "dlss_neural_keep_colors = 0\r\n"));
     CHECK(contains(a, "volume = 80\r\n"));
     CHECK(contains(a, "device = Speakers (Realtek #2)\r\n"));
     CHECK(contains(a, "mystery = 42  # keep me\r\n"));

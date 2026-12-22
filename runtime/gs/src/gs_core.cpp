@@ -2701,11 +2701,12 @@ void Renderer::setNeuralResolution(NeuralResolution resolution) {
         p.neuralResolution = resolution;
     });
 }
-void Renderer::setNeuralLook(uint32_t style, float strength) {
+void Renderer::setNeuralLook(uint32_t style, float strength, bool keepColors) {
     m_impl->queue([&](LiveSettings& p) {
         p.mask |= LiveSettings::F_NEURAL_LOOK;
         p.neuralStyle = style;
         p.neuralStrength = strength;
+        p.neuralKeepColors = keepColors;
     });
 }
 bool Renderer::neuralRenderingAvailable(std::string& status) const {
