@@ -1140,16 +1140,19 @@ bool D3D11Backend::Impl::evaluateNeural(ID3D11Texture2D* color, ID3D11Texture2D*
     ctx->OMSetRenderTargets(0, nullptr, nullptr); // the picture may still be bound
     dumpTemporalStage("neural-in", color);
     neuralCapture.before(ctx.Get(), color);
-    if (half && !neuralHalf)
-        neuralHalf = std::make_unique<dlssnr::HalfPass>(dev.Get(), ctx.Get());
+    const bool keepColors = cfg.neuralKeepColors, compose = half || keepColors;
+    if (!compose)
+        neuralCompose.reset();
+    else if (!neuralCompose)
+        neuralCompose = std::make_unique<dlssnr::ComposePass>(dev.Get(), ctx.Get());
     dlssnr::Frame f;
-    f.color = half ? neuralHalf->reduce(color, neuralStatusText) : color;
-    f.output = half ? neuralHalf->enhanced() : output;
+    f.color = compose ? neuralCompose->begin(color, half, neuralStatusText) : color;
+    f.output = compose ? neuralCompose->enhanced() : output;
     f.depth = guides.depth.texture;
     f.motion = guides.motion.texture;
     f.reset = reset || neuralReset || !neuralHistoryValid;
     const bool evaluated = f.color && neuralSession->evaluate(f, neuralTuning, neuralStatusText) &&
-                           (!half || neuralHalf->combine(color, output, neuralStatusText));
+                           (!compose || neuralCompose->combine(color, output, keepColors, neuralStatusText));
     neuralCapture.after(ctx.Get(), output, evaluated);
     if (evaluated) {
         neuralFailures.succeeded();

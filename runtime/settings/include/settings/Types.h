@@ -120,6 +120,7 @@ struct VideoSettings {
     std::string dlssNeuralResolution = "output"; // dlss_neural_resolution: output | render | half (the finished 3D
                                                  // picture, the reduced one before SR, half size + only its change)
     float dlssNeuralStrength = 1.0f;             // dlss_neural_strength: 0.1 .. 1, how much of its picture is shown
+    bool dlssNeuralKeepColors = true;            // dlss_neural_keep_colors: use only the brightness of its picture
     std::string dlssNeuralStyle = "natural";     // dlss_neural_style: natural | standard | cinematic
     bool operator==(const VideoSettings&) const = default;
 };

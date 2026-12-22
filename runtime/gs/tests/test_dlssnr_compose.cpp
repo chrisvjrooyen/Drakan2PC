@@ -1,5 +1,5 @@
-// DLSS 5 at half size without the model: what the two passes around it do. Runs on the software rasterizer.
-#include "dlssnr_half.h"
+// What the passes around the DLSS 5 model do to the picture, without the model. Runs on the software rasterizer.
+#include "dlssnr_compose.h"
 
 #include <DirectXPackedVector.h>
 #include <d3d11.h>
@@ -59,11 +59,11 @@ int main() {
     for (size_t i = 0; i < pixels.size(); ++i)
         pixels[i] = XMConvertFloatToHalf(static_cast<float>((i * 7919) % 256) / 255.0f);
     const auto picture = texture(kW, kH, &pixels);
-    gsr::dlssnr::HalfPass pass(device.Get(), context.Get());
+    gsr::dlssnr::ComposePass pass(device.Get(), context.Get());
     std::string status;
 
     // The small picture is the average of 2x2 pixels.
-    ID3D11Texture2D* const small4 = pass.reduce(picture.Get(), status);
+    ID3D11Texture2D* const small4 = pass.begin(picture.Get(), true, status);
     assert(small4);
     const auto reduced = read(small4);
     assert(reduced.size() == pixels.size() / 4);
@@ -78,8 +78,10 @@ int main() {
 
     // A model that changes nothing leaves the picture exactly as it was, also in place.
     context->CopyResource(pass.enhanced(), small4);
-    assert(pass.combine(picture.Get(), picture.Get(), status));
-    assert(read(picture.Get()) == pixels);
+    for (const bool keepColors : {false, true}) {
+        assert(pass.combine(picture.Get(), picture.Get(), keepColors, status));
+        assert(read(picture.Get()) == pixels);
+    }
 
     // An even change arrives everywhere, dark pixels stop at zero, and alpha stays the picture's.
     auto changed = reduced;
@@ -88,7 +90,7 @@ int main() {
     const auto model = texture(kW / 2, kH / 2, &changed);
     context->CopyResource(pass.enhanced(), model.Get());
     const auto output = texture(kW, kH, nullptr);
-    assert(pass.combine(picture.Get(), output.Get(), status));
+    assert(pass.combine(picture.Get(), output.Get(), false, status));
     const auto result = read(output.Get());
     for (size_t i = 0; i < result.size(); i += 4) {
         const float r = XMConvertHalfToFloat(pixels[i]), g = XMConvertHalfToFloat(pixels[i + 1]);
@@ -97,6 +99,32 @@ int main() {
         assert(result[i + 3] == pixels[i + 3]);
     }
     // Another picture between the two calls is refused.
-    assert(!pass.combine(output.Get(), output.Get(), status) && !status.empty());
-    std::puts("dlssnr half size: ok");
+    assert(!pass.combine(output.Get(), output.Get(), false, status) && !status.empty());
+
+    // The game's colours at full size: the model gets the picture itself, and only its brightness arrives. The ratios
+    // between the channels stay, also where the model asks for more than white allows.
+    assert(pass.begin(picture.Get(), false, status) == picture.Get());
+    context->CopyResource(pass.enhanced(), picture.Get());
+    assert(pass.combine(picture.Get(), output.Get(), true, status) && read(output.Get()) == pixels);
+    auto bluer = pixels;
+    for (size_t i = 0; i < bluer.size(); i += 4)
+        for (size_t c = 0; c < 3; ++c)
+            bluer[i + c] = XMConvertFloatToHalf(XMConvertHalfToFloat(pixels[i + c]) + (c == 2 ? 0.5f : 0.1f));
+    const auto tinted = texture(kW, kH, &bluer);
+    context->CopyResource(pass.enhanced(), tinted.Get());
+    assert(pass.combine(picture.Get(), output.Get(), true, status));
+    const auto kept = read(output.Get());
+    for (size_t i = 0; i < kept.size(); i += 4) {
+        const auto was = [&](size_t c) { return XMConvertHalfToFloat(pixels[i + c]); };
+        const auto is = [&](size_t c) { return XMConvertHalfToFloat(kept[i + c]); };
+        const float light = 0.2126f * was(0) + 0.7152f * was(1) + 0.0722f * was(2);
+        const float added = 0.2126f * 0.1f + 0.7152f * 0.1f + 0.0722f * 0.5f, dark = 1.0f / 256;
+        const float brightest = std::fmax(was(0), std::fmax(was(1), was(2)));
+        const float factor =
+            std::fmin((light + added + dark) / (light + dark), std::fmax(1.0f / std::fmax(brightest, 1e-4f), 1.0f));
+        for (size_t c = 0; c < 3; ++c)
+            assert(std::fabs(is(c) - was(c) * factor) < 0.004f && is(c) <= 1.002f);
+        assert(kept[i + 3] == pixels[i + 3]);
+    }
+    std::puts("dlssnr compose: ok");
 }

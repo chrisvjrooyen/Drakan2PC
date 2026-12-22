@@ -663,13 +663,15 @@ const std::vector<Field>& fields() {
         {"video", "dlss_neural_strength", false, GETF(video.dlssNeuralStrength, "%.2f"),
          SETF(video.dlssNeuralStrength),
          "how much of the DLSS 5 picture is shown over the game's own, 0.1 .. 1; costs the same at any value"},
+        {"video", "dlss_neural_keep_colors", false, GETB(video.dlssNeuralKeepColors), SETB(video.dlssNeuralKeepColors),
+         "1 = DLSS 5 changes only light and contrast and the colours stay the game's, 0 = its own colours too"},
         {"video", "dlss_neural_style", false, GETS(video.dlssNeuralStyle),
          [](Settings& s, const std::string& v) {
              const std::string u = lower(trim(v));
              if (u == "natural" || u == "standard" || u == "cinematic")
                  s.video.dlssNeuralStyle = u;
          },
-         "how DLSS 5 treats light and contrast: natural (keeps the game's tones) | standard | cinematic"},
+         "how DLSS 5 treats light and contrast: natural (changes the most) | standard | cinematic (the least)"},
         {"subtitles", "narration", false, GETB(subtitles.narration), SETB(subtitles.narration),
          "1 = show subtitles for the intro / outro narration (text files in the subtitles folder)"},
         {"subtitles", "size", false,

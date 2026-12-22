@@ -39,7 +39,7 @@
 #include "nr_guides.h"
 #include "sr_combined.h"
 #include "dlssnr_capture.h"
-#include "dlssnr_half.h"
+#include "dlssnr_compose.h"
 #include "dlssnr_ngx.h"
 #include "upscale_render_size.h"
 #include "d3d11_gpu_passes.h"
@@ -945,8 +945,8 @@ struct D3D11Backend::Impl {
     std::string neuralStatus() const;
     void setNeural(bool on);
     void retireNeural(const std::string& failure);
-    void setNeuralLook(uint32_t style, float strength);
-    std::unique_ptr<dlssnr::HalfPass> neuralHalf; // NeuralResolution::Half
+    void setNeuralLook(uint32_t style, float strength, bool keepColors);
+    std::unique_ptr<dlssnr::ComposePass> neuralCompose; // half size, or the game's colours
     struct NeuralPlan {
         bool on = false;
         NeuralResolution at = NeuralResolution::Output;
