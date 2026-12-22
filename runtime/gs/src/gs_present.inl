@@ -330,6 +330,8 @@ void GSR_IMPL::endFrame() {
                 prefetchReadback(*r, true);
     ++frame;
     // GSR_CPU_CUTS (on by default, 0 = off): the texture resolve and target refresh shortcuts.
+    streamCutsOld = streamCutsOff();
+    surfaceBuilder->setEagerWake(streamCutsOld);
     cpuCutsOld = !runtimeFlags().cpuCuts || cpuOffloadToggledOff();
     if (runtimeFlags().cpuOffloadVerify && frame % 600 == 0)
         std::fprintf(stderr,

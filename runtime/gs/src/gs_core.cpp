@@ -2,6 +2,8 @@
 // CLUT buffer, privileged registers. Draw calls are batched and handed to the D3D11 backend.
 #include "gs_internal.h"
 #include "draw_join.h"
+#include "packed_strips.h"
+#include "clut_load.h"
 #include "vertex_program_draw.h"
 #include "cpu_profile.h"
 #include "runtime_flags.h"
@@ -145,6 +147,8 @@ public:
     const DrawVertex* data() const { return m_data.get(); }
     void clear() { m_size = 0; }
     void push_back(const DrawVertex& v) { m_data[m_size++] = v; }
+    DrawVertex* end() { return m_data.get() + m_size; } // room for kMaxBatchVerts - size() vertices
+    void append(size_t count) { m_size += count; }      // written at end()
 
 private:
     std::unique_ptr<DrawVertex[]> m_data{new DrawVertex[kMaxBatchVerts]};
@@ -226,6 +230,12 @@ struct Renderer::Impl {
     PathState paths[3];
     bool packedVertexGroups = false;
     bool packedVertexGroupsLogged = false;
+    bool streamCuts = true; // GSR_STREAM_CUTS: packed strips and palettes the short way (chosen at each vblank)
+    bool streamCutsVerify = false;
+    struct StripCheck {
+        uint64_t runs = 0, vertices = 0, differ = 0, palettes = 0, paletteDiffer = 0;
+    } stripCheck;
+    std::vector<DrawVertex> stripExpect; // GSR_STREAM_CUTS_VERIFY
 
     // batch
     VertexBatch batch;
@@ -942,6 +952,14 @@ struct Renderer::Impl {
     void signalVblank() {
         if (joinToggle) // decides only later joins; segments already joined are drawn as joined
             joinOn = !terrainBatchingToggledOff();
+        streamCuts = !streamCutsOff();
+        if (streamCutsVerify && vsyncCount % 600 == 599)
+            std::fprintf(stderr,
+                         "[stream-cuts-verify] %llu strip runs, %llu vertices, %llu runs differ; %llu palettes, %llu "
+                         "differ\n",
+                         (unsigned long long)stripCheck.runs, (unsigned long long)stripCheck.vertices,
+                         (unsigned long long)stripCheck.differ, (unsigned long long)stripCheck.palettes,
+                         (unsigned long long)stripCheck.paletteDiffer);
         csr |= (1ull << 3);
         ++vsyncCount;
         csr ^= (1ull << 13);
@@ -1441,7 +1459,11 @@ struct Renderer::Impl {
 
         clut.is16 = is16;
         clut.cpsm = rpsm;
-        if (csm == 0) {
+        uint32_t expected[256];
+        const bool shortWay =
+            csm == 0 && streamCuts &&
+            clut_load::load(mem.data(), kVramSize, cbp, rpsm, is8, streamCutsVerify ? expected : clut.raw + base);
+        if (csm == 0 && (!shortWay || streamCutsVerify)) {
             // CSM1 entries lie in the first 16x16 pixels of the page at CBP (buffer width 1): fixed page offsets.
             const uint16_t* offsets = rpsm == PSM_CT16    ? pixel_pages::Page<PSM_CT16>::offsets().data()
                                       : rpsm == PSM_CT16S ? pixel_pages::Page<PSM_CT16S>::offsets().data()
@@ -1499,6 +1521,10 @@ struct Renderer::Impl {
             }
             if (base + j < 512)
                 clut.raw[base + j] = val;
+        }
+        if (shortWay && streamCutsVerify) {
+            ++stripCheck.palettes;
+            stripCheck.paletteDiffer += std::memcmp(clut.raw + base, expected, count * sizeof(uint32_t)) != 0;
         }
         clut.serial++;
         invalidateState();
@@ -2017,6 +2043,107 @@ struct Renderer::Impl {
         }
     }
 
+    void packedGroups(const uint8_t* data, uint32_t groups) {
+        for (uint32_t i = 0; i < groups; ++i, data += 64) {
+            handlePacked<R_ST>(data);
+            handlePacked<R_RGBAQ>(data + 16);
+            handlePacked<R_FOG>(data + 32);
+            handlePacked<R_XYZ2>(data + 48);
+        }
+    }
+
+    // The queued form of a packed group's vertex (kick).
+    Vtx queuedVertex(const uint8_t* group, packed_strips::Offset offset) const {
+        const DrawVertex d = packed_strips::vertexOf(group, offset);
+        Vtx v;
+        v.x = d.x;
+        v.y = d.y;
+        std::memcpy(&v.z, group + 56, 4);
+        v.r = group[16];
+        v.g = group[20];
+        v.b = group[24];
+        v.a = group[28];
+        v.fog = (uint8_t)d.fog;
+        v.s = d.s;
+        v.t = d.t;
+        v.q = d.q;
+        v.u = cu;
+        v.v = cv;
+        return v;
+    }
+
+    // A run of packed vertex groups of a triangle strip, converted in one pass (packed_strips.h). False: nothing was
+    // done, the caller takes the register path. Leaves the batch, the registers, the vertex queue and the counters as
+    // that path does: nothing inside a run writes a register the draw state depends on, so the state is looked at once.
+    bool packedStrip(const uint8_t* data, uint32_t groups) {
+        namespace ps = packed_strips;
+        const uint64_t attr = curAttr();
+        const bool gouraud = attr & 1, uv = attr & (1u << 5);
+        if (groups < 2 || (prim & 7) != 4 || qn > 2 || !gouraud || uv ||
+            batch.size() + 3u * (size_t)groups + 12 > kMaxBatchVerts)
+            return false;
+        if (streamCutsVerify) {
+            packedStripVerified(data, groups);
+            return true;
+        }
+        const Ctx& c = ctx[curCtx()];
+        const ps::Offset offset{(int32_t)(c.xyoffset & 0xFFFF), (int32_t)((c.xyoffset >> 32) & 0xFFFF)};
+        const uint32_t queued = (uint32_t)qn;
+        if (ps::firstDrawn(data, groups, queued) < groups) {
+            beginDraw(3);
+            DrawVertex before[2];
+            for (uint32_t i = 0; i < queued; ++i)
+                before[i] = toDV(q[i], false);
+            const ps::Counts n =
+                ps::expand(data, groups, offset, before, queued, dropsWrappedTriangles(batchState.flags), batch.end());
+            batch.append(3u * (size_t)n.triangles);
+            stats.primitives += n.primitives;
+            stats.triangles += n.triangles;
+        }
+        stats.vertices += groups;
+        const uint8_t* last = data + (groups - 1) * ps::kGroupBytes;
+        q[0] = queuedVertex(last - ps::kGroupBytes, offset);
+        q[1] = queuedVertex(last, offset);
+        qn = 2;
+        handlePacked<R_ST>(last);
+        handlePacked<R_RGBAQ>(last + 16);
+        handlePacked<R_FOG>(last + 32);
+        return true;
+    }
+
+    // GSR_STREAM_CUTS_VERIFY: the run is decoded both ways, the register path's result is kept.
+    void packedStripVerified(const uint8_t* data, uint32_t groups) {
+        namespace ps = packed_strips;
+        const Ctx& c = ctx[curCtx()];
+        const ps::Offset offset{(int32_t)(c.xyoffset & 0xFFFF), (int32_t)((c.xyoffset >> 32) & 0xFFFF)};
+        DrawVertex before[2];
+        const uint32_t queued = (uint32_t)qn;
+        for (uint32_t i = 0; i < queued; ++i)
+            before[i] = toDV(q[i], false);
+        stripExpect.resize(3u * (size_t)groups + 1);
+        const ps::Counts n = ps::expand(data, groups, offset, before, queued,
+                                        dropsWrappedTriangles(buildState(3).flags), stripExpect.data());
+        const Stats was = stats;
+        const bool draws = ps::firstDrawn(data, groups, queued) < groups;
+        packedGroups(data, groups);
+        const uint8_t* last = data + (groups - 1) * ps::kGroupBytes;
+        const Vtx end[2] = {queuedVertex(last - ps::kGroupBytes, offset), queuedVertex(last, offset)};
+        const auto same = [&](const Vtx& a, const Vtx& b) {
+            const DrawVertex x = toDV(a, false), y = toDV(b, false);
+            return std::memcmp(&x, &y, sizeof x) == 0 && a.z == b.z && a.u == b.u && a.v == b.v;
+        };
+        const size_t added = 3u * (size_t)n.triangles;
+        const bool equal = draws == (n.primitives != 0) && stats.primitives - was.primitives == n.primitives &&
+                           stats.triangles - was.triangles == n.triangles && qn == 2 && same(q[0], end[0]) &&
+                           same(q[1], end[1]) && batch.size() >= added &&
+                           std::memcmp(batch.end() - added, stripExpect.data(), added * sizeof(DrawVertex)) == 0;
+        ++stripCheck.runs;
+        stripCheck.vertices += groups;
+        if (!equal && stripCheck.differ++ < 8)
+            std::fprintf(stderr, "[stream-cuts-verify] strip of %u vertices differs (%u before it, %u triangles)\n",
+                         groups, queued, n.triangles);
+    }
+
     template <bool GroupVertices>
     void gifSubmit(uint32_t pathIdx, const uint8_t* data, uint32_t size) {
         PathState& ps = paths[pathIdx];
@@ -2071,12 +2198,9 @@ struct Renderer::Impl {
                                 packedVertexGroupsLogged = true;
                                 std::fprintf(stderr, "[gsr] packed vertex groups active\n");
                             }
-                            for (uint32_t i = 0; i < groups; ++i, data += 64) {
-                                handlePacked<R_ST>(data);
-                                handlePacked<R_RGBAQ>(data + 16);
-                                handlePacked<R_FOG>(data + 32);
-                                handlePacked<R_XYZ2>(data + 48);
-                            }
+                            if (!streamCuts || !packedStrip(data, groups))
+                                packedGroups(data, groups);
+                            data += groups * 64u;
                             ps.qwLeft -= groups * 4u;
                             size -= groups * 64u;
                             continue;
@@ -2200,6 +2324,8 @@ std::unique_ptr<Renderer> Renderer::create(const Config& cfg) {
     r->m_impl->cfg = cfg;
     const char* packedGroups = std::getenv("GSR_PACKED_VERTEX_GROUPS");
     r->m_impl->packedVertexGroups = !packedGroups || packedGroups[0] != '0';
+    r->m_impl->streamCuts = !streamCutsOff();
+    r->m_impl->streamCutsVerify = runtimeFlags().streamCutsVerify;
     r->m_impl->joinOn = runtimeFlags().terrainBatching.value_or(cfg.terrainBatching);
     if (const char* t = std::getenv("GSR_TERRAIN_BATCHING_TOGGLE"); t && std::atof(t) > 0)
         r->m_impl->joinToggle = true;
@@ -2255,6 +2381,13 @@ void Renderer::reset() {
     s.clut = ClutBuf{};
     s.invalidateState();
     s.csr = 0;
+}
+
+Renderer::PacketRun::PacketRun(Renderer& r) : m_renderer(r) {
+    m_renderer.m_impl->mtx.lock();
+}
+Renderer::PacketRun::~PacketRun() {
+    m_renderer.m_impl->mtx.unlock();
 }
 
 uint64_t Renderer::submitGifPacket(GifPath path, const uint8_t* data, uint32_t sizeBytes) {

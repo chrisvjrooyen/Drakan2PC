@@ -1,6 +1,7 @@
 // Drakan: GsrBridge - see include/runtime/gs/gs_gsr_bridge.h
 #include "ps2_perf.h"
 #include "input/ThreadBoost.h"
+#include "runtime/byte_log.h"
 #include "runtime/gs/gs_gsr_bridge.h"
 #include "runtime/ps2_memory.h"
 #include "../drakan_config.h"
@@ -117,7 +118,7 @@ struct AutoInternalScale {
 // queued in one locked append, instead of one lock and copy per XGKICK packet. Every other record the thread queues,
 // and every wait for the renderer, appends the staged records first, so the order seen by the renderer is unchanged.
 struct GifStage {
-    std::vector<uint8_t> records;
+    ps2x::ByteLog records;
     uint32_t depth = 0;
     GsrBridge::Impl* owner = nullptr;
 };
@@ -338,7 +339,7 @@ struct GsrBridge::Impl {
     std::unordered_map<uint64_t, std::shared_ptr<const gsr::SceneModels>> queuedModels;
     std::condition_variable qcv;       // worker waits for records
     std::condition_variable drainedCv; // producers wait for space / drain
-    std::vector<uint8_t> pending;
+    ps2x::ByteLog pending;
     bool busy = false;
     bool workerWaiting = false;                     // the worker sleeps on qcv: only then a producer has to wake it
     uint64_t queuedCommits = 0, retiredCommits = 0; // qmtx; at most two submitted frames
@@ -349,9 +350,8 @@ struct GsrBridge::Impl {
     static constexpr size_t kMaxPending = 96u << 20;
 
     template <typename T>
-    static void put(std::vector<uint8_t>& v, const T& x) {
-        const uint8_t* p = reinterpret_cast<const uint8_t*>(&x);
-        v.insert(v.end(), p, p + sizeof(T));
+    static void put(ps2x::ByteLog& v, const T& x) {
+        v.append(&x, sizeof(T));
     }
 
     void enqueueBegin(std::unique_lock<std::mutex>& lock, size_t incoming) {
@@ -380,7 +380,7 @@ struct GsrBridge::Impl {
         if (pending.empty()) {
             pending.swap(stage.records); // the worker took the previous queue: hand over the buffer, keep its spare
         } else {
-            pending.insert(pending.end(), stage.records.begin(), stage.records.end());
+            pending.append(stage.records.data(), stage.records.size());
         }
         stage.records.clear();
     }
@@ -419,6 +419,8 @@ struct GsrBridge::Impl {
     }
 
     void execute(uint32_t type, const uint8_t* p, uint32_t size);
+    size_t executeGifRun(const ps2x::ByteLog& work, size_t at); // returns where the next record starts
+    bool gifRuns = true; // worker only: GSR_STREAM_CUTS, asked at each vblank and display commit
     void workerMain();
 
     void pushSigToGsr() // synchronous mode / worker side
@@ -603,12 +605,48 @@ void GsrBridge::Impl::execute(uint32_t type, const uint8_t* p, uint32_t size) {
     }
 }
 
+// DRAKAN_FRAME_AUDIT: names a renderer record (or a run of GIF records) that took over 8 ms.
+static void traceSlowRecord(uint32_t type, std::chrono::steady_clock::time_point start) {
+    const auto took = std::chrono::steady_clock::now() - start;
+    if (took > std::chrono::milliseconds(8))
+        std::fprintf(stderr, "[ft] W %lld %u %lld\n",
+                     (long long)std::chrono::duration_cast<std::chrono::microseconds>(start.time_since_epoch()).count(),
+                     type, (long long)std::chrono::duration_cast<std::chrono::microseconds>(took).count());
+}
+
+// Executes the GIF record at `at` and the ones right after it, up to kGifRun, under one lock of the bridge and one of
+// the renderer: the larger levels queue about 20,000 short records a frame, and locking both for each took a tenth of
+// this thread. A GIF record never latches a display, so none of the per-record steps of workerMain applies to it. The
+// window thread announces itself (windowPresentWaiting) and gets its turn after the current record, as before.
+size_t GsrBridge::Impl::executeGifRun(const ps2x::ByteLog& work, size_t at) {
+    constexpr uint32_t kGifRun = 64;
+    std::unique_lock<std::recursive_mutex> r(rmtx, std::defer_lock);
+    {
+        drakan_runtime_profile::Scope profile(drakan_runtime_profile::WorkerLock);
+        r.lock();
+    }
+    gsr::Renderer::PacketRun run(*gs);
+    for (uint32_t n = 0; n < kGifRun; ++n) {
+        uint32_t size;
+        std::memcpy(&size, work.data() + at + 4, 4);
+        execute(RecGif, work.data() + at + 8, size);
+        at += 8u + ((size + 7u) & ~7u);
+        uint32_t next = 0;
+        if (at < work.size())
+            std::memcpy(&next, work.data() + at, 4);
+        if (next != RecGif || windowPresentWaiting.load(std::memory_order_acquire))
+            break;
+    }
+    return at;
+}
+
 void GsrBridge::Impl::workerMain() {
     drakan_input::boostThread(drakan_input::ThreadRole::Frame);
 #if defined(_WIN32)
     SetThreadDescription(GetCurrentThread(), L"GSWorker"); // shown by debuggers and in the PS2X_PERF line
 #endif
-    std::vector<uint8_t> work;
+    gifRuns = !gsr::streamCutsOff();
+    ps2x::ByteLog work;
     // The serial of a native display commit that was latched but whose present has not been waited for yet
     // (presentOverlap). The latch is a copy (latchDisplay composes the display image), so the next frame's draws do not
     // change what the window thread shows; only the next latch would replace it before it was shown.
@@ -648,6 +686,14 @@ void GsrBridge::Impl::workerMain() {
             uint32_t type, size;
             std::memcpy(&type, work.data() + at, 4);
             std::memcpy(&size, work.data() + at + 4, 4);
+            if (type == RecGif && gifRuns) {
+                const bool traced = frameTraceEnabled();
+                const auto start = traced ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+                at = executeGifRun(work, at);
+                if (traced)
+                    traceSlowRecord(type, start);
+                continue;
+            }
             // Only a display commit or a vblank latches (publishDisplay): every latched frame is still shown.
             if (owedHandoff && (type == RecDisplayCommit || type == RecVsync)) {
                 waitForHandoff(owedHandoff, true);
@@ -666,14 +712,8 @@ void GsrBridge::Impl::workerMain() {
                 const auto execStart =
                     traced ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 execute(type, work.data() + at + 8, size);
-                if (const auto took = traced ? std::chrono::steady_clock::now() - execStart
-                                             : std::chrono::steady_clock::duration::zero();
-                    traced && took > std::chrono::milliseconds(8))
-                    std::fprintf(
-                        stderr, "[ft] W %lld %u %lld\n",
-                        (long long)std::chrono::duration_cast<std::chrono::microseconds>(execStart.time_since_epoch())
-                            .count(),
-                        type, (long long)std::chrono::duration_cast<std::chrono::microseconds>(took).count());
+                if (traced)
+                    traceSlowRecord(type, execStart);
                 const auto after = latchProgress.latest();
                 if (after != before)
                     published = after;
@@ -686,6 +726,8 @@ void GsrBridge::Impl::workerMain() {
                 owedHandoff = published;
             else
                 waitForHandoff(published, nativeCommit);
+            if (type == RecDisplayCommit || type == RecVsync)
+                gifRuns = !gsr::streamCutsOff();
             if (type == RecDisplayCommit) {
                 {
                     std::lock_guard<std::mutex> lock(qmtx);
@@ -1073,14 +1115,12 @@ void GsrBridge::submitGif(uint8_t path, const uint8_t* data, uint32_t sizeBytes)
     }
     const uint32_t payload = 8u + sizeBytes;
     const uint32_t padded = (payload + 7u) & ~7u;
-    const auto record = [&](std::vector<uint8_t>& out) {
-        // Appended piece by piece: a resize would zero every packet before it is overwritten.
+    const auto record = [&](ps2x::ByteLog& out) {
         const uint32_t head[4] = {static_cast<uint32_t>(Impl::RecGif), payload, static_cast<uint32_t>(path), sizeBytes};
-        const auto* headBytes = reinterpret_cast<const uint8_t*>(head);
-        out.insert(out.end(), headBytes, headBytes + sizeof head);
-        out.insert(out.end(), data, data + sizeBytes);
-        static constexpr uint8_t kPadding[8]{};
-        out.insert(out.end(), kPadding, kPadding + (padded - payload));
+        uint8_t* const at = out.extend(sizeof head + sizeBytes + (padded - payload));
+        std::memcpy(at, head, sizeof head);
+        std::memcpy(at + sizeof head, data, sizeBytes);
+        std::memset(at + sizeof head + sizeBytes, 0, padded - payload);
     };
     GifStage& stage = t_stage;
     if (stage.depth != 0u && (stage.owner == &s || stage.records.empty())) {
@@ -1113,8 +1153,7 @@ void GsrBridge::noteVuUpload(uint32_t vuAddr, uint32_t qwCount, const float* row
     Impl::put(s.pending, static_cast<uint32_t>(8u + 112u));
     Impl::put(s.pending, vuAddr);
     Impl::put(s.pending, qwCount);
-    s.pending.insert(s.pending.end(), reinterpret_cast<const uint8_t*>(rows),
-                     reinterpret_cast<const uint8_t*>(rows) + 112u);
+    s.pending.append(rows, 112u);
     const bool wake = s.workerWaiting;
     lock.unlock();
     if (wake)
@@ -1138,7 +1177,7 @@ void GsrBridge::noteSceneCamera(const gsr::SceneGuideCamera& camera) {
     Impl::put(s.pending, static_cast<uint32_t>(Impl::RecScene));
     Impl::put(s.pending, static_cast<uint32_t>(sizeof camera));
     const auto* data = reinterpret_cast<const uint8_t*>(&camera);
-    s.pending.insert(s.pending.end(), data, data + sizeof camera);
+    s.pending.append(data, sizeof camera);
     const bool wake = s.workerWaiting;
     lock.unlock();
     if (wake)
@@ -1157,7 +1196,7 @@ void GsrBridge::noteObjectMotion(const gsr::ObjectMotionScope& scope) {
     Impl::put(s.pending, static_cast<uint32_t>(Impl::RecObject));
     Impl::put(s.pending, static_cast<uint32_t>(sizeof scope));
     const auto* data = reinterpret_cast<const uint8_t*>(&scope);
-    s.pending.insert(s.pending.end(), data, data + sizeof scope);
+    s.pending.append(data, sizeof scope);
     const bool wake = s.workerWaiting;
     lock.unlock();
     if (wake)
@@ -1413,7 +1452,7 @@ void GsrBridge::commitDisplay(const uint64_t* words) {
     Impl::put(s.pending, static_cast<uint32_t>(Impl::RecDisplayCommit));
     Impl::put(s.pending, static_cast<uint32_t>(sizeof(snapshot)));
     const auto* data = reinterpret_cast<const uint8_t*>(snapshot);
-    s.pending.insert(s.pending.end(), data, data + sizeof(snapshot));
+    s.pending.append(data, sizeof(snapshot));
     const uint64_t ticket = ++s.queuedCommits;
     const bool wake = s.workerWaiting;
     lock.unlock();
@@ -1457,8 +1496,7 @@ void GsrBridge::vsync(uint64_t vsyncTick, const uint64_t* words) {
     std::unique_lock<std::mutex> lock = s.lockProducer();
     Impl::put(s.pending, static_cast<uint32_t>(Impl::RecVsync));
     Impl::put(s.pending, static_cast<uint32_t>(sizeof(snapshot)));
-    s.pending.insert(s.pending.end(), reinterpret_cast<const uint8_t*>(snapshot),
-                     reinterpret_cast<const uint8_t*>(snapshot) + sizeof(snapshot));
+    s.pending.append(snapshot, sizeof(snapshot));
     const bool wake = s.workerWaiting;
     lock.unlock();
     if (wake)
@@ -1714,14 +1752,14 @@ void GsrBridge::noteSceneGeometry(const gsr::SceneGeometry& geometry) {
     Impl::put(s.pending, uint32_t(Impl::RecGeometry));
     Impl::put(s.pending, size);
     const auto* identity = reinterpret_cast<const uint8_t*>(&geometry.identity);
-    s.pending.insert(s.pending.end(), identity, identity + 8);
+    s.pending.append(identity, 8);
     Impl::put(s.pending, geometry.layers);
     Impl::put(s.pending, geometry.waterLayers);
     const auto* topology = reinterpret_cast<const uint8_t*>(&geometry.topology);
-    s.pending.insert(s.pending.end(), topology, topology + 8);
+    s.pending.append(topology, 8);
     const auto* data = reinterpret_cast<const uint8_t*>(geometry.triangles.data());
     if (size > 24)
-        s.pending.insert(s.pending.end(), data, data + size - 24);
+        s.pending.append(data, size - 24);
     const bool wake = s.workerWaiting;
     lock.unlock();
     if (wake)
@@ -1747,7 +1785,7 @@ void GsrBridge::noteSceneModels(std::shared_ptr<const gsr::SceneModels> models) 
     Impl::put(s.pending, uint32_t(Impl::RecModels));
     Impl::put(s.pending, uint32_t(8));
     const auto* data = reinterpret_cast<const uint8_t*>(&ticket);
-    s.pending.insert(s.pending.end(), data, data + 8);
+    s.pending.append(data, 8);
     const bool wake = s.workerWaiting;
     lock.unlock();
     if (wake)

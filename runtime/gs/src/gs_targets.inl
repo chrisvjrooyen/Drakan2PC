@@ -289,10 +289,23 @@ bool GSR_IMPL::beginTargetUpload(uint32_t psm, uint32_t bp, uint32_t bw, uint32_
         }
     // Rows of these targets that memory already leads must reach the GPU before the rows are claimed below.
     for (auto& r : rts)
-        if (r->dirty && touchesUpload(*r))
-            syncRT(*r);
+        if (r->dirty && touchesUpload(*r)) {
+            if (const rt_sync::Rows claimed = claimedRows(*r); claimed.end)
+                syncRows(*r, claimed);
+            else
+                syncRT(*r);
+        }
     uploadActive = true;
     return true;
+}
+
+// The page rows of a target that an upload brings up to date on the GPU. The game streams textures into the memory
+// below its small scratch targets; of such a target only the rows with undelivered draws are claimed. Memory leads the
+// other rows anyway, and a draw or a sample that wants them refreshes them first (rt_sync_rows.h). {0, 0}: all rows.
+rt_sync::Rows GSR_IMPL::claimedRows(const RT& rt) const {
+    if (streamCutsOld || !rt_sync::lazySyncTarget(rt))
+        return {};
+    return rt_sync::pageRows(rt.dy0, std::min(rt.dy1, rt.h), rt.pageH(), (uint32_t)rt.rowStamp.size());
 }
 
 bool GSR_IMPL::uploadCovers(uint32_t block) const {
@@ -346,6 +359,12 @@ void GSR_IMPL::completeTargetUpload(uint32_t, uint32_t, uint32_t, uint32_t, uint
         uint32_t y0, y1;
         if (!uploadRows(rt, y0, y1))
             continue;
+        if (const rt_sync::Rows claimed = claimedRows(rt); claimed.end) {
+            y0 = std::max(y0, claimed.first * ph);
+            y1 = std::min(y1, claimed.end * ph);
+            if (y0 >= y1)
+                continue;
+        }
         bool touched = false;
         // Blocks of consecutive applied uploads accumulate while nothing else wrote to the target in between.
         if (apply && (rt.cleanWrites != rt.writes || rt.cleanBlocks.empty())) {

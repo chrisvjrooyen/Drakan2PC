@@ -766,6 +766,13 @@ int main() {
         producer = std::async(std::launch::async, [&] { queued->commitDisplay(); });
         check(producer.wait_for(std::chrono::milliseconds(5)) == std::future_status::timeout);
         // Both transactions are now queued; neither may observe later storage.
+        for (int wait = 0; wait < 400; ++wait) { // the producer's thread may start late on a busy machine
+            std::unique_lock<std::mutex> lock(q.qmtx);
+            if (q.queuedCommits == 2)
+                break;
+            lock.unlock();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
         {
             std::lock_guard<std::mutex> lock(q.qmtx);
             check(q.queuedCommits == 2);
@@ -857,7 +864,9 @@ int main() {
         auto& records = t_stage.records;
         for (uint32_t bytes : {16u, 21u, 32u}) {
             const std::vector<uint8_t> packet(bytes, 0xabu);
-            records.assign(256, 0xffu);
+            const std::vector<uint8_t> dirt(256, 0xffu); // the padding must not depend on what the buffer held
+            records.clear();
+            std::memcpy(records.extend(dirt.size()), dirt.data(), dirt.size());
             records.clear();
             t_stage.depth = 1;
             gif->submitGif(2, packet.data(), bytes);
@@ -867,7 +876,7 @@ int main() {
             check(std::memcmp(records.data(), head, sizeof head) == 0);
             check(std::memcmp(records.data() + 16, packet.data(), bytes) == 0);
             for (size_t i = 16u + bytes; i < records.size(); ++i)
-                check(records[i] == 0);
+                check(records.data()[i] == 0);
         }
         records.clear();
         t_stage.owner = nullptr;

@@ -274,6 +274,19 @@ public:
     uint64_t submitGifPacket(GifPath path, const uint8_t* data, uint32_t sizeBytes);
     void processGIFPacket(const uint8_t* data, uint32_t sizeBytes) { submitGifPacket(GifPath::Path3, data, sizeBytes); }
 
+    // Holds the renderer's lock while a caller submits several short packets in a row (about 20,000 a frame in the
+    // larger levels); the calls inside only count the lock. Keep it short: other threads wait for it.
+    class PacketRun {
+    public:
+        explicit PacketRun(Renderer& r);
+        ~PacketRun();
+        PacketRun(const PacketRun&) = delete;
+        PacketRun& operator=(const PacketRun&) = delete;
+
+    private:
+        Renderer& m_renderer;
+    };
+
     // Write one GS general register (the A+D / PS2Recomp GS::writeRegister path). regAddr = 0x00..0x62.
     void writeRegister(uint8_t regAddr, uint64_t value);
 
@@ -515,6 +528,10 @@ bool dlssCanyonToggledOff();
 // GSR_CPU_OFFLOAD_TOGGLE=<s> (test only): the same for the CPU cuts of 17 November 2026 (the renderer's texture
 // resolve and target refresh shortcuts); logs "[cpu-offload] now old|new at <us>".
 bool cpuOffloadToggledOff();
+
+// The GIF stream shortcuts (GSR_STREAM_CUTS) are off: by GSR_STREAM_CUTS=0, or in this phase of
+// GSR_STREAM_CUTS_TOGGLE=<s> (A/B in one run). Each user asks at a frame boundary.
+bool streamCutsOff();
 // GSR_TERRAIN_BATCHING_TOGGLE=<s> (test only): [video] terrain_batching is on in the first and off in every second
 // period of s seconds (latched at the vblank), so it is measured in one run; logs "[terrain-batching] now old|new".
 bool terrainBatchingToggledOff();

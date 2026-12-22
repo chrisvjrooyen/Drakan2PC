@@ -303,6 +303,10 @@ public:
         if (completed_ == submitted_)
             return;
         ++drainWaits_;
+        if (!assist_ && parked_ && !queue_.empty()) { // jobs too few to have woken it (enqueue)
+            parked_ = false;
+            wake_.notify_one();
+        }
         if (!assist_ || queue_.empty() || (workerBusy_ && queue_.size() < kBatchSize)) {
             CpuProfile::Scope wait(profile, CpuProfile::SurfaceWait);
             done_.wait(lock, [this] { return completed_ == submitted_; });
@@ -336,6 +340,8 @@ public:
         lock.unlock(); // discard any surplus vertex storage outside the queue lock
     }
     uint64_t drainWaits() const { return drainWaits_; }
+    // GSR_STREAM_CUTS=0 (comparison): the thread is woken for every draw that finds the queue empty. Producer side.
+    void setEagerWake(bool on) { eagerWake_ = on; }
 
 private:
     static unsigned currentMathMode() {
@@ -384,9 +390,14 @@ private:
         bool wake;
         {
             std::lock_guard lock(mutex_);
-            wake = queue_.empty();
+            // Waking a parked thread costs more than most draws take to reconstruct, and a draw usually found it parked
+            // again. It is woken for a whole batch; a few draws left over at the end wait for the drain, which runs
+            // them on the producer.
+            wake = eagerWake_ ? queue_.empty() : parked_ && (queue_.size() + 1 >= kBatchSize || job.task);
             queue_.push_back(std::move(job));
             ++submitted_;
+            if (wake)
+                parked_ = false;
         }
         if (wake)
             wake_.notify_one();
@@ -397,7 +408,12 @@ private:
         std::array<Job, kBatchSize> batch;
         std::unique_lock lock(mutex_);
         for (;;) {
-            wake_.wait(lock, [this] { return stop_ || (!producerJoining_ && !queue_.empty()); });
+            const auto work = [this] { return stop_ || (!producerJoining_ && !queue_.empty()); };
+            while (!work()) {
+                parked_ = true;
+                wake_.wait(lock);
+            }
+            parked_ = false;
             if (queue_.empty())
                 return;
             const size_t count = std::min(batch.size(), queue_.size());
@@ -437,6 +453,8 @@ private:
     std::vector<std::vector<DrawVertex>> spare_;
     uint64_t submitted_ = 0, completed_ = 0, drainWaits_ = 0;
     bool stop_ = false, workerBusy_ = false, producerJoining_ = false;
+    bool parked_ = false;    // the thread waits for wake_ and nobody has notified it yet
+    bool eagerWake_ = false; // producer only
     std::thread thread_;
 };
 
@@ -452,6 +470,7 @@ struct DrawInput {
     GsDrawState s{};
     bool nativeWaterPass = false, haveTex = false, texIsRT = false, residentWater = false;
     uint8_t texMinimumAlpha = 0;
+    float vertexAlpha = -1; // the smallest vertex alpha of the draw when the caller has it; negative: taken here
     uint32_t reflectionTexture = ~0u;
     bool streamed = false; // a vertex-program batch (GSR_SURFACE_STATS)
 };
@@ -467,9 +486,12 @@ inline bool drawParams(const DrawInput& in, const DrawVertex* v, uint32_t count,
         in.nativeWaterPass || (in.residentWater && zmsk && in.haveTex && !in.texIsRT && (s.flags & DF_ABE));
     bool constantAlphaPass = false;
     const uint32_t alphaTest = uint32_t(bitsOf(s.test, 1, 3)), alphaRef = uint32_t(bitsOf(s.test, 4, 8));
-    float vertexAlpha = 255;
-    for (uint32_t i = 0; i < count; ++i)
-        vertexAlpha = std::min(vertexAlpha, v[i].a);
+    float vertexAlpha = in.vertexAlpha;
+    if (vertexAlpha < 0) {
+        vertexAlpha = 255;
+        for (uint32_t i = 0; i < count; ++i)
+            vertexAlpha = std::min(vertexAlpha, v[i].a);
+    }
     const bool textureAlpha = in.haveTex && bitsOf(s.tex0, 34, 1) != 0;
     if ((!textureAlpha || (bitsOf(s.tex0, 35, 2) == 0 && vertexAlpha >= 128)) &&
         ((alphaTest == 5 && (textureAlpha ? in.texMinimumAlpha : vertexAlpha) >= alphaRef) ||

@@ -25,6 +25,7 @@
 //   kCaps.readbackPrefetch   prefetchReadback
 //   kCaps.readbackVerify     verifyRTBlocks
 #include "gs_solid_mirror.h"
+#include "packed_strips.h"
 #include "title_backdrop.h"
 
 #include <chrono>
@@ -418,17 +419,14 @@ void GSR_IMPL::decodeTarget(Draw& d) {
     d.sy0 = (int)bitsOf(s.scissor, 32, 11);
     d.sy1 = (int)bitsOf(s.scissor, 48, 11);
 
-    float minx = 1e30f, miny = 1e30f, maxx = -1e30f, maxy = -1e30f;
-    for (uint32_t i = 0; i < d.count; ++i) {
-        minx = std::min(minx, d.v[i].x);
-        maxx = std::max(maxx, d.v[i].x);
-        miny = std::min(miny, d.v[i].y);
-        maxy = std::max(maxy, d.v[i].y);
-    }
-    d.minx = minx;
-    d.miny = miny;
-    d.maxx = maxx;
-    d.maxy = maxy;
+    const packed_strips::Bounds b =
+        streamCutsOld ? packed_strips::boundsScalar(d.v, d.count) : packed_strips::boundsOf(d.v, d.count);
+    d.minx = b.minx;
+    d.miny = b.miny;
+    d.maxx = b.maxx;
+    d.maxy = b.maxy;
+    d.minFog = b.minFog;
+    d.minAlpha = b.minAlpha;
 }
 
 // Debug (surface_pick setting): print the triangle under a picked screen point and its world position.
@@ -749,6 +747,7 @@ void GSR_IMPL::submitRaySurfaces(Draw& d) {
         in.residentWater = residentScene.waterCount != 0;
         in.texMinimumAlpha = d.tb.minimumAlpha;
         in.reflectionTexture = d.tb.reflectionTexture;
+        in.vertexAlpha = streamCutsOld ? -1.0f : d.minAlpha;
         // From here the target's list belongs to this world, whether or not this draw is eligible (the submission
         // starts it at the first draw that reaches it).
         rt->surfaceSubmittedEpoch = motionEpoch;
@@ -1243,9 +1242,7 @@ void GSR_IMPL::classifyHudDraw(Draw& d) {
     // Late transparent world draws (including the equipped weapon's
     // glint) can arrive after EndWorld. Phase alone does not make their
     // perspective triangles HUD elements, even over a screen corner.
-    float minFog = 255.0f;
-    for (uint32_t i = 0; i < count; ++i)
-        minFog = std::min(minFog, v[i].fog);
+    const float minFog = d.minFog;
     const bool hudWorldTriangle =
         !(s.flags & DF_SPRITE) &&
         (perspectiveTriangle || ((s.flags & DF_FGE) && !hud::screenTextTriangles(haveTex && !(s.flags & DF_FST),
