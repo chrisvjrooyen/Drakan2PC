@@ -239,9 +239,8 @@ inline bool fixedForm(const GsDrawState& s, rhi::BlendOp& bop, rhi::BlendFactor&
 // the same: the blend runs in the fixed-function blender (it blends the primitives of a draw in their order; the
 // shader blend reads a copy of the target taken before the draw), no alpha-failure pass (it would run after all the
 // segments instead of after each), a depth-tested world draw (the classification does not depend on the vertices),
-// and none of the per-draw users of the vertices that see a batch differently from its parts (terrain layers, object
-// motion under a scope). The ray surfaces are submitted segment by segment, as the segments' own draws would
-// (submitRaySurfaces). The texture checks follow in draw() (resolveJoined).
+// and none of the per-draw users of the vertices that see a batch differently from its parts (surfaces, terrain
+// layers, object motion under a scope). The texture checks follow in draw() (resolveJoined).
 void GSR_IMPL::drawSegments(const DrawSegment* segments, uint32_t segmentCount, const DrawVertex* v, uint32_t count) {
     const GsDrawState& s = *segments[0].state;
     const uint32_t atst = (uint32_t)bitsOf(s.test, 1, 3), afail = (uint32_t)bitsOf(s.test, 12, 2);
@@ -257,8 +256,9 @@ void GSR_IMPL::drawSegments(const DrawSegment* segments, uint32_t segmentCount, 
                             hudScale >= 0.999f && std::fabs(hudSize - 1.0f) <= 0.001f);
     bool join = segmentCount > 1 && phaseFree && fixedFunctionBlend() && (s.frame >> 32) == 0 &&
                 !((s.test >> 14) & 1) && !failPass && ((s.test >> 16) & 1) && bitsOf(s.test, 17, 2) >= 2 &&
-                (!(s.flags & DF_ABE) || draw_blend::fixedForm(s, bop, sf, df)) && !nativeWaterPass &&
-                !runtimeFlags().surfaceAudit && !runtimeFlags().surfacePick && drawStop < 0 && skipA < 0;
+                (!(s.flags & DF_ABE) || draw_blend::fixedForm(s, bop, sf, df)) && !modernWater && !rayShadows &&
+                !rayReflections && !rayGlobalIllumination && !runtimeFlags().surfaceAudit &&
+                !runtimeFlags().surfacePick && drawStop < 0 && skipA < 0;
     if constexpr (kCaps.vertexPrograms)
         join = join && !programBatch;
     if constexpr (kCaps.terrainDetail)
@@ -283,8 +283,8 @@ void GSR_IMPL::drawSegments(const DrawSegment* segments, uint32_t segmentCount, 
 
 // The textures of the segments of a joined draw that are not clipped away (joinKept), in order; `tb` gets the first.
 // False (the draw is refused and drawSegments draws the segments one by one) when one does not resolve or would bind
-// differently from the first: a render target, menu or font artwork, a material map, lava next to another ground,
-// another upscale factor or mip count (the constants of the draw hold one of each).
+// differently from the first: a render target, menu or font artwork, a material map, another upscale factor or mip
+// count (the constants of the draw hold one of each).
 bool GSR_IMPL::resolveJoined(TexBind& tb) {
     joinTextures.resize(joinCount);
     bool first = true;
@@ -299,7 +299,7 @@ bool GSR_IMPL::resolveJoined(TexBind& tb) {
         if (first) {
             tb = t;
             first = false;
-        } else if (t.factor != tb.factor || t.mxl != tb.mxl || t.volcanicLava != tb.volcanicLava)
+        } else if (t.factor != tb.factor || t.mxl != tb.mxl)
             return false;
     }
     return !first;
@@ -558,15 +558,20 @@ bool GSR_IMPL::clipJoinedSegments(Draw& d) {
     const int sx0 = d.sx0, sy0 = d.sy0, sx1 = d.sx1, sy1 = d.sy1;
     uint32_t joinKeptCount = 0;
     joinKept.assign(joinCount, 0);
-    joinAlpha.assign(joinCount, -1.0f);
     int ux0 = 1 << 30, uy0 = 1 << 30, ux1 = -1, uy1 = -1;
     for (uint32_t i = 0; i < joinCount; ++i) {
-        const packed_strips::Bounds b = packed_strips::boundsOf(d.v + joinSegments[i].first, joinSegments[i].count);
-        joinAlpha[i] = b.minAlpha;
-        const int x0 = std::max(std::max(sx0, (int)std::floor(b.minx)), 0);
-        const int y0 = std::max(std::max(sy0, (int)std::floor(b.miny)), 0);
-        const int x1 = std::min(std::min(sx1, (int)std::ceil(b.maxx)), (int)rt->w - 1);
-        const int y1 = std::min(std::min(sy1, (int)std::ceil(b.maxy)), (int)rt->h - 1);
+        const DrawVertex* sv = d.v + joinSegments[i].first;
+        float mnx = 1e30f, mny = 1e30f, mxx = -1e30f, mxy = -1e30f;
+        for (uint32_t j = 0; j < joinSegments[i].count; ++j) {
+            mnx = std::min(mnx, sv[j].x);
+            mxx = std::max(mxx, sv[j].x);
+            mny = std::min(mny, sv[j].y);
+            mxy = std::max(mxy, sv[j].y);
+        }
+        const int x0 = std::max(std::max(sx0, (int)std::floor(mnx)), 0);
+        const int y0 = std::max(std::max(sy0, (int)std::floor(mny)), 0);
+        const int x1 = std::min(std::min(sx1, (int)std::ceil(mxx)), (int)rt->w - 1);
+        const int y1 = std::min(std::min(sy1, (int)std::ceil(mxy)), (int)rt->h - 1);
         if (joinSegments[i].count == 0 || x1 < x0 || y1 < y0)
             continue;
         joinKept[i] = 1;
@@ -726,38 +731,27 @@ void GSR_IMPL::submitRaySurfaces(Draw& d) {
     if ((modernWater || rayShadows || rayReflections || rayGlobalIllumination) &&
         (engineWorldOpen || pendingTemporalEnd) && surface::surfaceCameraAccepted(surfaceSource, pendingTemporalEnd) &&
         rt->w >= surfaceSource.frameWidth && rt->h >= surfaceSource.frameHeight &&
-        (nativeWaterPass || (d.zte && d.ztst >= 2)) && !(s.flags & (DF_SPRITE | DF_LINE | DF_POINT))) {
+        (nativeWaterPass || (d.zte && d.ztst >= 2)) && !(s.flags & (DF_SPRITE | DF_LINE | DF_POINT)) &&
+        d.count % 3 == 0) {
         CpuProfile::Scope surfaceProfile(cpuProfile, CpuProfile::DrawSurface);
-        const auto submit = [&](const GsDrawState& state, const TexBind& tb, const DrawVertex* v, uint32_t count,
-                                float minAlpha) {
-            if (count % 3 != 0)
-                return;
-            surface::DrawInput in;
-            in.list = &rt->surface;
-            in.epoch = motionEpoch;
-            in.firstOfEpoch = rt->surfaceSubmittedEpoch != motionEpoch;
-            in.camera = pendingTemporalEnd ? rt->neuralCamera : surfaceSource;
-            in.cameraSerial = surfaceSource.serial;
-            in.s = state;
-            in.nativeWaterPass = nativeWaterPass;
-            in.haveTex = d.haveTex;
-            in.texIsRT = tb.isRT;
-            in.residentWater = residentScene.waterCount != 0;
-            in.texMinimumAlpha = tb.minimumAlpha;
-            in.reflectionTexture = tb.reflectionTexture;
-            in.vertexAlpha = streamCutsOld ? -1.0f : minAlpha;
-            // From here the target's list belongs to this world, whether or not this draw is eligible (the submission
-            // starts it at the first draw that reaches it).
-            rt->surfaceSubmittedEpoch = motionEpoch;
-            submitSurface(in, v, count);
-        };
-        if (joinCount > 1) {
-            for (uint32_t i = 0; i < joinCount; ++i)
-                if (joinKept[i])
-                    submit(*joinSegments[i].state, joinTextures[i], d.v + joinSegments[i].first, joinSegments[i].count,
-                           joinAlpha[i]);
-        } else
-            submit(s, d.tb, d.v, d.count, d.minAlpha);
+        surface::DrawInput in;
+        in.list = &rt->surface;
+        in.epoch = motionEpoch;
+        in.firstOfEpoch = rt->surfaceSubmittedEpoch != motionEpoch;
+        in.camera = pendingTemporalEnd ? rt->neuralCamera : surfaceSource;
+        in.cameraSerial = surfaceSource.serial;
+        in.s = s;
+        in.nativeWaterPass = nativeWaterPass;
+        in.haveTex = d.haveTex;
+        in.texIsRT = d.tb.isRT;
+        in.residentWater = residentScene.waterCount != 0;
+        in.texMinimumAlpha = d.tb.minimumAlpha;
+        in.reflectionTexture = d.tb.reflectionTexture;
+        in.vertexAlpha = streamCutsOld ? -1.0f : d.minAlpha;
+        // From here the target's list belongs to this world, whether or not this draw is eligible (the submission
+        // starts it at the first draw that reaches it).
+        rt->surfaceSubmittedEpoch = motionEpoch;
+        submitSurface(in, d.v, d.count);
     }
 }
 

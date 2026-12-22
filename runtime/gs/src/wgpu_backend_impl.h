@@ -713,7 +713,6 @@ struct WgpuBackend::Impl {
     uint32_t joinCount = 0;
     bool joinRefused = false;
     std::vector<uint8_t> joinKept;
-    std::vector<float> joinAlpha; // the smallest vertex alpha of each segment (surface::DrawInput::vertexAlpha)
     std::vector<TexBind> joinTextures;
     std::vector<JoinDraw<GpuView>> joinDraws;
     bool terrainLayersActive() const; // behind kCaps.terrainDetail: declared, never called
