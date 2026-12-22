@@ -203,7 +203,7 @@ public:
         return hr;
     }
     void suspend() override {
-        setOptions(1);
+        setOptions(1, false);
         clearTags();
         g_sl.freeResources(sl::kFeatureDLSS_G, kViewport);
     }
@@ -219,6 +219,8 @@ public:
         return result ? result : chain;
     }
 
+    bool wantsInterface() const override { return true; }
+
     void setReflex(Reflex mode) override {
         if (m_reflex.exchange(mode) != mode)
             m_reflexApplied = false;
@@ -226,7 +228,7 @@ public:
 
     void begin(const GeneratorFrame& frame) override {
         applyReflex();
-        setOptions(frame.generate ? frame.multiplier : 1);
+        setOptions(frame.generate ? frame.multiplier : 1, frame.interfaceApart && frame.interfaceAlpha);
         if (!frame.generate) {
             clearTags();
             return;
@@ -273,12 +275,16 @@ public:
         const sl::Extent guides = extent(0, 0, frame.guides.width, frame.guides.height);
         const sl::Extent view = extent(frame.view.x, frame.view.y, frame.view.width, frame.view.height);
         const auto life = sl::ResourceLifecycle::eValidUntilPresent;
+        // Without the interface's alpha the HUD's colours leak into the generated world beside it. A null tag drops the
+        // one of an earlier frame.
+        sl::Resource alpha(sl::ResourceType::eTex2d, frame.interfaceAlpha, uint32_t(D3D12_RESOURCE_STATE_COMMON));
         const sl::ResourceTag tags[] = {{&depth, sl::kBufferTypeDepth, life, &guides},
                                         {&motion, sl::kBufferTypeMotionVectors, life, &guides},
                                         {&hudless, sl::kBufferTypeHUDLessColor, life, &view},
+                                        {frame.interfaceAlpha ? &alpha : nullptr, sl::kBufferTypeUIAlpha, life, &view},
                                         {nullptr, sl::kBufferTypeBackbuffer, life, &view}};
         const bool whole = frame.view == Rect{0, 0, frame.window.width, frame.window.height};
-        report("slSetTagForFrame", g_sl.setTagForFrame(*t, kViewport, tags, whole ? 3u : 4u, list));
+        report("slSetTagForFrame", g_sl.setTagForFrame(*t, kViewport, tags, whole ? 4u : 5u, list));
         m_tagged = true;
         m_lastTagged = frame.number.value;
     }
@@ -344,13 +350,14 @@ private:
             m_reflex.load() == Reflex::Boost ? sl::ReflexMode::eLowLatencyWithBoost : sl::ReflexMode::eLowLatency;
         report("slReflexSetOptions", g_sl.reflexSetOptions(options));
     }
-    void setOptions(uint32_t multiplier) {
+    void setOptions(uint32_t multiplier, bool interfaceApart) {
         const bool on = multiplier > 1;
-        if (on == m_on && (!on || multiplier == m_multiplier))
+        if (on == m_on && (!on || (multiplier == m_multiplier && interfaceApart == m_interfaceApart)))
             return;
         sl::DLSSGOptions options{};
         options.mode = on ? sl::DLSSGMode::eOn : sl::DLSSGMode::eOff;
         options.numFramesToGenerate = on ? std::clamp(multiplier - 1, 1u, m_maxGenerated) : 1u;
+        options.enableUserInterfaceRecomposition = boolean(on && interfaceApart);
         options.flags = sl::DLSSGFlags::eRetainResourcesWhenOff; // a dialog or a pause comes back at once
         static const bool onlyGenerated = std::getenv("GSR_FRAMEGEN_ONLY_GENERATED") != nullptr;
         if (onlyGenerated) // diagnosis: the screen shows the generated images alone
@@ -368,6 +375,7 @@ private:
         }
         m_on = on;
         m_multiplier = multiplier;
+        m_interfaceApart = interfaceApart;
         m_badFrames = 0;
     }
     void clearTags() {
@@ -381,6 +389,7 @@ private:
         const sl::ResourceTag tags[] = {{nullptr, sl::kBufferTypeDepth, life},
                                         {nullptr, sl::kBufferTypeMotionVectors, life},
                                         {nullptr, sl::kBufferTypeHUDLessColor, life},
+                                        {nullptr, sl::kBufferTypeUIAlpha, life},
                                         {nullptr, sl::kBufferTypeBackbuffer, life}};
         g_sl.setTagForFrame(*t, kViewport, tags, uint32_t(std::size(tags)), nullptr);
     }
@@ -435,6 +444,7 @@ private:
     // Present thread (and the window thread while no present is in flight).
     bool m_on = false, m_tagged = false, m_behind = false;
     uint32_t m_multiplier = 1, m_badFrames = 0, m_reported = 0;
+    bool m_interfaceApart = false;
     uint64_t m_lastTagged = 0;
     std::chrono::steady_clock::time_point m_latencyAt{};
     mutable std::mutex m_textMutex;

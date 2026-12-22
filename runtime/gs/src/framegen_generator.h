@@ -26,13 +26,15 @@ struct GeneratorFrame {
     uint32_t multiplier = 1;
     FrameNumber number;
     bool reset = false;
-    Size window;                       // back buffer
-    Rect view;                         // where the game image sits in it
-    ID3D12Resource* hudless = nullptr; // window size, the world without the HUD, `view` as in the back buffer
-    ID3D12Resource* depth = nullptr;   // R32F, 1 = near
-    ID3D12Resource* motion = nullptr;  // RG16F, previous minus current position
-    Size guides;                       // of depth and motion, covering `view`
-    float motionScale[2]{};            // motion * scale = share of the view
+    Size window;                              // back buffer
+    Rect view;                                // where the game image sits in it
+    ID3D12Resource* hudless = nullptr;        // window size, the world without the HUD, `view` as in the back buffer
+    ID3D12Resource* interfaceAlpha = nullptr; // window size, R8: how much the HUD covers; null = not known
+    bool interfaceApart = false;              // generate the HUD on its own and lay it over the world again
+    ID3D12Resource* depth = nullptr;          // R32F, 1 = near
+    ID3D12Resource* motion = nullptr;         // RG16F, previous minus current position
+    Size guides;                              // of depth and motion, covering `view`
+    float motionScale[2]{};                   // motion * scale = share of the view
     nr::guides::FrameConstants camera;
     float frameMs = 16.6f; // time since the image before it
     bool held = false;     // it was finished and waited for the image before it: only the presenter is slow
@@ -61,6 +63,9 @@ public:
 
     // Windows' own swap chain behind the vendor's replacement, for diagnosis.
     virtual Microsoft::WRL::ComPtr<IDXGISwapChain3> nativeChain(IDXGISwapChain3* chain) const { return chain; }
+
+    // Whether GeneratorFrame::interfaceAlpha is of use to it.
+    virtual bool wantsInterface() const { return false; }
 
     virtual void setReflex(Reflex mode) = 0; // any thread
     // Before the command list of the frame is recorded, and into it (before the back buffer copy).

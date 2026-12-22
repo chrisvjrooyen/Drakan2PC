@@ -22,6 +22,7 @@ namespace gsr::framegen {
 struct SharedTexture {
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture11;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
     Microsoft::WRL::ComPtr<ID3D12Resource> texture12;
     Size size;
     bool create(ID3D11Device* device11, ID3D12Device* device12, Size size, DXGI_FORMAT format);
@@ -64,6 +65,13 @@ public:
 
     // ---- the window image; renderer lock held, presenting (window) thread ----
     ID3D11RenderTargetView* windowImage(); // the image to draw this present into; null when none is free
+    struct InterfacePass {
+        ID3D11ShaderResourceView* image = nullptr;   // the window image as drawn
+        ID3D11ShaderResourceView* hudless = nullptr; // the same without the HUD
+        ID3D11RenderTargetView* alpha = nullptr;     // to be filled from both, window size
+    };
+    // For a generator that wants it: what covers the world in the image drawn last. False when there is nothing to do.
+    bool interfacePass(uint64_t worldEpoch, InterfacePass& pass);
     // `frame` without its images; `worldEpoch` names the world whose images go with it when frame.generate is set.
     bool present(GeneratorFrame frame, uint64_t worldEpoch, bool vsync);
     bool resize(Size size, std::string& status);
@@ -83,7 +91,8 @@ private:
     using WorldRing = Ring<kWorlds>;
 
     struct Window {
-        SharedTexture image;
+        SharedTexture image, interfaceAlpha;
+        bool interfaceDrawn = false;
         Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
         Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> list;
     };

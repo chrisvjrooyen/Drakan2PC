@@ -44,6 +44,8 @@ struct Host {
 
     Microsoft::WRL::ComPtr<ID3D11PixelShader> guideShader;
     Microsoft::WRL::ComPtr<ID3D11Buffer> guideConstants;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> interfaceShader;
+    bool interfaceFailed = false;
 
     ~Host();
 };

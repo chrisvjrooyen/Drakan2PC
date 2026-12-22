@@ -83,6 +83,15 @@ if(DRAKAN_BUILD_RUNTIME_TESTS)
   add_executable(gsr_test_framegen_policy tests/test_framegen_policy.cpp)
   target_include_directories(gsr_test_framegen_policy PRIVATE src)
   add_test(NAME framegen_policy COMMAND gsr_test_framegen_policy)
+  if(WIN32)
+    # What the HUD covers of a window image (src/framegen_interface.h), on Windows' software renderer.
+    add_executable(gsr_test_framegen_interface tests/test_framegen_interface.cpp)
+    target_include_directories(gsr_test_framegen_interface PRIVATE src)
+    target_compile_definitions(gsr_test_framegen_interface PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(gsr_test_framegen_interface PRIVATE d3d11 d3dcompiler)
+    add_test(NAME framegen_interface COMMAND gsr_test_framegen_interface)
+    set_tests_properties(framegen_interface PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
+  endif()
   add_executable(gsr_test_texup tests/test_texup.cpp)
   target_link_libraries(gsr_test_texup PRIVATE drakan::texture drakan::options)
   target_include_directories(gsr_test_texup PRIVATE src)
@@ -311,7 +320,7 @@ add_library(gsr_d3d11_backend STATIC
   src/temporal.cpp src/temporal.h src/upscaler_factory.cpp src/upscaler_factory.h
   src/nr_guides.cpp src/nr_guides.h src/sr_combined.cpp src/sr_combined.h
   src/ray_water.cpp src/ray_water.h
-  src/d3d11_framegen.cpp src/d3d11_framegen.h src/present12.cpp src/present12.h src/framegen_generator.h
+  src/d3d11_framegen.cpp src/d3d11_framegen.h src/present12.cpp src/present12.h src/framegen_interface.h src/framegen_generator.h
   src/gs_mem.h src/gs_texdecode.h src/gs_shaders.h)
 target_include_directories(gsr_d3d11_backend PRIVATE src)
 target_compile_definitions(gsr_d3d11_backend PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

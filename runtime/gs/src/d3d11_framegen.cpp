@@ -1,6 +1,7 @@
 // See d3d11_framegen.h.
 #include "d3d11_framegen.h"
 #include "d3d11_backend_impl.h"
+#include "framegen_interface.h"
 
 #include <gsr/latency.h>
 
@@ -29,6 +30,33 @@ void main(float4 pos : SV_Position, out float depth : SV_Target0, out float2 mot
     motion = Motion.Load(int3(best, 0));
 }
 )";
+
+// GSR_FRAMEGEN_INTERFACE: what the generator is told about the HUD (test). "<s>" seconds: the three ways in turn.
+enum class InterfaceWay : uint32_t { None, Alpha, Apart };
+InterfaceWay interfaceWay() {
+    static const char* const text = std::getenv("GSR_FRAMEGEN_INTERFACE");
+    if (!text)
+        return InterfaceWay::Apart;
+    if (std::strcmp(text, "none") == 0)
+        return InterfaceWay::None;
+    if (std::strcmp(text, "alpha") == 0)
+        return InterfaceWay::Alpha;
+    const double period = std::atof(text);
+    if (period <= 0)
+        return InterfaceWay::Apart;
+    using Seconds = std::chrono::duration<double>;
+    static const auto start = std::chrono::steady_clock::now();
+    static uint32_t logged = UINT32_MAX;
+    const auto now = std::chrono::steady_clock::now();
+    const uint32_t phase = uint32_t(Seconds(now - start).count() / period) % 3;
+    if (std::exchange(logged, phase) != phase)
+        std::fprintf(stderr, "[framegen-interface] now %s at %lld us\n",
+                     phase == 0   ? "none"
+                     : phase == 1 ? "alpha"
+                                  : "apart",
+                     (long long)std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
+    return InterfaceWay(phase);
+}
 
 bool frameGenLog() {
     static const bool on = std::getenv("GSR_FRAMEGEN_LOG") != nullptr;
@@ -339,6 +367,46 @@ void D3D11Backend::Impl::captureFrameGenWorld(RT& rt, const nr::guides::Textures
     f.presenter->endWorld(info);
 }
 
+// Fills the generator's picture of what the HUD covers. The window image is finished and no longer a target.
+bool D3D11Backend::Impl::drawFrameGenInterface() {
+    auto& f = *frameGen;
+    if (f.interfaceFailed)
+        return false;
+    if (!f.interfaceShader) {
+        ComPtr<ID3DBlob> code;
+        if (FAILED(shader_compile::compile(framegen::kInterfaceShader, std::strlen(framegen::kInterfaceShader),
+                                           "framegen_interface", nullptr, "main", "ps_5_0", 0, &code, nullptr)) ||
+            FAILED(
+                dev->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &f.interfaceShader))) {
+            f.interfaceShader.Reset();
+            f.interfaceFailed = true; // the generator does without
+            return false;
+        }
+    }
+    framegen::Presenter12::InterfacePass pass;
+    if (!f.presenter->interfacePass(latchedWorldEpoch, pass))
+        return false;
+    ctx->IASetInputLayout(nullptr);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(vsFull.Get(), nullptr, 0);
+    ctx->RSSetState(rast.Get());
+    ctx->OMSetBlendState(blendOff.Get(), nullptr, 0xFFFFFFFFu);
+    ctx->OMSetDepthStencilState(nullptr, 0);
+    ctx->OMSetRenderTargets(1, &pass.alpha, nullptr);
+    const D3D11_VIEWPORT vp{0, 0, (float)swapW, (float)swapH, 0, 1};
+    const D3D11_RECT sc{0, 0, (LONG)swapW, (LONG)swapH};
+    ctx->RSSetViewports(1, &vp);
+    ctx->RSSetScissorRects(1, &sc);
+    ctx->PSSetShader(f.interfaceShader.Get(), nullptr, 0);
+    ID3D11ShaderResourceView* inputs[2] = {pass.image, pass.hudless};
+    ctx->PSSetShaderResources(0, 2, inputs);
+    ctx->Draw(3, 0);
+    ID3D11ShaderResourceView* none[2] = {};
+    ctx->PSSetShaderResources(0, 2, none);
+    ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    return true;
+}
+
 int D3D11Backend::Impl::presentFrameGen() {
     auto& f = *frameGen;
     const auto* world = f.presenter->world(latchedWorldEpoch);
@@ -374,6 +442,8 @@ int D3D11Backend::Impl::presentFrameGen() {
     f.presentedAt = now;
     f.lastNumber = frame.number.value;
     f.generating = frame.generate;
+    if (const InterfaceWay way = interfaceWay(); frame.generate && way != InterfaceWay::None)
+        frame.interfaceApart = drawFrameGenInterface() && way == InterfaceWay::Apart;
     const bool shown = f.presenter->present(frame, latchedWorldEpoch, vsyncOn);
     if (latchedGameWorld)
         f.presentedEpoch = latchedWorldEpoch;

@@ -55,6 +55,7 @@ bool SharedTexture::create(ID3D11Device* device11, ID3D12Device* device12, Size 
     Handle shared;
     if (FAILED(device11->CreateTexture2D(&desc, nullptr, &texture11)) ||
         FAILED(device11->CreateRenderTargetView(texture11.Get(), nullptr, &target)) ||
+        FAILED(device11->CreateShaderResourceView(texture11.Get(), nullptr, &view)) ||
         FAILED(texture11.As(&resource)) ||
         FAILED(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr,
                                             &shared.value)) ||
@@ -137,11 +138,14 @@ bool Presenter12::createImages(std::string& status) {
     m_windowIndex = m_worldIndex = m_worldLatest = WindowRing::kNone;
     for (World& world : m_worlds)
         world = {}; // made by the first world that needs them
-    for (Window& window : m_windows)
+    for (Window& window : m_windows) {
+        window.interfaceAlpha.reset(); // made by the first image that needs it
+        window.interfaceDrawn = false;
         if (!window.image.create(m_device11.Get(), m_generator.device(), m_size, kWindowFormat)) {
             status = "not enough graphics memory for the shared window images";
             return false;
         }
+    }
     return true;
 }
 
@@ -252,6 +256,24 @@ HANDLE Presenter12::waitHandle() {
     return event;
 }
 
+bool Presenter12::interfacePass(uint64_t worldEpoch, InterfacePass& pass) {
+    if (m_windowIndex == WindowRing::kNone || !worldEpoch || !m_generator.wantsInterface())
+        return false;
+    Window& window = m_windows[m_windowIndex];
+    for (World& world : m_worlds) {
+        if (world.info.epoch != worldEpoch)
+            continue;
+        // Without the memory for it the generator does without.
+        if (window.interfaceAlpha.size != m_size &&
+            !window.interfaceAlpha.create(m_device11.Get(), m_generator.device(), m_size, DXGI_FORMAT_R8_UNORM))
+            return false;
+        pass = {window.image.view.Get(), world.hudless.view.Get(), window.interfaceAlpha.target.Get()};
+        window.interfaceDrawn = true;
+        return true;
+    }
+    return false;
+}
+
 bool Presenter12::present(GeneratorFrame frame, uint64_t worldEpoch, bool vsync) {
     if (m_windowIndex == WindowRing::kNone)
         return false;
@@ -269,6 +291,8 @@ bool Presenter12::present(GeneratorFrame frame, uint64_t worldEpoch, bool vsync)
             frame.generate = true;
             frame.view = world.info.view;
             frame.hudless = world.hudless.texture12.Get();
+            if (m_windows[job.window].interfaceDrawn)
+                frame.interfaceAlpha = m_windows[job.window].interfaceAlpha.texture12.Get();
             frame.depth = world.depth.texture12.Get();
             frame.motion = world.motion.texture12.Get();
             frame.guides = world.info.guides;
@@ -279,6 +303,7 @@ bool Presenter12::present(GeneratorFrame frame, uint64_t worldEpoch, bool vsync)
             break;
         }
     }
+    m_windows[job.window].interfaceDrawn = false;
     frame.held = std::exchange(m_held, false);
     job.frame = frame;
     m_windowRing.handOver(job.window, job.done);

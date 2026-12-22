@@ -290,6 +290,7 @@ variable exists it wins over the `drakan.ini` value of `[section] key`. `DRAKAN_
 | `DRAKAN_REFLEX` | `[video] reflex`: off, on, boost | off |
 | `DRAKAN_STREAMLINE_DIR` | folder with NVIDIA's signed Streamline files | the game's folder, then `streamline` in it |
 | `GSR_FRAMEGEN_LOG` | 1: a line every 2 s with game and generated images per second and why images were left out; 2: all of Streamline's log | off |
+| `GSR_FRAMEGEN_INTERFACE` | what DLSS is told about the HUD: `apart` generates it on its own, `alpha` only says where it is, `none`; `<s>`: the three in turn every s seconds, logged as `[framegen-interface] now ...` (test) | `apart` |
 | `GSR_FRAMEGEN_ONLY_GENERATED` | the screen shows the generated images alone | off |
 | `GSR_FRAMEGEN_ALWAYS` | generate also when the game alone fills the screen (test) | off |
 | `GSR_FRAMEGEN_FSR_PACING` | "margin ms,variance factor,hybrid spin,wait" for FSR; `0.1,0.1,0,0` is AMD's own (test) | automatic margin |

@@ -570,6 +570,7 @@ struct D3D11Backend::Impl {
     bool resizeFrameGen(uint32_t w, uint32_t h); // false: the Direct3D 11 swap chain is in use
     void captureFrameGenWorld(RT& rt, const nr::guides::Textures& guides, const nr::guides::FrameConstants& constants);
     int presentFrameGen();
+    bool drawFrameGenInterface();
     std::string frameGenStatus() const;
     // Depth buffers are made as readable textures: some effect reads the world's depth.
     bool readableWorldDepth() const {
