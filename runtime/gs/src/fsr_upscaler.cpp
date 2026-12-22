@@ -90,6 +90,11 @@ const char* modeName(uint32_t mode) {
     }
 }
 
+// Shown in the settings, translated by their exact text (runtime/gameui/src/SettingsTextRu.inc).
+constexpr const char* kDeviceLost =
+    "FSR stopped because the graphics device was reset. Restart the game to use FSR again.";
+constexpr const char* kFailed = "FSR stopped after an error. Turn upscaling off and on to start it again.";
+
 class FsrUpscaler final : public Upscaler {
 public:
     ~FsrUpscaler() override {
@@ -113,7 +118,8 @@ public:
         const ComPtr<IDXGIAdapter> adapter = adapterOf(dev);
         HRESULT hr = D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_dev12));
         if (FAILED(hr)) {
-            status = hresultText("FSR could not start Direct3D 12", hr);
+            // The adapter gives out its lost device for as long as anything holds it (ray-traced water does).
+            status = hr == DXGI_ERROR_DEVICE_REMOVED ? kDeviceLost : hresultText("FSR could not start Direct3D 12", hr);
             return false;
         }
         if (!createQueue(status) || !createFences(status) || !createContext(status))
@@ -129,7 +135,7 @@ public:
     bool evaluate(const Inputs& in) override {
         const auto start = Clock::now();
         m_pendingReset |= in.reset;
-        if (!m_failure.empty() || !in.color || !in.depth || !in.mv || !in.out)
+        if (m_failure || !in.color || !in.depth || !in.mv || !in.out)
             return false;
         testLoss();
         Job job;
@@ -175,7 +181,7 @@ public:
     std::string name() const override { return m_name; }
     bool wantsSharedTextures() const override { return true; }
     UpscalerVendor vendor() const override { return UpscalerVendor::Fsr; }
-    const char* failure() const override { return m_failure.empty() ? nullptr : m_failure.c_str(); }
+    const char* failure() const override { return m_failure; }
 
 private:
     struct Shared {
@@ -212,12 +218,13 @@ private:
 
     // Final: after a failure the state of AMD's runtime and of the queue is unknown, so nothing is evaluated any more.
     bool fail(const char* what, HRESULT hr) {
-        if (const HRESULT lost = m_dev12->GetDeviceRemovedReason(); FAILED(lost)) {
+        const HRESULT lost = m_dev12->GetDeviceRemovedReason();
+        if (FAILED(lost)) {
             what = "the Direct3D 12 device was removed";
             hr = lost;
         }
-        m_failure = "FSR stopped: " + hresultText(what, hr) + ". Turn upscaling off and on to start it again.";
-        std::fprintf(stderr, "[fsr] %s\n", m_failure.c_str());
+        m_failure = FAILED(lost) ? kDeviceLost : kFailed;
+        std::fprintf(stderr, "[fsr] %s. %s\n", hresultText(what, hr).c_str(), m_failure);
         return false;
     }
 
@@ -525,7 +532,7 @@ private:
     ComPtr<ID3D11Texture2D> m_outputCopy; // set while an evaluation writes the twin of a texture that is not shared
     bool m_pendingReset = true, m_haveTime = false;
     Clock::time_point m_lastTime;
-    std::string m_failure; // empty while it works
+    const char* m_failure = nullptr;
     bool m_timing = false;
     ComPtr<ID3D12QueryHeap> m_queries;
     ComPtr<ID3D12Resource> m_readback;

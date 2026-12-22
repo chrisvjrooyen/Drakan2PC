@@ -89,6 +89,8 @@ struct RuntimeFlags {
     bool rayStableUpload = true;
     // GSR_RAY_ATTRIBUTE_REUSE=0: copy and compare every model's ray attributes in every pass
     bool rayAttributeReuse = true;
+    // GSR_RAY_PARALLEL_PACK=1: pack the frame triangles of a ray pass on a second thread, beside its models
+    bool rayParallelPack = false;
     uint32_t waterCoverageDebug = 0;         // GSR_WATER_COVERAGE_DEBUG: atoi; default 0
     std::optional<float> waterTime;          // GSR_WATER_TIME: strtof; fixes the water clock (site rejects non-finite)
     std::optional<std::string> raySceneDump; // GSR_RAY_SCENE_DUMP: string; dump at raySceneDumpEpoch

@@ -14,6 +14,7 @@
 #include "ray_world_cache.h"
 #include "ray_normals.h"
 #include "surface_gpu.h"
+#include "model_motion_worker.h"
 #include <d3d11_1.h>
 #include <optional>
 #include <atomic>
@@ -468,6 +469,7 @@ struct RayWater::Impl {
     struct PassWork {
         bool pruneRejected = false, classifyNativeOpaque = false; // runtime flags, read once per pass
         Point origin{};                         // the camera: every position of the pass is relative to it
+        bool parallelPack = false;              // the frame triangles are packed beside the models
         bool validatedFrame = false;            // the frame's opaque triangles passed validation
         std::span<const Point> staticPositions; // set when the static BLAS are rebuilt this pass
         uint32_t staticTotal = 0;               // static triangles (attribute slots before the dynamic ones)
@@ -481,7 +483,7 @@ struct RayWater::Impl {
         uint32_t counts[3]{};      // frame triangles per instance group (0 dry, 1 water coverage, 2 native water)
         uint32_t totalCounts[3]{}; // ... with the static world
         uint32_t omittedFrameTriangles = 0;
-        uint32_t texturedTriangles = 0;
+        uint32_t texturedTriangles = 0, texturedFrameTriangles = 0;
         std::vector<uint32_t> modelOffsets; // first attribute slot of each model mesh
         std::set<uint64_t> usedMeshes, usedTopologies;
         uint32_t frameBase = 0, gpuBase = 0, gpuSlots = 0; // first attribute slots; GPU-built triangle slots
@@ -509,7 +511,8 @@ struct RayWater::Impl {
     void packGeometry(Job& job, PassWork& w);
     bool packStaticPositions(Job& job, PassWork& w);
     void packStaticMaterials(Job& job, const PassWork& w);
-    void packFrameTriangles(Job& job, PassWork& w);
+    void prepareDynamicAttributes(Job& job, PassWork& w);
+    void packFrameTriangles(const Job& job, PassWork& w);
     void packModelMeshes(Job& job, PassWork& w);
     void layoutDynamicAttributes(Job& job, PassWork& w);
     Frame& waitForFrameSlot();
@@ -528,6 +531,7 @@ struct RayWater::Impl {
     void submitPass(Job& job, PassWork& w, Frame& frame);
     // ---- pass thread
     RayWorldCache worldCache;
+    motion::ModelWorker packWorker{L"RayPack"}; // GSR_RAY_PARALLEL_PACK: the frame triangles of a pass
     ComPtr<ID3D11Device> d11;
     ComPtr<ID3D12Device5> device;
     ComPtr<ID3D12InfoQueue> debug;
@@ -1330,14 +1334,42 @@ void RayWater::Impl::packGeometry(Job& job, PassWork& w) {
             w.omittedFrameTriangles = uint32_t(job.triangles.size());
             job.triangles.clear();
         }
+        prepareDynamicAttributes(job, w);
+    }
+    // GSR_RAY_PARALLEL_PACK: the frame triangles on a second thread while this one packs the models.
+    struct FramePack {
+        motion::ModelWorker& worker;
+        std::exception_ptr error;
+        ~FramePack() { worker.finish(); } // the task uses this pass's state: never unwind past it
+    } framePack{s.packWorker, {}};
+    w.parallelPack = job.stableUpload && job.models && (runtimeFlags().rayParallelPack || job.options.parallelPack) &&
+                     !dlssGpuToggledOff(true);
+    if (w.parallelPack)
+        s.packWorker.submit([&] {
+            try {
+                packFrameTriangles(job, w);
+            } catch (...) {
+                framePack.error = std::current_exception();
+            }
+        });
+    else {
+        CpuProfile::Scope profile(s.threadProfile, CpuProfile::RayTriangles);
         packFrameTriangles(job, w);
     }
     s.passStats.step(PassStats::kFrame);
     {
         CpuProfile::Scope profile(s.threadProfile, CpuProfile::RayModelAttributes);
         packModelMeshes(job, w);
-        layoutDynamicAttributes(job, w);
     }
+    s.passStats.step(PassStats::kModels);
+    if (w.parallelPack) {
+        s.packWorker.finish();
+        if (framePack.error)
+            std::rethrow_exception(framePack.error);
+        s.passStats.step(PassStats::kFrame); // the rest of the frame triangles
+    }
+    CpuProfile::Scope profile(s.threadProfile, CpuProfile::RayModelAttributes);
+    layoutDynamicAttributes(job, w);
 }
 
 // Static world: rebuilt on a new level/geometry, or when the camera has moved far from the BLAS base (positions are
@@ -1529,14 +1561,12 @@ void RayWater::Impl::packStaticMaterials(Job& job, const PassWork& w) {
     }
 }
 
-// Per-frame (dynamic) triangles, camera relative.
-void RayWater::Impl::packFrameTriangles(Job& job, PassWork& w) {
+// What the frame triangles and the models are packed into: the buffers, and the materials' current generation.
+void RayWater::Impl::prepareDynamicAttributes(Job& job, PassWork& w) {
     auto& s = *this;
     const auto& triangles = job.triangles;
     const SceneModels* models = job.models.get();
-    const size_t textureCount = job.textureCount;
-    const bool cpuCache = job.cpuCache, checkCache = job.checkCache;
-    const Point origin = w.origin;
+    const bool cpuCache = job.cpuCache;
     size_t totalTriangles = triangles.size() + job.staticTriangleSpan().size();
     if (models)
         for (const auto& m : models->meshes)
@@ -1583,6 +1613,18 @@ void RayWater::Impl::packFrameTriangles(Job& job, PassWork& w) {
             ++s.materialGeneration;
         }
     }
+}
+
+// Per-frame (dynamic) triangles, camera relative, into the positions and attributes prepared above. May run beside
+// packModelMeshes: with GSR_RAY_STABLE_UPLOAD the two write different buffers.
+void RayWater::Impl::packFrameTriangles(const Job& job, PassWork& w) {
+    auto& s = *this;
+    const auto& triangles = job.triangles;
+    const size_t textureCount = job.textureCount;
+    const bool checkCache = job.checkCache;
+    const Point origin = w.origin;
+    auto& positions = *w.positions;
+    auto& frameColors = *w.frameColors;
     uint32_t(&counts)[3] = w.counts;
     const auto originalPack = [&](auto& positions, auto& colors, auto& counts) {
         uint32_t texturedTriangles = 0;
@@ -1597,20 +1639,20 @@ void RayWater::Impl::packFrameTriangles(Job& job, PassWork& w) {
         return texturedTriangles;
     };
     if (job.worldCache) {
-        w.texturedTriangles = s.worldCache.append(triangles, origin, textureCount, positions, frameColors, counts);
+        w.texturedFrameTriangles = s.worldCache.append(triangles, origin, textureCount, positions, frameColors, counts);
         if (checkCache) {
             std::vector<Point> referencePositions;
             std::vector<Attribute> referenceColors;
             uint32_t referenceCounts[3]{};
             const auto referenceTextured = originalPack(referencePositions, referenceColors, referenceCounts);
-            if (referenceTextured != w.texturedTriangles || std::memcmp(counts, referenceCounts, sizeof(counts)) ||
+            if (referenceTextured != w.texturedFrameTriangles || std::memcmp(counts, referenceCounts, sizeof(counts)) ||
                 referencePositions.size() != positions.size() || referenceColors.size() != frameColors.size() ||
                 std::memcmp(referencePositions.data(), positions.data(), positions.size() * sizeof(Point)) ||
-                std::memcmp(referenceColors.data(), frameColors.data(), frameColors.size() * sizeof(colors[0])))
+                std::memcmp(referenceColors.data(), frameColors.data(), frameColors.size() * sizeof(Attribute)))
                 throw std::runtime_error("DXR world cache differs from original packing");
         }
     } else
-        w.texturedTriangles = originalPack(positions, frameColors, counts);
+        w.texturedFrameTriangles = originalPack(positions, frameColors, counts);
 }
 
 // The native models' attributes (cached per mesh with cpuCache), in model order after the frame triangles.
@@ -1782,7 +1824,7 @@ void RayWater::Impl::layoutDynamicAttributes(Job& job, PassWork& w) {
                      "[ray-cpu-cache] frames=%llu world/materials compared byte-for-byte, zero mismatches; world "
                      "blocks rebuilt=%zu/%zu\n",
                      (unsigned long long)s.checkedFrames, s.worldCache.rebuiltBlocks(), s.worldCache.blockCount());
-    w.texturedTriangles += s.staticTextured;
+    w.texturedTriangles += w.texturedFrameTriangles + s.staticTextured;
     for (unsigned g = 0; g < 3; ++g)
         w.totalCounts[g] = counts[g] + s.staticCounts[g];
 }
@@ -2663,7 +2705,7 @@ void RayWater::Impl::submitPass(Job& job, PassWork& w, Frame& frame) {
         (w.waterTiles == kTilesUsed ? "; water in " + std::to_string(s.waterTiles.marked()) + " of " +
                                           std::to_string(s.waterTiles.columns() * s.waterTiles.rows()) + " groups"
                                     : std::string()) +
-        "; shadows=" +
+        (w.parallelPack ? "; packed on two threads" : "") + "; shadows=" +
         (options.shadows
              ? (w.params.effects[2] ? std::to_string(w.params.effects[2]) + " native lights"
                                     : (models && models->lighting.hasContribution() ? "ambient occlusion only"

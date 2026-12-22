@@ -204,6 +204,8 @@ static const RussianText kSettingsRu[] = {
     {"Native AA", "Сглаживание без масштабирования"},
     {"AMD FSR upscaling for the 3D world only. Native AA = anti-aliasing at full resolution; Quality / Balanced / Performance render the world at a lower resolution and reconstruct it.", "Масштабирование AMD FSR только для 3D-мира. Первый режим только сглаживает в полном разрешении; Качество / Баланс / Производительность рисуют мир в меньшем разрешении и восстанавливают его."},
     {"Needs the Direct3D 11 renderer.", "Нужен рендерер Direct3D 11."},
+    {"FSR stopped because the graphics device was reset. Restart the game to use FSR again.", "FSR остановлен: графическое устройство было сброшено. Чтобы снова использовать FSR, перезапустите игру."},
+    {"FSR stopped after an error. Turn upscaling off and on to start it again.", "FSR остановлен из-за ошибки. Чтобы запустить его снова, выключите и включите масштабирование."},
     {"Needs an NVIDIA RTX card or AMD's FSR files.", "Нужна карта NVIDIA RTX или файлы AMD FSR."},
     {"Only for NVIDIA DLSS.", "Только для NVIDIA DLSS."},
     {"Needs FSR (not Off).", "Нужен FSR (не Выкл)."},

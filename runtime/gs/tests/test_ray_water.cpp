@@ -49,6 +49,9 @@ int main(int argc, char** argv) {
     const bool foamBand = argc > 1 && std::strcmp(argv[1], "--foam-band") == 0;
     if (foamBand)
         _putenv_s("GSR_WATER_COVERAGE_DEBUG", "7");
+    // --cache-check compares every byte the ray pass packs and uploads with a fresh serial pack.
+    if (argc > 1 && std::strcmp(argv[1], "--cache-check") == 0)
+        _putenv_s("GSR_RAY_CPU_CACHE_CHECK", "1");
     if (lostSignal) {
         _putenv_s("GSR_RAY_TEST_DROP_SIGNAL", "2");
         _putenv_s("GSR_RAY_WATCHDOG_MS", "300");
@@ -652,6 +655,114 @@ int main(int argc, char** argv) {
         assert(split > 20 && wet > 20);
         c = before;
         water.setStaticWorld({}, 0, 0);
+        clear(depth.Get(), {.001f, 0, 0, 0});
+    }
+    // Packing the frame triangles beside the models draws the same pictures as one after the other. Two renderers see
+    // the same frames: buffers that grow and shrink, new poses, more and fewer models, moving texture slots, another
+    // static world and another level.
+    {
+        using namespace gsr::surface;
+        RayWater serial(device.Get(), context.Get()), parallel(device.Get(), context.Get());
+        unsigned state = 7;
+        const auto random = [&](float low, float high) {
+            state = state * 1664525u + 1013904223u;
+            return low + (high - low) * float(state >> 8) / 16777216.f;
+        };
+        uint64_t identity = 1000;
+        const auto model = [&](uint64_t topology, unsigned count) {
+            auto mesh = std::make_shared<gsr::SceneModelMesh>();
+            mesh->identity = ++identity;
+            mesh->topology = topology;
+            mesh->triangles.resize(count);
+            for (auto& t : mesh->triangles) {
+                const float x = random(-40, 40), y = random(-20, 60), z = random(-40, 40);
+                for (unsigned j = 0; j < 3; ++j) {
+                    t.position[j][0] = x + random(-12, 12);
+                    t.position[j][1] = y + random(-12, 12);
+                    t.position[j][2] = z + random(-12, 12);
+                    t.uv[j][0] = random(0, 1);
+                    t.uv[j][1] = random(0, 1);
+                }
+                const unsigned pick = unsigned(random(0, 2.99f));
+                t.material = pick < 2 ? pick : ~0u;
+            }
+            return mesh;
+        };
+        gsr::SceneModels scene;
+        scene.lighting.ambient[0] = scene.lighting.ambient[1] = scene.lighting.ambient[2] = .25f;
+        gsr::SceneLight sun;
+        sun.vector[1] = .6f;
+        sun.vector[2] = -.8f;
+        sun.color[0] = sun.color[1] = sun.color[2] = 1;
+        scene.lighting.lights.push_back(sun);
+        for (unsigned i = 0; i < 2; ++i) {
+            auto texture = std::make_shared<gsr::SceneModelTexture>();
+            texture->identity = 500 + i;
+            texture->pixels.assign(Texture::size * Texture::size, i ? 0x80402080u : 0x80a0c040u);
+            scene.textures.push_back(texture);
+        }
+        std::vector<Texture> frameTextures(2);
+        for (unsigned i = 0; i < 2; ++i) {
+            frameTextures[i].identity = 600 + i;
+            frameTextures[i].pixels.assign(Texture::size * Texture::size, i ? 0x80ffffffu : 0x80808080u);
+        }
+        bedDepth([](float ndcY, unsigned) { return ndcY < 0 ? -50.f / ndcY : 0.f; });
+        const unsigned sizes[] = {12, 900, 40, 5000, 0, 4990, 20000, 3};
+        unsigned distinct = 0;
+        std::vector<uint16_t> last;
+        for (unsigned frame = 0; frame < 64; ++frame) {
+            if (frame % 16 == 0)
+                for (auto* pass : {&serial, &parallel})
+                    pass->setStaticWorld(triangles, 100 + frame, 100 + frame);
+            if (frame == 32) {
+                ++scene.level; // a new level drops every model cache
+                scene.meshes.clear();
+            }
+            const size_t models = 1 + (frame * 5) % 9;
+            while (scene.meshes.size() > models)
+                scene.meshes.pop_back();
+            while (scene.meshes.size() < models)
+                scene.meshes.push_back(model(10 + scene.meshes.size(), 200 + 700 * unsigned(scene.meshes.size() % 3)));
+            auto& posed = scene.meshes[frame % models]; // an animated model: a new pose of the same topology
+            posed = model(posed->topology, unsigned(posed->triangles.size()));
+            scene.instances.assign(models, {});
+            for (size_t i = 0; i < models; ++i) {
+                auto& instance = scene.instances[i];
+                instance.mesh = uint32_t(i);
+                instance.transform[0] = instance.transform[5] = instance.transform[10] = 1;
+                instance.transform[3] = float(i) * 45 - 150;
+                instance.transform[7] = -30;
+                instance.transform[11] = -200 - float(frame % 7) * 10;
+            }
+            const std::span<const Texture> bound(frameTextures.data(), 1 + frame % 2);
+            std::vector<Triangle> drawn(sizes[frame % 8]);
+            for (auto& t : drawn) {
+                const float x = random(-300, 300), y = random(-45, 80), z = random(-600, -60);
+                for (auto& p : t.p)
+                    p = {x + random(-9, 9), y + random(-9, 9), z + random(-9, 9)};
+                t.water = random(0, 5) < 1;
+                t.shadowGeometry = !t.water;
+                t.texture = uint32_t(random(0, float(bound.size()) - .01f));
+            }
+            RayOptions effects{true, true};
+            assert(serial.render(color.Get(), depth.Get(), output.Get(), c, drawn, 1, true, bound, &scene, effects));
+            if (!serial.ready())
+                std::cout << "frame " << frame << ": " << serial.status() << std::endl;
+            assert(serial.ready() && serial.status().find("two threads") == std::string::npos);
+            const auto expected = read();
+            clear(output.Get(), {.9f, .1f, .2f, .5f});
+            effects.parallelPack = true;
+            assert(parallel.render(color.Get(), depth.Get(), output.Get(), c, drawn, 1, true, bound, &scene, effects));
+            const bool both = parallel.status().find("two threads") != std::string::npos;
+            if (!parallel.ready() || !both)
+                std::cout << "frame " << frame << ": " << parallel.status() << std::endl;
+            assert(parallel.ready() && both);
+            assert(read() == expected);
+            distinct += expected != last;
+            last = expected;
+        }
+        std::cout << "Packing on two threads changes no pixel: " << distinct << " different pictures of 64\n";
+        assert(distinct > 48);
         clear(depth.Get(), {.001f, 0, 0, 0});
     }
     // A water-scope pass reconstructed as fallback reflection geometry lies tilted through the water plane (its GS
