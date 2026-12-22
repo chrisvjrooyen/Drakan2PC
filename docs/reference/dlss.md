@@ -67,7 +67,8 @@ Measurements: [dlss-gpu.md](../journal/2026-12-22/dlss-gpu.md), [dlss-cpu.md](..
   reason. A vendor that was named is never replaced.
 - FSR runs on every GPU with Direct3D 12 through AMD's signed DLLs (`amd_fidelityfx_loader_dx12.dll`,
   `amd_fidelityfx_upscaler_dx12.dll`), which the build fetches after the player accepts AMD's licence. AMD's loader
-  picks the version: 3.1.6 on the RTX 5080. The machine learning version for Radeon cards has not been run.
+  picks the version: 3.1.6 on the RTX 5080 and on the
+  graphics unit of a Ryzen processor, with the same picture. The machine learning version for Radeon cards has not been run.
 - It gets the textures and numbers that DLSS gets. They are shared with Direct3D 12 in place, ordered by two fences.
 - Known fault: snow flakes and other small blended particles are fainter than with DLSS, because they have no depth or
   motion of their own. A reactive mask for them needs a second draw of each such batch or a copy of the picture.
