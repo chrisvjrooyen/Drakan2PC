@@ -131,6 +131,7 @@ public:
         m_pendingReset |= in.reset;
         if (!m_failure.empty() || !in.color || !in.depth || !in.mv || !in.out)
             return false;
+        testLoss();
         Job job;
         job.color = acquire(in.color, false);
         job.depth = acquire(in.depth, false);
@@ -195,6 +196,19 @@ private:
         UINT64 value = 0; // of m_consumed12 when the GPU is done with it
         bool timed = false;
     };
+
+    // Test aid, off by default: GSR_TEST_FSR_DEVICE_LOSS=<n> removes this device, and nothing else, at the n-th
+    // evaluation of the process.
+    void testLoss() const {
+        static const char* const text = std::getenv("GSR_TEST_FSR_DEVICE_LOSS");
+        static const long at = text ? std::strtol(text, nullptr, 10) : 0;
+        static long count = 0;
+        ComPtr<ID3D12Device5> device;
+        if (at <= 0 || ++count != at || FAILED(m_dev12.As(&device)))
+            return;
+        std::fprintf(stderr, "[fsr] test: GSR_TEST_FSR_DEVICE_LOSS removes the Direct3D 12 device\n");
+        device->RemoveDevice();
+    }
 
     // Final: after a failure the state of AMD's runtime and of the queue is unknown, so nothing is evaluated any more.
     bool fail(const char* what, HRESULT hr) {
