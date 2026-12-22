@@ -493,6 +493,8 @@ struct RayWater::Impl {
         std::vector<Copy> copies; // staging buffer -> materials buffer
         uint64_t stagingBytes = 0;
         std::vector<std::pair<size_t, size_t>> dynamicDirty; // changed ranges of *colors
+        bool reuseAttributes = false; // *colors still holds the last pass's attributes (GSR_RAY_ATTRIBUTE_REUSE)
+        size_t modelAttributes = 0;   // with reuseAttributes: how many of them belong to the models so far
         Parameters params{};
         bool nativeOpaque = false; // the static dry world needs no any-hit test
         // recording
@@ -550,7 +552,8 @@ struct RayWater::Impl {
         std::shared_ptr<const SceneModelMesh> attributeSource;
         std::vector<Attribute> attributes;
         uint64_t attributeGeneration = 0;
-        uint32_t attributeBase = 0; // nativeTextureBase of attributes
+        uint32_t attributeBase = 0;    // nativeTextureBase of attributes
+        uint64_t attributeVersion = 0; // attributeSerial when `attributes` last changed: no two contents share one
         uint32_t texturedTriangles = 0;
         // Welded normals of attributeSource's geometry (GSR_RAY_STABLE_UPLOAD), from the welds of normalWelds.
         std::vector<Point> normals;
@@ -589,6 +592,17 @@ struct RayWater::Impl {
     std::vector<Attribute> cpuFrameMaterials; // the frame triangles' part of cpuMaterials (GSR_RAY_STABLE_UPLOAD)
     // Exact bytes most recently submitted to the single queue-ordered GPU material buffer.
     std::vector<Attribute> uploadedDynamicAttributes;
+    // GSR_RAY_ATTRIBUTE_REUSE: which mesh attributes stand where in cpuMaterials, in model order. A pass copies the
+    // meshes that changed or moved, and compares only those (attributeChanges) with the mirror above.
+    struct AttributeSlot {
+        uint64_t version;
+        size_t first, count;
+        bool operator==(const AttributeSlot&) const = default;
+    };
+    std::vector<AttributeSlot> attributeSlots;
+    std::vector<std::pair<size_t, size_t>> attributeChanges; // ranges of cpuMaterials, ascending
+    bool attributeSlotsCurrent = false; // the last pass finished: cpuMaterials, the slots and the mirror agree
+    uint64_t attributeSerial = 0;
     uint32_t uploadedDynamicBase = ~0u;
     std::vector<D3D12_RAYTRACING_INSTANCE_DESC> cpuInstances;
     std::vector<uint32_t> materialFlags;
@@ -1538,7 +1552,14 @@ void RayWater::Impl::packFrameTriangles(Job& job, PassWork& w) {
     w.frameColors = !stableUpload ? &colors : cpuCache ? &s.cpuFrameMaterials : &w.temporaryFrameColors;
     auto& frameColors = *w.frameColors;
     positions.clear();
-    colors.clear();
+    w.reuseAttributes = models && cpuCache && stableUpload && runtimeFlags().rayUploadCache &&
+                        runtimeFlags().rayAttributeReuse && !dlssGpuToggledOff();
+    if (!w.reuseAttributes)
+        colors.clear();
+    if (!w.reuseAttributes || !s.attributeSlotsCurrent)
+        s.attributeSlots.clear();
+    s.attributeSlotsCurrent = false; // until this pass's attributes are in the mirror (uploadMaterials)
+    s.attributeChanges.clear();
     frameColors.clear();
     positions.reserve(triangles.size() * 3);
     colors.reserve((totalTriangles - job.staticTriangleSpan().size()) * kTriangleAttributes);
@@ -1604,8 +1625,29 @@ void RayWater::Impl::packModelMeshes(Job& job, PassWork& w) {
         w.modelOffsets.reserve(models->meshes.size());
     if (!models)
         return;
+    // GSR_RAY_ATTRIBUTE_REUSE: the mesh's attributes at the next place, copied unless they stand there already. The
+    // slots of a pass follow each other without gaps, so a copy never overwrites a slot that is kept.
+    const auto placeAttributes = [&](const Impl::NativeMesh& mesh) {
+        const Impl::AttributeSlot slot{mesh.attributeVersion, w.modelAttributes, mesh.attributes.size()};
+        const size_t index = w.modelOffsets.size() - 1, end = slot.first + slot.count;
+        w.modelAttributes = end;
+        if (index < s.attributeSlots.size() && s.attributeSlots[index] == slot)
+            return;
+        if (colors.size() < end)
+            colors.resize(end);
+        std::copy(mesh.attributes.begin(), mesh.attributes.end(), colors.begin() + slot.first);
+        if (index < s.attributeSlots.size())
+            s.attributeSlots[index] = slot;
+        else
+            s.attributeSlots.push_back(slot);
+        if (!s.attributeChanges.empty() && s.attributeChanges.back().second == slot.first)
+            s.attributeChanges.back().second = end;
+        else
+            s.attributeChanges.emplace_back(slot.first, end);
+    };
     for (const auto& model : models->meshes) {
-        w.modelOffsets.push_back(w.staticTotal + uint32_t(colors.size() / kTriangleAttributes));
+        const size_t placed = w.reuseAttributes ? w.modelAttributes : colors.size();
+        w.modelOffsets.push_back(w.staticTotal + uint32_t(placed / kTriangleAttributes));
         w.usedMeshes.insert(model->identity);
         w.usedTopologies.insert(model->topology);
         // cache: the mesh's entry when its geometry is unchanged since its attributes were last built. Its
@@ -1664,9 +1706,11 @@ void RayWater::Impl::packModelMeshes(Job& job, PassWork& w) {
                 cached.attributeSource = model;
                 cached.attributeGeneration = s.materialGeneration;
                 cached.attributeBase = nativeTextureBase;
+                cached.attributeVersion = ++s.attributeSerial;
             } else if (cached.attributeBase != nativeTextureBase) {
                 rebaseModelAttributes(*model, *models, nativeTextureBase, cached.attributes);
                 cached.attributeBase = nativeTextureBase;
+                cached.attributeVersion = ++s.attributeSerial;
             }
             cached.attributeSource = model;
             if (checkCache) {
@@ -1678,7 +1722,10 @@ void RayWater::Impl::packModelMeshes(Job& job, PassWork& w) {
                      std::memcmp(reference.data(), cached.attributes.data(), reference.size() * sizeof(reference[0]))))
                     throw std::runtime_error("ray CPU material cache differs from uncached attributes");
             }
-            colors.insert(colors.end(), cached.attributes.begin(), cached.attributes.end());
+            if (w.reuseAttributes)
+                placeAttributes(cached);
+            else
+                colors.insert(colors.end(), cached.attributes.begin(), cached.attributes.end());
             w.texturedTriangles += cached.texturedTriangles;
         } else
             w.texturedTriangles += buildAttributes(colors);
@@ -1697,9 +1744,15 @@ void RayWater::Impl::layoutDynamicAttributes(Job& job, PassWork& w) {
     const uint32_t(&counts)[3] = w.counts;
     // Attribute slot of the first frame triangle: after the models with GSR_RAY_STABLE_UPLOAD, else after the
     // static world (the models follow the frame triangles).
-    w.frameBase = stableUpload ? staticTotal + uint32_t(colors.size() / kTriangleAttributes) : staticTotal;
+    const size_t modelEnd = w.reuseAttributes ? w.modelAttributes : colors.size();
+    w.frameBase = stableUpload ? staticTotal + uint32_t(modelEnd / kTriangleAttributes) : staticTotal;
     const uint32_t frameBase = w.frameBase;
-    if (stableUpload)
+    if (w.reuseAttributes) {
+        s.attributeSlots.resize(models->meshes.size());
+        colors.resize(modelEnd + frameColors.size());
+        std::copy(frameColors.begin(), frameColors.end(), colors.begin() + modelEnd);
+        s.attributeChanges.emplace_back(modelEnd, colors.size());
+    } else if (stableUpload)
         colors.insert(colors.end(), frameColors.begin(), frameColors.end());
     // GSR_VERTEX_SURFACE=gpu: the GPU-built frame triangles' attributes follow all dynamic attributes.
     w.gpuBase = staticTotal + uint32_t(colors.size() / kTriangleAttributes);
@@ -1856,16 +1909,23 @@ void RayWater::Impl::uploadMaterials(Job& job, PassWork& w, Frame& frame) {
             // the mirror's bytes at the same offsets: compare where both exist, upload what lies beyond the mirror.
             constexpr size_t kBlockAttributes = 128 * kTriangleAttributes;
             const size_t common = std::min(colors.size(), s.uploadedDynamicAttributes.size());
-            for (size_t first = 0; first < common; first += kBlockAttributes) {
-                const size_t end = std::min(first + kBlockAttributes, common);
-                if (std::memcmp(colors.data() + first, s.uploadedDynamicAttributes.data() + first,
-                                (end - first) * sizeof(Attribute)) != 0) {
-                    if (!dynamicDirty.empty() && dynamicDirty.back().second == first)
-                        dynamicDirty.back().second = end;
-                    else
-                        dynamicDirty.emplace_back(first, end);
+            const auto compare = [&](size_t from, size_t to) {
+                for (size_t first = from; first < to; first += kBlockAttributes) {
+                    const size_t end = std::min(first + kBlockAttributes, to);
+                    if (std::memcmp(colors.data() + first, s.uploadedDynamicAttributes.data() + first,
+                                    (end - first) * sizeof(Attribute)) != 0) {
+                        if (!dynamicDirty.empty() && dynamicDirty.back().second == first)
+                            dynamicDirty.back().second = end;
+                        else
+                            dynamicDirty.emplace_back(first, end);
+                    }
                 }
-            }
+            };
+            if (w.reuseAttributes)
+                for (const auto& [first, end] : s.attributeChanges)
+                    compare(first, std::min(end, common));
+            else
+                compare(0, common);
             if (colors.size() > common) {
                 if (!dynamicDirty.empty() && dynamicDirty.back().second == common)
                     dynamicDirty.back().second = colors.size();
@@ -1921,6 +1981,7 @@ void RayWater::Impl::uploadMaterials(Job& job, PassWork& w, Frame& frame) {
         if (checkCache &&
             std::memcmp(s.uploadedDynamicAttributes.data(), colors.data(), colors.size() * sizeof(Attribute)))
             throw std::runtime_error("DXR dynamic attribute upload missed a changed range");
+        s.attributeSlotsCurrent = w.reuseAttributes;
     }
     if (uploadStatic)
         s.staticUploaded = true;

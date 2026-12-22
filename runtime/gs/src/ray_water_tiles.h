@@ -9,6 +9,7 @@
 // its outline or inside touches. Anything that cannot be bounded marks everything.
 #pragma once
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -94,9 +95,8 @@ public:
         if (m_everything)
             return m_columns * m_rows;
         uint32_t n = 0;
-        for (uint32_t row = 0; row < m_rows; ++row)
-            for (uint32_t column = 0; column < m_columns; ++column)
-                n += test(column, row);
+        for (const uint32_t word : m_words)
+            n += uint32_t(std::popcount(word));
         return n;
     }
     // Bit row * columns() + column, 32 to a word: the layout the shader reads.
@@ -125,17 +125,30 @@ private:
     }
 
     void fill(const Pixel* p, unsigned count) {
-        double top = p[0].y, bottom = p[0].y;
+        double top = p[0].y, bottom = p[0].y, west = p[0].x, east = p[0].x;
         for (unsigned i = 1; i < count; ++i) {
             top = std::min(top, p[i].y);
             bottom = std::max(bottom, p[i].y);
+            west = std::min(west, p[i].x);
+            east = std::max(east, p[i].x);
         }
         top -= kMargin;
         bottom += kMargin;
-        if (bottom < 0 || top > double(m_height - 1))
+        west -= kMargin;
+        east += kMargin;
+        if (bottom < 0 || top > double(m_height - 1) || east < 0 || west > double(m_width - 1))
             return;
         const auto first = uint32_t(std::max(top, 0.0)) / kGroup;
         const auto last = std::min(uint32_t(std::min(bottom, double(m_height - 1))) / kGroup, m_rows - 1);
+        const auto column = [&](double x) { return uint32_t(std::clamp(x, 0.0, double(m_width - 1))) / kGroup; };
+        const uint32_t boxFrom = column(west), boxTo = column(east);
+        // Most water triangles are small: their box is hardly larger than their outline, and following the outline
+        // costs more than composing a group too many.
+        if (last - first <= 1 && boxTo - boxFrom <= 1) {
+            for (uint32_t row = first; row <= last; ++row)
+                markSpan(row, boxFrom, boxTo);
+            return;
+        }
         for (uint32_t row = first; row <= last; ++row) {
             // The outline's extent within the group row's pixels (widened): a convex shape covers no more than that.
             const double y0 = double(row) * kGroup - kMargin, y1 = double(row) * kGroup + (kGroup - 1) + kMargin;
@@ -157,11 +170,22 @@ private:
             right += kMargin;
             if (right < 0 || left > double(m_width - 1))
                 continue;
-            const auto from = uint32_t(std::max(left, 0.0)) / kGroup;
-            const auto to = std::min(uint32_t(std::min(right, double(m_width - 1))) / kGroup, m_columns - 1);
-            for (uint32_t bit = row * m_columns + from; bit <= row * m_columns + to; ++bit)
-                m_words[bit / 32] |= 1u << (bit % 32);
+            markSpan(row, column(left), column(right));
         }
+    }
+
+    // Groups from..to (inclusive) of one row, a word at a time.
+    void markSpan(uint32_t row, uint32_t from, uint32_t to) {
+        const uint32_t first = row * m_columns + from, last = row * m_columns + to;
+        const uint32_t head = ~0u << (first % 32), tail = ~0u >> (31 - last % 32);
+        if (first / 32 == last / 32) {
+            m_words[first / 32] |= head & tail;
+            return;
+        }
+        m_words[first / 32] |= head;
+        for (uint32_t word = first / 32 + 1; word < last / 32; ++word)
+            m_words[word] = ~0u;
+        m_words[last / 32] |= tail;
     }
 
     Camera m_camera;

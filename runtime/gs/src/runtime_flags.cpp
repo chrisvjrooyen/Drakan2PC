@@ -89,6 +89,7 @@ RuntimeFlags parse() {
     f.rayWorldCache = firstCharNotZeroDefaultOn("GSR_RAY_WORLD_CACHE");
     f.rayPackedTextures = firstCharNotZeroDefaultOn("GSR_RAY_PACKED_TEXTURES");
     f.rayStableUpload = firstCharNotZeroDefaultOn("GSR_RAY_STABLE_UPLOAD");
+    f.rayAttributeReuse = firstCharNotZeroDefaultOn("GSR_RAY_ATTRIBUTE_REUSE");
     if (const char* e = env("GSR_WATER_COVERAGE_DEBUG"))
         f.waterCoverageDebug = uint32_t(std::atoi(e));
     if (const char* e = env("GSR_WATER_TIME"))
