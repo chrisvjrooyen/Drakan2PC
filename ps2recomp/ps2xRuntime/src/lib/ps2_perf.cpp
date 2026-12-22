@@ -65,6 +65,42 @@ std::vector<DWORD> listThreads() {
     return out;
 }
 
+// The return addresses of a suspended thread, innermost first. A thread that is just ending gives its last context
+// while its stack is already gone; the unwinder reads that stack itself, so the fault ends the walk (no C++ objects in
+// here).
+int unwindSuspended(HANDLE thread, DWORD64* rips, int maxDepth) {
+    CONTEXT c{};
+    c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+    if (!GetThreadContext(thread, &c))
+        return 0;
+    int count = 0;
+    __try {
+        while (count < maxDepth && c.Rip != 0) {
+            rips[count++] = c.Rip;
+            DWORD64 imageBase = 0;
+            PRUNTIME_FUNCTION fe = RtlLookupFunctionEntry(c.Rip, &imageBase, nullptr);
+            if (!fe) {
+                DWORD64 ret = 0;
+                SIZE_T got = 0;
+                // The stack pointer of a leaf frame is not guaranteed readable: validate through the kernel.
+                if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(c.Rsp), &ret, sizeof(ret),
+                                       &got) ||
+                    got != sizeof(ret))
+                    break;
+                c.Rip = ret;
+                c.Rsp += 8;
+            } else {
+                PVOID handlerData = nullptr;
+                DWORD64 establisher = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, c.Rip, fe, &c, &handlerData, &establisher, nullptr);
+            }
+        }
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                 : EXCEPTION_CONTINUE_SEARCH) {
+    }
+    return count;
+}
+
 // Stall forensics (PS2X_PERF): the call chain of a busy or blocked host thread as module+offset frames, taken with
 // Suspend/GetThreadContext/RtlVirtualUnwind. Main-module frames print as RVAs (resolve with the linker .map).
 std::string sampleThreadChain(DWORD tid) {
@@ -77,31 +113,7 @@ std::string sampleThreadChain(DWORD tid) {
     DWORD64 rips[kMaxDepth];
     int depthCount = 0;
     if (SuspendThread(h) != static_cast<DWORD>(-1)) {
-        CONTEXT ctx{};
-        ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
-        if (GetThreadContext(h, &ctx)) {
-            CONTEXT c = ctx;
-            for (int depth = 0; depth < kMaxDepth && c.Rip != 0; ++depth) {
-                rips[depthCount++] = c.Rip;
-                DWORD64 imageBase = 0;
-                PRUNTIME_FUNCTION fe = RtlLookupFunctionEntry(c.Rip, &imageBase, nullptr);
-                if (!fe) {
-                    DWORD64 ret = 0;
-                    SIZE_T got = 0;
-                    // The stack pointer of a leaf frame is not guaranteed readable: validate through the kernel.
-                    if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(c.Rsp), &ret, sizeof(ret),
-                                           &got) ||
-                        got != sizeof(ret))
-                        break;
-                    c.Rip = ret;
-                    c.Rsp += 8;
-                } else {
-                    PVOID handlerData = nullptr;
-                    DWORD64 establisher = 0;
-                    RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, c.Rip, fe, &c, &handlerData, &establisher, nullptr);
-                }
-            }
-        }
+        depthCount = unwindSuspended(h, rips, kMaxDepth);
         ResumeThread(h);
     }
     std::string out;

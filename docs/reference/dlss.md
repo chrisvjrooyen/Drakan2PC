@@ -1,8 +1,62 @@
 # Optional DLSS integration: actual status
 
-The DLSS 5 neural rendering bridge (`gsr_nr`, `nr_prototype`) was removed on 28 October 2026: it depended on an options
-layout NVIDIA does not publish. DLSS Super Resolution / DLAA are unchanged. Sections below that describe the neural path
-are history.
+DLSS Super Resolution / DLAA, AMD FSR and DLSS 5 neural rendering are optional parts of the Direct3D 11 renderer. All of it is
+off by default. Neural rendering came back in December 2026 through NGX directly; the Streamline bridge of October (`gsr_nr`,
+`nr_prototype`), removed on 28 October 2026, is not used. Dated sections below that describe that bridge are history.
+
+## DLSS 5 neural rendering
+
+`[video] dlss_neural` (F1, Video; off by default, live) lets NVIDIA's neural model repaint the light and contrast of the
+finished 3D scene before the HUD is drawn. Faces, cloth, bark and rock get more depth; caves and water hardly change. It
+does not add frames or resolution: **it always lowers the frame rate.**
+
+**Needs** an NVIDIA GPU and driver that NGX accepts (driver 615.00 or later; tried on an RTX 5080 only) and NVIDIA's
+signed `nvngx_dlssnr.dll` 310.9.16 or a later 310.9 build in the play folder's `nr` folder. The game neither includes nor
+downloads that file; a local build copies it from `local/nvidia/dlss/` when it is there. `[video] dlss_neural_runtime`
+names another folder. Without the file the rows are hidden.
+
+| Key | Values (default first) | Meaning |
+| --- | --- | --- |
+| `dlss_neural` | 0, 1 | off, on. Every time it is switched on the game stops for about 1 to 4 s |
+| `dlss_neural_resolution` | `output`, `render`, `half` | the finished 3D picture; the reduced picture before DLSS SR (the same as output with SR off); half the width and height, of which only the change is added to the full picture |
+| `dlss_neural_keep_colors` | 1, 0 | 1: only its change of brightness is used and the hues stay the game's; 0: its own colours too (brown cloth turns purple, skin pink) |
+| `dlss_neural_style` | `natural`, `standard`, `cinematic` | how it treats light and contrast. Standard darkens faces |
+| `dlss_neural_strength` | 1, down to 0.1 | how much of its picture is shown; the cost is the same at any value |
+
+**Cost** (RTX 5080, Surdana, DLSS SR off, fps without NR, at output size, at half size): 4K 149, 77, 110; 1080p 173, 137,
+161. The model itself takes 5.7 ms at 2560x2560, 2.4 ms at 1536x1536 and 1.9 ms at 1280x1280. Use half size at 4K and
+output size at 1080p. Render size with DLSS SR costs about as much as half size.
+
+**NVIDIA does not publish the options.** The SDK names only the feature number (NGX feature 18). The parameter names
+(`DLSSNR.*`: colour, depth, motion, output, style, intensity, structure, tone, skin, preset, reset and others) come from
+the GPL-3.0 project VODKA, and what they do here was measured, not documented. **A new runtime may rename or change them.**
+So `runtime/gs/src/dlssnr_ngx.*` accepts only the tested 310.9 line, checks the file's NVIDIA signature, NGX's own
+capability answer and every return code, and on any failure shows the game's own picture and switches NR off with a
+status line. Modified models and driver or capability overrides are not supported.
+
+The model runs on Direct3D 12 (NGX refuses it on Direct3D 11) next to the renderer, over shared textures
+(`nr_interop.*`). `dlssnr_compose.*` does the half size and the game's colours. Measurements and the review of the picture:
+[dlss5-neural.md](../journal/2026-12-22/dlss5-neural.md).
+
+## AMD FSR next to DLSS
+
+- The upscaling modes have two vendors: `[video] upscaler = auto | dlss | fsr` (env `DRAKAN_UPSCALER`). `dlss` stays
+  the key of the quality mode for either one. `auto` takes DLSS where NGX accepts the card, else FSR, else off with a
+  reason. A vendor that was named is never replaced.
+- FSR runs on every GPU with Direct3D 12 through AMD's signed DLLs (`amd_fidelityfx_loader_dx12.dll`,
+  `amd_fidelityfx_upscaler_dx12.dll`), which the build fetches after the player accepts AMD's licence. AMD's loader
+  picks the version: 3.1.6 on the RTX 5080. The machine learning version for Radeon cards has not been run.
+- It gets the textures and numbers that DLSS gets. They are shared with Direct3D 12 in place, ordered by two fences.
+- Known fault: snow flakes and other small blended particles are fainter than with DLSS, because they have no depth or
+  motion of their own. A reactive mask for them needs a second draw of each such batch or a copy of the picture.
+- After an error FSR stops: one log line, no retry, and the game draws at full size. The settings page says why. Turning
+  upscaling off and on starts it again, except after a lost graphics device. After a lost graphics device (driver reset)
+  ray-traced water and shadows stop as well, since they use the same Direct3D 12 device. **Only a restart of the game
+  brings both back for certain.** DLSS can still be chosen.
+- AMD's DLLs throw C++ exceptions through their C interface when the device is lost. Call them through `fsr::load`
+  only, which returns an error code instead, and do not use a context again after an error.
+
+Measurements and pictures: [fsr-upscaling.md](../journal/2026-12-22/fsr-upscaling.md).
 
 ## Motion tracking and the posed capture in one pass, 17 November 2026
 
@@ -384,62 +438,7 @@ create new water or ray-traced reflections.
 
 Updated 2026-10-18. **DLSS 5 Neural Rendering is integrated and has evaluated live Drakan gameplay at 2048x2048 on the RTX 5080.** Super Resolution / DLAA can now run before NR in the merged renderer. The matching NVIDIA-signed Streamline 2.13.0 / NGX 310.8.0 runtime bundle is used for coexistence. Both features remain optional and off by default.
 
-## Enable neural rendering
-
-The 18 October build retains the orb-addressing fix, adds GPU texture-cache
-coherence and reduces framebuffer upload work. A longer matched SR Quality + NR
-comparison measures **29.976 versus 28.633 unique world submissions/s** over
-the final 20 seconds, a 4.69% gain. This is one scene at scale 4, not a whole-game
-60 FPS claim. Initial catch-up frames are excluded. See the
-[latest receipt](../journal/2026-10-18/followup.md) and
-[measured comparison](../journal/2026-10-18/data/performance-20261018.json).
-Host ticks, GS vblanks and unique world submissions are reported separately.
-
-The 18 October replacement build completed **1,794 SR and 1,692 NR evaluations**,
-four NR off/on toggles and **23/23 inventory/movement/bow assertions** with audio
-enabled. A separate melee/audio encounter records 420 successful evaluations of
-each feature and enemy damage. The receipt records remaining visual artifacts;
-successful evaluations do not establish artifact-free output.
-
-Open F1 in gameplay, then Video â†’ NVIDIA DLSS â†’ **DLSS 5 neural rendering**. The switch applies live and saves as `[video] dlss_neural = 0|1`. It does not select an SR quality mode. The four matching DLLs belong in `<exe>/nr`; the local dist deployment includes the user's supplied bundle. A different folder can be selected with `[video] dlss_neural_runtime` or `DRAKAN_DLSS_NEURAL_DIR`. `DRAKAN_DLSS_NEURAL=1` overrides the initial switch.
-
-The bridge verifies the four audited hashes and Authenticode signatures before loading. An unsupported GPU, absent bundle or initialization failure leaves ordinary rendering available and reports a reason. Present/resize failures retire the bridge and restore ordinary presentation where the device permits it. No vendor binary is tracked in source control.
-
-For combined operation, also select an SR quality mode in the same Video menu
-(`[video] dlss = quality|balanced|performance|dlaa`). The matching supplied
-`nvngx_dlss.dll` belongs beside the executable; the four NR DLLs stay in `nr`.
-The SR SDK/link library is 310.9.16, while the validated loaded runtime is 310.8.0.
-The separate 310.9.16 SR DLL rendered with NR, but intermittently failed full NR
-reinitialization in the isolated lifecycle matrix; it is not the combined runtime
-selection. Model presets use runtime defaults unless explicitly changed.
-
-## Live integration
-
-- The existing D3D11 renderer feeds a same-adapter D3D12 NR session through shared textures/fences. The upgraded D3D12 swapchain handles every Present, including NR-off frames after initialization.
-- Engine hooks capture the true world view/projection and viewport, excluding object-local MVPs and previews. The precise world-to-overlay call at `0x147690`, entry RA `0x139344`, orders NR before game HUD callbacks. Earlier asynchronous VU work drains before scene records enter the GS queue.
-- Exact-size RGBA16F color/output, R32F reverse-Z depth and RG16F pixel motion come from the active world target. GS FTOI4 Z, actual XYOFFSET and infinite reverse-Z projection are included. SR evaluates at the reduced render size, reconstructs output-sized depth/motion guides, then NR evaluates at output size (default; `dlss_neural_resolution = render` instead runs NR on the reduced raster before SR, see "Neural rendering resolution"). RGB composition preserves GS alpha; the SR path reconstructs current input alpha separately. Native HUD draws follow both features.
-- Stable engine object/mesh/part identities, pool generations and immutable VIF-job sidecars associate projected vertices across accepted temporal samples. A separate depth/alpha-matched velocity pass adds eligible geometry motion to camera fallback. Perspective interpolation uses current/previous clip-W ratios. Unproven correspondence is rejected.
-- Capture is dormant when neither NR nor SR is requested. Enable, cuts, resize, geometry changes and failures reset history. A bounded renderer/window-thread handoff presents the completed world and HUD before another submitted world can overwrite the latch. Present and ImGui retain their host thread. HUD preview cameras no longer erase the real world-camera anchor.
-- The isolated backend passed 72 evaluations / 96 presents, repeated toggles, resize, output preservation and same-window reinitialization. Synthetic guide tests checked known camera shifts, finite output, all 256 alpha values and context-state restoration. Live combined test details are recorded in the release integration receipt.
-
-### Neural rendering resolution
-
-`[video] dlss_neural_resolution = output | render` (env `DRAKAN_DLSS_NEURAL_RESOLUTION`; F1 â†’ Video â†’ NVIDIA DLSS â†’
-*Neural rendering resolution*; live, resets NR/SR history; default `output`). It only matters with a reduced SR mode.
-
-- `output`: SR, then NR on the SR output (scale 4: 2048x2048). NR GPU 6.85 ms in Surdana.
-- `render`: NR on the reduced raster (SR Quality: 1364x1364) before SR; SR upscales the NR image and keeps the GS
-  alpha (`sr_combined::Inputs::alphaRender`). NR GPU 3.68 ms (âˆ’3.2 ms/frame). Stills are very close (slightly
-  coarser grain); motion not yet compared.
-- The NR bundle (sl.dlss_nr 2.13 / nvngx_dlssnr 310.8) has no working internal upscale: performance modes 1â€“4 fail or
-  are unsupported with a reduced input, a reduced input subrect is processed 1:1, and mode 3 costs the same as mode 6.
-  NR keeps the raster jitter (its output follows the sample positions; `jitterOffset` has no effect), so a jittered NR
-  image is a valid SR input. No frame-skipping mechanism is used.
-- `GSR_NR_GPU_TIMING=1` prints the NR GPU time (`[nr-gpu]`).
-
-Details and measurements: [nr-resolution.md](../journal/2026-10-23/nr-resolution.md).
-
-### Remaining limits
+## Limits of the motion and depth guides
 
 Moving-object coverage is partial. Verified indexed/sequential paths can include
 bone-deformed sources; CPU-clipped direct-GIF paths, unmatched inline groups,
@@ -447,9 +446,7 @@ particles and mixed transparency retain conservative camera/invalid fallback.
 Fast motion and disocclusion can still produce artifacts. Live readback measures
 motion distinct from camera fallback; it is not a ground-truth optical-flow or
 image-quality comparison. SR reconstructs guides and alpha from its input, not
-new full-resolution geometry. Runtime-default NR controls are used; no unverified
-model-letter mapping is exposed. Frame Generation and Ray Reconstruction are not
-added. Combat evidence and its remaining gaps are recorded in
+new full-resolution geometry. Ray Reconstruction is not added. Combat evidence and its remaining gaps are recorded in
 [combat-encounters.md](../journal/2026-10-17/combat-encounters.md). Long runs and device-loss recovery
 remain unverified. The older prototype limitations below describe the earlier
 path, which is no longer used for combined world rendering.

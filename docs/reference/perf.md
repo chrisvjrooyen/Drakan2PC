@@ -1036,3 +1036,16 @@ right clip-guard pass (20 % of its samples at Wartok); it now reads the source c
 loop `0x1870a0` runs natively (`[video] native_vertex_lighting`, bit-exact over 9.7 million colours). On the GPU the
 ray composition pass (6 to 6.6 ms of a 12 ms frame where water is in view) is the largest single cost.
 [Survey and measurements](../journal/2026-12-03/perf-survey.md)
+
+## Shorter GS stream decoding and DMA gathering (2026-12-22)
+
+- **Stream cuts** (`GSR_STREAM_CUTS`, on): packed strips in one pass, up to 64 GIF records under one lock. The GS worker's
+  CPU time per world frame in Surdana went from 6.03 to 3.78 ms at 1080p and from 5.84 to 4.31 ms at 4K (5 pairs inside
+  one run each, every pair lower). The frame rate hardly moved (+1.4 %, inside the spread), because another thread is the
+  limit there.
+- **Bus cuts** (`PS2X_BUS_CUTS`, on): the game thread takes about 3 % less time in Wartok Canyons (lower in 8 of 11 pairs).
+- Both can be compared with the former way inside one run (`_TOGGLE`) and check their own output (`_VERIFY`).
+- **Tried and dropped:** joining ground passes with ray effects on. No gain where it happens.
+- What is left, by size, and how it was measured on a PC that other programs kept busy:
+  [cpu-thread-costs.md](../journal/2026-12-22/cpu-thread-costs.md). Compare old and new only inside one run;
+  `scene_ab_bench.py` records the cores that other programs used and marks uneven pairs.

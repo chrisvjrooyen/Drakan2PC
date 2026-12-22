@@ -49,8 +49,9 @@ struct RayOptions {
     const char* diagnosticDump = nullptr;
     bool requireWaterCoverage = false;
     bool globalIllumination = false, materialReflections = false;
-    uint32_t pictureSide = 0; // shorter side of the picture an upscaler makes from these passes; 0: no upscaler
-    bool waterTiles = true;   // compose groups that cannot show water without the water code (ray_water_tiles.h)
+    uint32_t pictureSide = 0;  // shorter side of the picture an upscaler makes from these passes; 0: no upscaler
+    bool waterTiles = true;    // compose groups that cannot show water without the water code (ray_water_tiles.h)
+    bool parallelPack = false; // pack the frame triangles beside the models, also without GSR_RAY_PARALLEL_PACK
 };
 using Attribute = std::array<float, 4>;
 // A native cutout's complete texture footprint has alpha > 0. Its original
