@@ -1,5 +1,6 @@
 #include "ray_water.h"
 #include "ray_water_tiles.h"
+#include "upscale_render_size.h"
 #include "thread_name.h"
 #ifdef GSR_HAVE_DXR_WATER
 #include "ray_water_bytecode.h"
@@ -39,8 +40,7 @@
 using Microsoft::WRL::ComPtr;
 namespace gsr::surface {
 namespace {
-constexpr uint32_t kWaterMapDebug = 8;     // GSR_WATER_COVERAGE_DEBUG: show the water map instead of the picture
-constexpr uint32_t kMinUpscaledHalf = 512; // smallest guide side whose shadows may be traced at half size
+constexpr uint32_t kWaterMapDebug = 8; // GSR_WATER_COVERAGE_DEBUG: show the water map instead of the picture
 constexpr uint32_t kTilesOff = 0, kTilesUsed = 1, kTilesShown = 2; // TileInfo.x in ray_water.hlsl
 constexpr uint32_t kLevelSurfaceMask = 32, kValidatedLevelSurfaceMask = 64;
 constexpr uint32_t kValidatedTerrainMasks = kDirectShadowMask | kValidatedGeometryMask | kValidatedLevelSurfaceMask;
@@ -2040,15 +2040,13 @@ void RayWater::Impl::buildParameters(Job& job, PassWork& w) {
     w.nativeOpaque = w.classifyNativeOpaque && s.staticPacked && s.staticCounts[0] &&
                      s.staticCounts[0] == s.staticSlotCount[0] && !s.staticNativeTestedCount;
     params.effects[3] |= rayDiagnosticEffects(runtimeFlags().rayDiagnostic.value_or(""));
-    // Keep full-resolution receivers for diagnostics and smaller guides. Under an upscaler the guide is small because
-    // several jittered passes make one picture, so there half of the guide's own size is enough: without it the
-    // smaller render size traced more shadow receivers than the full picture does.
-    const bool halfUpscaled = options.upscaled && runtimeFlags().rayUpscaledHalfShadows && !dlssGpuToggledOff();
-    params.jitter[2] = options.shadows && runtimeFlags().rayHalfShadows && !job.coverageDebug &&
-                               !(params.effects[3] & 224u) &&
-                               std::min(job.width, job.height) >= (halfUpscaled ? kMinUpscaledHalf : 2048u)
-                           ? 1.f
-                           : 0.f;
+    // Keep full-resolution receivers for diagnostics and smaller pictures (rayHalfShadows).
+    const bool upscaledHalf = runtimeFlags().rayUpscalingHalfShadows && !dlssGpuToggledOff();
+    params.jitter[2] =
+        options.shadows && runtimeFlags().rayHalfShadows && !job.coverageDebug && !(params.effects[3] & 224u) &&
+                upscale::rayHalfShadows(std::min(job.width, job.height), upscaledHalf ? options.pictureSide : 0)
+            ? 1.f
+            : 0.f;
     const uint64_t skyLevel = models ? models->level : 0;
     if (s.skyLevel != skyLevel) {
         params.effects[3] |= 8;
