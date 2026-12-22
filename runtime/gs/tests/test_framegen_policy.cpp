@@ -136,6 +136,21 @@ static void rings() {
     CHECK(ring.acquire(0) == 0 && ring.nextFree() == 0);
 }
 
+static void pacing() {
+    PacingMargin p;
+    CHECK(p.frame(false, 16.7f) == PacingMargin::kNormalMs);
+    CHECK(p.frame(true, 16.7f) == PacingMargin::kNormalMs); // one late frame changes nothing
+    float m = 0;
+    for (int i = 0; i < 30; ++i)
+        m = p.frame(true, 16.7f);
+    CHECK(m > 0.2f * 16.7f && m < 0.3f * 16.7f); // held for good: a quarter less every time
+    for (int i = 0; i < 10; ++i)
+        m = p.frame(false, 16.7f);
+    CHECK(m == PacingMargin::kNormalMs); // and back to the even one
+    for (int i = 0; i < 40; ++i)
+        CHECK(p.frame(i % 2 == 0, 16.7f) < 1.5f); // now and then: hardly
+}
+
 static void numbers() {
     auto n = frameNumber(5, 6, true, false);
     CHECK(n.value == 6 && n.driven && !n.repeat);
@@ -167,6 +182,7 @@ int main() {
     screens();
     sizes();
     rings();
+    pacing();
     numbers();
     text();
     if (failures)
