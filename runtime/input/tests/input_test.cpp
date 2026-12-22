@@ -2429,6 +2429,35 @@ static void testModuleLiveFile() {
     std::remove(live.c_str());
 }
 
+static void testHostCursorHandoff() {
+    const std::string script = "host_cursor_script.txt";
+    writeFile(script, "0 sync play 1000\n");
+    InputModule m;
+    m.initHeadless(Config::defaults());
+    CHECK(m.loadScript(script, nullptr));
+    std::remove(script.c_str());
+
+    // Opening a page with L1 should leave its pad prompts up until the mouse actually moves.
+    FrameInput f;
+    f.cursorX = 171;
+    f.cursorY = 94;
+    f.gamepad.connected = true;
+    f.gamepad.buttons = Pad::L1;
+    m.beginFrame(f);
+    m.setHostScreen(true);
+    f.gamepad.buttons = 0;
+    m.beginFrame(f);
+    auto events = m.drainHostScreenEvents();
+    CHECK(events.size() == 1 && events[0].kind == InputModule::HostScreenEvent::Cursor && events[0].x == 171 &&
+          !events[0].cursorMoved);
+    m.beginFrame(f);
+    CHECK(m.drainHostScreenEvents().empty());
+    f.cursorX++;
+    m.beginFrame(f);
+    events = m.drainHostScreenEvents();
+    CHECK(events.size() == 1 && events[0].kind == InputModule::HostScreenEvent::Cursor && events[0].cursorMoved);
+}
+
 static void testScriptElapsed() {
     ScriptTest s("clock milliseconds # opt in\n0 key down W\n1000 key up W\n"
                  "1000 dump end\n1000 shot end\n1000 quit\n1100 dump later\n");
@@ -3958,6 +3987,7 @@ int main() {
     testScriptElapsed();
     testScriptLive();
     testModuleLiveFile();
+    testHostCursorHandoff();
     testScriptElapsedSync();
     testScriptElapsedSamples();
     testScriptElapsedRates();

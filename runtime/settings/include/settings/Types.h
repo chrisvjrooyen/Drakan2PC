@@ -88,6 +88,10 @@ struct VideoSettings {
     std::string dlssPreset = "auto"; // dlss_preset: auto | j | k | l | m (transformer model presets of the DLSS SDK;
                                      // auto = the SDK default for the mode)
     float dlssSharpness = 0.0f;      // dlss_sharpness: 0 .. 1 optional post sharpen of the upscaled 3D image
+    // Frame generation: images made between the game's own by the graphics card (NVIDIA DLSS or AMD FSR).
+    std::string frameGeneration = "off"; // frame_generation: off | 2x | 3x | 4x
+    std::string frameGenerator = "auto"; // frame_generator: auto | dlss | fsr
+    std::string reflex = "off";          // reflex: off | on | boost (NVIDIA's low latency mode while DLSS generates)
     bool modernWater = false;
     bool rayReflections = false;
     std::string ambientOcclusion = "off";
@@ -113,8 +117,10 @@ struct VideoSettings {
     // far_scenery: with view_distance above 1, also draw the layers the level lists from nearby places (no edge)
     bool farScenery = true;
     bool dlssNeural = false; // dlss_neural: DLSS 5 neural rendering, independent of Super Resolution
-    std::string dlssNeuralResolution = "output"; // dlss_neural_resolution: output | render (NR on the SR output, or
-                                                 // on the reduced raster before SR; only differs with a reduced mode)
+    std::string dlssNeuralResolution = "output"; // dlss_neural_resolution: output | render | half (the finished 3D
+                                                 // picture, the reduced one before SR, half size + only its change)
+    float dlssNeuralStrength = 1.0f;             // dlss_neural_strength: 0.1 .. 1, how much of its picture is shown
+    std::string dlssNeuralStyle = "natural";     // dlss_neural_style: natural | standard | cinematic
     bool operator==(const VideoSettings&) const = default;
 };
 

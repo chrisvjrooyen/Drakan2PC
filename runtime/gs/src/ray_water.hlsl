@@ -9,6 +9,16 @@ cbuffer Frame : register(b0) {
     float4 Ambient,LightVector[4],LightColor[4];
     uint4 Effects; // water, shadows, native light count
 };
+// The 8x8 pixel groups of the composition that can show water (ray_water_tiles.h): TileInfo x = 0 no map, 1 this
+// dispatch only composes its own kind of group, 2 map check (GSR_WATER_COVERAGE_DEBUG=8); y = groups per row.
+cbuffer WaterTiles : register(b1) {
+    uint4 TileInfo;
+    uint4 TileBits[2048];
+};
+bool waterGroup(uint2 group) {
+    uint bit=group.y*TileInfo.y+group.x;
+    return (TileBits[bit>>7][(bit>>5)&3]>>(bit&31))&1;
+}
 RaytracingAccelerationStructure Scene : register(t0);
 StructuredBuffer<float4> Materials : register(t1);
 Texture2D<float4> Color : register(t2);
@@ -787,7 +797,14 @@ float4 filteredTransport(uint2 pixel,uint2 local,float3 centre,float3 albedo,flo
     return total>1e-5?sum/total:0;
 }
 [numthreads(8,8,1)]
-void main(uint3 id : SV_DispatchThreadID,uint3 local : SV_GroupThreadID,uint lane : SV_GroupIndex) {
+void main(uint3 id : SV_DispatchThreadID,uint3 local : SV_GroupThreadID,uint lane : SV_GroupIndex,uint3 group : SV_GroupID) {
+    // With a map the pass is dispatched twice: this shader's dry form takes the groups without water, the full one
+    // the rest. A pixel is water only where it also hits a drawn water triangle, and the map holds all of those.
+#ifdef RAY_DRY_COMPOSE
+    if(TileInfo.x==1 && waterGroup(group.xy))return;
+#else
+    if(TileInfo.x==1 && !waterGroup(group.xy))return;
+#endif
     bool transportActive=(Effects.w&1536) && !(Effects.w&224);
 #ifdef RAY_CACHE_TRANSPORT
     if(transportActive)loadTransportTile(id.xy-local.xy,local.xy,lane);
@@ -812,6 +829,11 @@ void main(uint3 id : SV_DispatchThreadID,uint3 local : SV_GroupThreadID,uint lan
     float waterDepth=haveWater?waterClip.z/waterClip.w:0;
     bool coveredWater=haveWater;
     haveWater=haveWater && !(sceneDepth>waterDepth+max(1e-6,abs(waterDepth)*.002));
+    if(SceneInfo.w==8){ // the map: green and blue groups may hold water, blue is water, red is water the map misses
+        bool marked=TileInfo.x && waterGroup(group.xy);
+        Output[id.xy]=float4(haveWater && !marked?float3(1,0,0):marked?original.rgb*.5+(haveWater?float3(0,0,.5):float3(0,.25,0)):original.rgb*.9,original.a);
+        return;
+    }
     if(SceneInfo.w && SceneInfo.w<=2){float3 debug=float3(distance>0?1:0,coveredWater?1:0,haveWater?1:0);if(SceneInfo.w==2)debug=haveWater?waterOpacity.xxx:float3(0,0,0);Output[id.xy]=float4(debug,original.a);return;}
 #endif
     float rotation=pixelNoise(id.xy,0);

@@ -1,4 +1,4 @@
-// Unit tests for the modern pause menu's phase 2 / 3 pages (PauseScreen with hostPages / quitCard) and the options
+// Unit tests for the Modern and Original pause pages (PauseScreen with hostPages / quitCard) and the options
 // model (PauseOptionsState, readPauseOptions). Synthetic data only.
 #include <cmath>
 #include <cstdio>
@@ -504,7 +504,44 @@ void testCards() {
     CHECK(o.actions.size() == 1 && o.actions[0].kind == PauseActionKind::Quit);
 }
 
-// ---- layout ----
+void testOriginalPcMenu() {
+    ScreenWorld w;
+    const Snapshot snapshot = w.read();
+    PauseState state = validState();
+    state.location = "Kragmor";
+    PauseConfig cfg = hostConfig();
+    cfg.screen.original = true;
+    cfg.showIssueReporting = true;
+    for (const Viewport& vp : kAspects) {
+        PauseScreen screen(cfg);
+        screen.open();
+        auto frame = screen.frame(snapshot, state, {}, vp);
+        CHECK(hasText(frame.draw, "PC Menu") && hasText(frame.draw, "Health") && hasText(frame.draw, "Kragmor"));
+        CHECK(focused(screen, PauseRow::PcSettings) && !rowTarget(screen, PauseRow::Resume));
+        CHECK(rowTarget(screen, PauseRow::ReportIssue) && rowTarget(screen, PauseRow::Back));
+        frame = screen.frame(snapshot, state, keys({UiKey::Confirm}, InputDevice::Gamepad), vp);
+        CHECK(findAction(frame, PauseActionKind::OpenPcSettings));
+        screen.reactivate();
+        frame = screen.frame(snapshot, state, keys({UiKey::Down, UiKey::Confirm}), vp);
+        CHECK(findAction(frame, PauseActionKind::ReportIssue));
+        screen.setIssueReportingVisible(false);
+        screen.frame(snapshot, state, {}, vp);
+        CHECK(!rowTarget(screen, PauseRow::ReportIssue));
+
+        const HitTarget* quit = rowTarget(screen, PauseRow::Quit);
+        CHECK(quit != nullptr);
+        frame = screen.frame(snapshot, state, pointer(quit->rect.cx(), quit->rect.cy(), true), vp);
+        CHECK(screen.page() == PausePage::QuitConfirm && focused(screen, PauseRow::QuitToTitle));
+        CHECK(hasText(frame.draw, "Quit to Desktop") && frame.actions.empty());
+        frame = screen.frame(snapshot, state, keys({UiKey::Back}), vp);
+        CHECK(screen.page() == PausePage::Root && focused(screen, PauseRow::Quit) && !frame.wantsBack);
+        frame = screen.frame(snapshot, state, keys({UiKey::Down, UiKey::Confirm}, InputDevice::Gamepad), vp);
+        CHECK(frame.wantsBack && !frame.wantsResume && frame.actions.empty());
+        screen.open();
+        frame = screen.frame(snapshot, state, keys({UiKey::Back}), vp);
+        CHECK(frame.wantsBack && !frame.wantsResume && frame.actions.empty());
+    }
+}
 
 void testIssueReporting() {
     ScreenWorld w;
@@ -611,6 +648,7 @@ int main() {
     testTogglesAndScheme();
     testDisabled();
     testCards();
+    testOriginalPcMenu();
     testIssueReporting();
     testAspect();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);

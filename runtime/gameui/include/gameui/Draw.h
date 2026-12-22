@@ -58,6 +58,7 @@ enum class ImageKind : uint8_t {
                     // from the player's disc, drakan_arena character studio); nothing when there is no strip
     CharacterModel, // index = class id: original textured mesh, projected continuously and GPU-rasterized at output
                     // size
+    SkinArrow,      // index = 0 left, 1 right on a value selector
 };
 // Pictures of the game's inventory icon atlas (INTERFCE.TXD 94, the native section tabs and the gold bag).
 enum class UiIconId : uint8_t { Chest, Stars, Face, Map, Book, Trade, GoldBag, Count };
@@ -71,16 +72,19 @@ struct ImageRef {
 
 // Semantic panel styles: a skinned renderer draws stone + brass for them, a plain one fills with the colours.
 enum class PanelStyle : uint8_t {
-    Backdrop,  // full-screen dim / vignette over the world
-    Main,      // large stone panel with brass frame
-    Inset,     // recessed slot (grid cells, bars)
-    Card,      // raised card (equipped slots, list rows)
-    Parchment, // journal text
-    Focus,     // ember focus ring
-    Header,    // top / bottom bars
+    Backdrop,       // full-screen dim / vignette over the world
+    Main,           // large stone panel with brass frame
+    Inset,          // recessed slot (grid cells, bars)
+    Card,           // raised card (equipped slots, list rows)
+    Parchment,      // journal text
+    Focus,          // ember focus ring
+    Header,         // top / bottom bars
+    OriginalWindow, // the F1 menu's stone background and brass frame
+    Plate,          // brass button or value slot, with pointed ends
+    PlateFocus,     // the same plate, with fire inside its slot
 };
 
-enum class FontRole : uint8_t { Body, Heading, Title, Numeric, Small };
+enum class FontRole : uint8_t { Body, Heading, Title, Numeric, Small, Game };
 enum class TextAlign : uint8_t { Left, Center, Right };
 
 enum class DrawKind : uint8_t {

@@ -65,6 +65,10 @@ RuntimeFlags parse() {
     f.rayGlobalIllumination = setAndNotZero("GSR_RAY_GI");
     f.rayGpuTiming = present("GSR_RAY_GPU_TIMING");
     f.rayHalfShadows = firstCharNotZeroDefaultOn("GSR_RAY_HALF_SHADOWS");
+    f.upscaleBeyondTarget = setAndNotZero("GSR_UPSCALE_BEYOND_TARGET");
+    f.upscaleDirectCompose = firstCharNotZeroDefaultOn("GSR_UPSCALE_DIRECT_COMPOSE");
+    f.rayUpscaledHalfShadows = setAndNotZero("GSR_RAY_UPSCALED_HALF_SHADOWS");
+    f.rayWaterTiles = firstCharNotZeroDefaultOn("GSR_RAY_WATER_TILES");
     f.rayNativeOpaque = firstCharNotZeroDefaultOn("GSR_RAY_NATIVE_OPAQUE");
     f.rayCachedCompose = firstCharNotZeroDefaultOn("GSR_RAY_CACHED_COMPOSE");
     f.rayAlphaFastPath = firstCharNotZeroDefaultOn("GSR_RAY_ALPHA_FAST_PATH");
@@ -357,6 +361,24 @@ bool dlssCanyonToggledOff() {
     long long seen = logged.load(std::memory_order_relaxed);
     if (seen != phase && logged.compare_exchange_strong(seen, phase))
         std::fprintf(stderr, "[dlss-canyon] now %s at %lld us\n", phase % 2 ? "old" : "new",
+                     (long long)std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
+    return phase % 2 == 1;
+}
+
+bool dlssGpuToggledOff() {
+    static const double period = [] {
+        const char* v = env("GSR_DLSS_GPU_TOGGLE");
+        return v ? std::max(0.0, std::atof(v)) : 0.0;
+    }();
+    if (period <= 0)
+        return false;
+    static const auto start = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    const long long phase = (long long)(std::chrono::duration<double>(now - start).count() / period);
+    static std::atomic<long long> logged{-1};
+    long long seen = logged.load(std::memory_order_relaxed);
+    if (seen != phase && logged.compare_exchange_strong(seen, phase))
+        std::fprintf(stderr, "[dlss-gpu] now %s at %lld us\n", phase % 2 ? "old" : "new",
                      (long long)std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());
     return phase % 2 == 1;
 }

@@ -173,8 +173,8 @@ void mpHudDraw(const dsettings::SettingsOverlay::ScreenFrame& f);
 // ---- drakan_settings_title.cpp: the modern title menu, the Switch Campaigns button, the title backdrop ----
 bool titleShown();
 void titleDraw(const dsettings::SettingsOverlay::ScreenFrame& f, bool background = false);
-bool switchButtonShown();
-void switchButtonDraw(const dsettings::SettingsOverlay::ScreenFrame& f);
+bool originalBarShown();
+void originalBarDraw(const dsettings::SettingsOverlay::ScreenFrame& f);
 void syncTitleBackdrop();
 gameui::ImageRef campaignTitleBackdrop();
 

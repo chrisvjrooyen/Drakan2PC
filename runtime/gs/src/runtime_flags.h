@@ -56,29 +56,33 @@ struct RuntimeFlags {
     // GSR_SURFACE_GPU_FAST_DIV=1 (opt-in): the GPU surface kernel forms its float quotients by an integer long division
     // instead of a double division. The same bits (unit tests), but no measured gain. Default: the double division.
     bool surfaceGpuFastDivide = false;
-    bool rayReflections = false;        // GSR_RAY_REFLECTIONS: not-"0"; default off
-    bool rayGlobalIllumination = false; // GSR_RAY_GI: not-"0"; default off
-    bool rayGpuTiming = false;          // GSR_RAY_GPU_TIMING: presence; delayed DXR stage timestamps
-    bool rayHalfShadows = true;         // GSR_RAY_HALF_SHADOWS=0: trace DXR shadows at guide resolution
-    bool rayNativeOpaque = true;        // GSR_RAY_NATIVE_OPAQUE=0: test every resident terrain hit in the shader
-    bool rayCachedCompose = true;       // GSR_RAY_CACHED_COMPOSE=0: fetch each transport sample directly
-    bool rayAlphaFastPath = true;       // GSR_RAY_ALPHA_FAST_PATH=0: evaluate constant alpha tests through texels
-    bool rayAlphaCoverage = true;       // GSR_RAY_ALPHA_COVERAGE=0: sample native cutouts with proven coverage
-    bool rayAcceptedAlpha = true;       // GSR_RAY_ACCEPTED_ALPHA=0: resample nonblended hits after acceptance
-    bool rayZeroAmbient = true;         // GSR_RAY_ZERO_AMBIENT=0: trace AO even when its light contribution is zero
-    bool rayPruneRejected = true;       // GSR_RAY_PRUNE_REJECTED=0: traverse batches rejected by every hit test
-    bool raySkipUnusedFrame = true;     // GSR_RAY_SKIP_UNUSED_FRAME=0: still pack unused dry frame triangles
-    bool raySkipEmptyTransport = true;  // GSR_RAY_SKIP_EMPTY_TRANSPORT=0: process opaque reflections without gloss
-    bool rtUploadSpecialize = true;     // GSR_RT_UPLOAD_SPECIALIZE=0: variable-scale CPU upload expansion
-    bool rayUploadCache = true;         // GSR_RAY_UPLOAD_CACHE: first-char != '0'; exact attribute dirty ranges
-    bool rayShadows = false;            // GSR_RAY_SHADOWS: not-"0"; default off
-    bool rayCpuCache = true;            // GSR_RAY_CPU_CACHE: first-char != '0'; default on
-    bool rayModelReuse = true;          // GSR_RAY_MODEL_REUSE: snapshot and welded-normal reuse, default on
-    bool rayCpuCacheCheck = false;      // GSR_RAY_CPU_CACHE_CHECK: first-char == '1'; default off
-    bool surfaceAsync = true;           // GSR_SURFACE_ASYNC: first-char != '0'; surface reconstruction thread
-    bool surfaceOverlap = true;         // GSR_SURFACE_OVERLAP: share pending work at the geometry join
-    bool rayWorldCache = true;          // GSR_RAY_WORLD_CACHE: first-char != '0'; default on
-    bool rayPackedTextures = true;      // GSR_RAY_PACKED_TEXTURES: first-char != '0'; default on
+    bool rayReflections = false;         // GSR_RAY_REFLECTIONS: not-"0"; default off
+    bool rayGlobalIllumination = false;  // GSR_RAY_GI: not-"0"; default off
+    bool rayGpuTiming = false;           // GSR_RAY_GPU_TIMING: presence; delayed DXR stage timestamps
+    bool rayHalfShadows = true;          // GSR_RAY_HALF_SHADOWS=0: trace DXR shadows at guide resolution
+    bool upscaleBeyondTarget = false;    // GSR_UPSCALE_BEYOND_TARGET=1: DLSS writes a window larger than the target
+    bool upscaleDirectCompose = true;    // GSR_UPSCALE_DIRECT_COMPOSE=0: two passes from the upscaler to the target
+    bool rayUpscaledHalfShadows = false; // GSR_RAY_UPSCALED_HALF_SHADOWS=1: half-size shadow receivers under DLSS
+    bool rayWaterTiles = true;           // GSR_RAY_WATER_TILES=0: look for water in every group of the composition
+    bool rayNativeOpaque = true;         // GSR_RAY_NATIVE_OPAQUE=0: test every resident terrain hit in the shader
+    bool rayCachedCompose = true;        // GSR_RAY_CACHED_COMPOSE=0: fetch each transport sample directly
+    bool rayAlphaFastPath = true;        // GSR_RAY_ALPHA_FAST_PATH=0: evaluate constant alpha tests through texels
+    bool rayAlphaCoverage = true;        // GSR_RAY_ALPHA_COVERAGE=0: sample native cutouts with proven coverage
+    bool rayAcceptedAlpha = true;        // GSR_RAY_ACCEPTED_ALPHA=0: resample nonblended hits after acceptance
+    bool rayZeroAmbient = true;          // GSR_RAY_ZERO_AMBIENT=0: trace AO even when its light contribution is zero
+    bool rayPruneRejected = true;        // GSR_RAY_PRUNE_REJECTED=0: traverse batches rejected by every hit test
+    bool raySkipUnusedFrame = true;      // GSR_RAY_SKIP_UNUSED_FRAME=0: still pack unused dry frame triangles
+    bool raySkipEmptyTransport = true;   // GSR_RAY_SKIP_EMPTY_TRANSPORT=0: process opaque reflections without gloss
+    bool rtUploadSpecialize = true;      // GSR_RT_UPLOAD_SPECIALIZE=0: variable-scale CPU upload expansion
+    bool rayUploadCache = true;          // GSR_RAY_UPLOAD_CACHE: first-char != '0'; exact attribute dirty ranges
+    bool rayShadows = false;             // GSR_RAY_SHADOWS: not-"0"; default off
+    bool rayCpuCache = true;             // GSR_RAY_CPU_CACHE: first-char != '0'; default on
+    bool rayModelReuse = true;           // GSR_RAY_MODEL_REUSE: snapshot and welded-normal reuse, default on
+    bool rayCpuCacheCheck = false;       // GSR_RAY_CPU_CACHE_CHECK: first-char == '1'; default off
+    bool surfaceAsync = true;            // GSR_SURFACE_ASYNC: first-char != '0'; surface reconstruction thread
+    bool surfaceOverlap = true;          // GSR_SURFACE_OVERLAP: share pending work at the geometry join
+    bool rayWorldCache = true;           // GSR_RAY_WORLD_CACHE: first-char != '0'; default on
+    bool rayPackedTextures = true;       // GSR_RAY_PACKED_TEXTURES: first-char != '0'; default on
     // GSR_RAY_STABLE_UPLOAD: first-char != '0'; default on. Ray pass dynamic attributes laid out models first, frame
     // triangles last, and compared with what the GPU holds even when their count changed; 0 = the old layout and a
     // full upload whenever the count changed.

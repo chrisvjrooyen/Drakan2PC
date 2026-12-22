@@ -62,8 +62,31 @@ int main() {
     };
     for (const auto& expected : locales) {
         setMenuLanguage(expected.language);
+        for (const char* key : {"PC Menu", "Host Game", "Player Name", "Join Game", "Time Limit", "Ready up",
+                                "Back to lobby", "VOTE FOR THE NEXT MAP"}) {
+            const std::string translated = menuText(key);
+            assert(!translated.empty() && translated != "[Missing menu text]");
+            if (menuLanguage() != MenuLanguage::English)
+                assert(translated != key);
+        }
         for (const Viewport viewport :
              {Viewport{0, 0, 1024, 768}, Viewport{0, 0, 1920, 1080}, Viewport{0, 0, 3440, 1440}}) {
+            mp::MpConfig options;
+            options.screen.original = true;
+            mp::MultiplayerScreen multi(options);
+            mp::MpState session;
+            session.hosting = true;
+            session.roster = {{1, "Ember"}, {2, "Cinder"}};
+            for (const auto scope : {mp::MpScope::Coop, mp::MpScope::Versus}) {
+                multi.open(session, scope);
+                for (const auto page : {mp::MpPage::Menu, mp::MpPage::Host, mp::MpPage::Join, mp::MpPage::Lobby}) {
+                    multi.setPage(page, session);
+                    const auto out = multi.frame(session, {}, viewport);
+                    validDraw(out.draw);
+                    if (page == mp::MpPage::Menu)
+                        assert(hasText(out.draw, menuText("Host Game")) && hasText(out.draw, menuText("Join Game")));
+                }
+            }
             TitleScreen title;
             title.open();
             TitleState titleState;
@@ -312,5 +335,5 @@ int main() {
         assert(menuLanguage() == MenuLanguage::English);
         assert(std::string(menuText("Load Game")) == "Load Game");
     }
-    std::cout << "Modern menu locale tests passed\n";
+    std::cout << "Menu locale tests passed\n";
 }

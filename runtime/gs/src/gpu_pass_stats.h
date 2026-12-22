@@ -32,6 +32,8 @@ enum class Pass : uint8_t {
     PresentBlit, // display image scaled into the window
     Overlay,     // host overlay (settings, FPS counter)
     Surfaces,    // GSR_VERTEX_SURFACE=gpu: the ray-surface kernel of the streamed draws (surface_gpu.h)
+    RayWait,     // from the ray pass's inputs to its result: its work on the Direct3D 12 queue ([ray-gpu] total) and
+                 // the time this queue stood still because the pass thread had not submitted that work yet
     Count
 };
 constexpr size_t kPassCount = static_cast<size_t>(Pass::Count);
@@ -39,7 +41,7 @@ constexpr size_t kPassCount = static_cast<size_t>(Pass::Count);
 constexpr const char* name(Pass pass) {
     constexpr const char* names[kPassCount] = {"frame",       "world",   "worldEntry", "guides",     "modelMotion",
                                                "evaluate",    "convert", "compose",    "afterWorld", "display",
-                                               "presentBlit", "overlay", "surfaces"};
+                                               "presentBlit", "overlay", "surfaces",   "rayWait"};
     return static_cast<size_t>(pass) < kPassCount ? names[static_cast<size_t>(pass)] : "?";
 }
 

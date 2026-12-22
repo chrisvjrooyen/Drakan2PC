@@ -379,10 +379,8 @@ float TemporalPipeline::ratioForMode(uint32_t mode) {
 }
 
 TemporalPipeline::Geom TemporalPipeline::geometry(uint32_t fw, uint32_t fh, uint32_t scale, uint32_t mode,
-                                                  uint32_t displayW, uint32_t displayH, uint32_t windowW,
-                                                  uint32_t windowH) const {
-    const auto plan =
-        upscale::plan(fw, fh, scale, ratioForMode(mode), mode == 1, {displayW, displayH, windowW, windowH});
+                                                  const upscale::View& view) const {
+    const auto plan = upscale::plan(fw, fh, scale, ratioForMode(mode), mode == 1, view);
     Geom g;
     g.frameW = fw;
     g.frameH = fh;

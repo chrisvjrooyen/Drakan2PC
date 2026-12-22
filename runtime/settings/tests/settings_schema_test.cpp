@@ -248,6 +248,26 @@ void testRoundTrip() {
     // Dependent rows say what they wait for.
     const gameui::SettingsSchema sc3 = buildSettingsSchema(Settings{}, env(h));
     CHECK(!sc3.find("video.dlss_preset")->enabled && !sc3.find("video.dlss_preset")->needs.empty());
+    { // Frame generation: only with a renderer that has it; the generator and Reflex rows follow it.
+        auto host = env(h);
+        Settings owner;
+        host.caps.frameGeneration = false;
+        CHECK(!buildSettingsSchema(owner, host).find("video.frame_generation")->enabled);
+        host.caps.frameGeneration = true;
+        host.caps.frameGenerationStatus = "DLSS Frame Generation 2x";
+        auto sc = buildSettingsSchema(owner, host);
+        CHECK(sc.find("video.frame_generation")->enabled && !sc.find("video.frame_generator")->enabled);
+        CHECK(!sc.find("video.frame_generation_status"));
+        owner.video.frameGeneration = "2x";
+        sc = buildSettingsSchema(owner, host);
+        CHECK(sc.find("video.frame_generator")->enabled && sc.find("video.reflex")->enabled);
+        CHECK(sc.find("video.frame_generation_status")->text == "DLSS Frame Generation 2x");
+        owner.video.frameGenerator = "fsr";
+        CHECK(!buildSettingsSchema(owner, host).find("video.reflex")->enabled);
+        owner.video.frameGenerator = "auto";
+        host.caps.frameGeneration = false; // another renderer: the setting can still be turned off
+        CHECK(buildSettingsSchema(owner, host).find("video.frame_generation")->enabled);
+    }
     { // On a renderer without NVIDIA DLSS the DLSS setting is shown as what it does there: temporal anti-aliasing.
         auto shared = env(h);
         shared.caps.dlss = true;
@@ -264,6 +284,17 @@ void testRoundTrip() {
         CHECK(!sc.find("video.dlss_preset")->enabled);
         CHECK(sc.find("video.dlss_preset")->needs.find("Direct3D 11") != std::string::npos);
         CHECK(!sc.find("video.dlss_sharpness")->enabled);
+        // Neural rendering: rows only with the runtime; its options only while it is on.
+        CHECK(sc.find("video.dlss_neural") && sc.find("video.dlss_neural_style"));
+        CHECK(!sc.find("video.dlss_neural_style")->enabled && !sc.find("video.dlss_neural_strength")->enabled);
+        owner.video.dlssNeural = true;
+        CHECK(buildSettingsSchema(owner, shared).find("video.dlss_neural_style")->enabled);
+        CHECK(buildSettingsSchema(owner, shared).find("video.dlss_neural_strength")->enabled);
+        owner.video.dlssNeural = false;
+        shared.caps.dlssNeural = false;
+        CHECK(!buildSettingsSchema(owner, shared).find("video.dlss_neural"));
+        CHECK(!buildSettingsSchema(owner, shared).find("video.dlss_neural_strength"));
+        shared.caps.dlssNeural = true;
         owner.video.dlss = "off";
         const auto off = buildSettingsSchema(owner, shared);
         CHECK(off.find("video.dlss")->choices.size() == 2 && off.find("video.dlss")->choices[1].value == "dlaa");

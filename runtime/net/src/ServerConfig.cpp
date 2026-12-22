@@ -130,7 +130,8 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
             "results-sec",   "status-sec",   "log",          "mods",          "ready-start",  "lobby-countdown",
             "host-kick",     "command-file", "keep-running", "start-empty",   "map-rotation", "allowed-characters",
             "required-mods", "mods-folder",  "campaign",     "server-saves",  "saves-folder", "saves-max",
-            "friendly-fire", "game-folder",  "iso",          "setup-done",    "teams",        "arena-group"};
+            "friendly-fire", "game-folder",  "iso",          "setup-done",    "teams",        "arena-group",
+            "theme"};
         for (const char* k : kKnown)
             if (key == k)
                 return true;
@@ -302,6 +303,10 @@ bool applyServerSetting(DedicatedServerConfig& cfg, const std::string& rawKey, c
         cfg.modsFolder = value;
     } else if (key == "saves-folder") {
         cfg.savesFolder = value;
+    } else if (key == "theme") {
+        // Like setup, kept by ServerSettings. Never part of the match or the network protocol.
+        if (value != "retro" && value != "pages")
+            return bad("retro or pages");
     } else if (key == "game-folder" || key == "iso") {
         // Setup only: where the setup looked for the mods folder, the map packs and the disc profile. The match never
         // reads the game or the disc.

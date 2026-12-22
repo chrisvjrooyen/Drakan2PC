@@ -579,6 +579,33 @@ const std::vector<Field>& fields() {
          "DLSS 5)"},
         {"video", "dlss_sharpness", false, GETF(video.dlssSharpness, "%.2f"), SETF(video.dlssSharpness),
          "optional extra sharpening of the upscaled image, 0 .. 1"},
+        {"video", "frame_generation", false, GETS(video.frameGeneration),
+         [](Settings& s, const std::string& v) {
+             std::string u = lower(trim(v));
+             if (u == "off" || u == "2x" || u == "3x" || u == "4x")
+                 s.video.frameGeneration = u;
+             else if (u == "on")
+                 s.video.frameGeneration = "2x";
+         },
+         "frame generation: off | 2x | 3x | 4x images shown for each frame of the game. Movement looks smoother; the "
+         "game does not run faster and does not react sooner. Needs renderer = d3d11; 3x and 4x need a GeForce RTX "
+         "50 card"},
+        {"video", "frame_generator", false, GETS(video.frameGenerator),
+         [](Settings& s, const std::string& v) {
+             std::string u = lower(trim(v));
+             if (u == "auto" || u == "dlss" || u == "fsr")
+                 s.video.frameGenerator = u;
+         },
+         "what makes the extra images: auto (DLSS where the card has it, else FSR) | dlss (GeForce RTX 40 or 50) | fsr "
+         "(any recent card, 2x)"},
+        {"video", "reflex", false, GETS(video.reflex),
+         [](Settings& s, const std::string& v) {
+             std::string u = lower(trim(v));
+             if (u == "off" || u == "on" || u == "boost")
+                 s.video.reflex = u;
+         },
+         "NVIDIA Reflex while DLSS makes the extra images: off | on | boost (also keeps the card's clock high). DLSS "
+         "frame generation cannot run without it, so off acts as on"},
         {"video", "ambient_occlusion", false, GETS(video.ambientOcclusion),
          [](Settings& s, const std::string& v) {
              const std::string mode = lower(trim(v));
@@ -623,16 +650,26 @@ const std::vector<Field>& fields() {
          "1 = draw_distance extends scenery to at most 70000 units and large props keep their own distance, "
          "0 = full draw_distance factor; pickups always bypass this cap"},
         {"video", "dlss_neural", false, GETB(video.dlssNeural), SETB(video.dlssNeural),
-         "DLSS 5 neural rendering: 0 off, 1 on; independent of Super Resolution; requires a supported NVIDIA GPU and "
-         "matching signed runtime bundle"},
+         "DLSS 5 neural rendering: 0 off, 1 on; independent of Super Resolution; always costs frame rate; requires a "
+         "supported NVIDIA GPU and NVIDIA's signed nvngx_dlssnr.dll in the nr folder"},
         {"video", "dlss_neural_resolution", false, GETS(video.dlssNeuralResolution),
          [](Settings& s, const std::string& v) {
              std::string u = lower(trim(v));
-             if (u == "output" || u == "render")
+             if (u == "output" || u == "render" || u == "half")
                  s.video.dlssNeuralResolution = u;
          },
-         "where DLSS 5 neural rendering runs with a reduced-resolution DLSS SR mode: output (on the upscaled image) | "
-         "render (on the reduced image before SR; about half the NR cost)"},
+         "the picture DLSS 5 neural rendering works on: output (the finished 3D picture) | render (with a reduced DLSS "
+         "SR mode, the reduced picture before SR) | half (half the width and height; only its change is added; fastest)"},
+        {"video", "dlss_neural_strength", false, GETF(video.dlssNeuralStrength, "%.2f"),
+         SETF(video.dlssNeuralStrength),
+         "how much of the DLSS 5 picture is shown over the game's own, 0.1 .. 1; costs the same at any value"},
+        {"video", "dlss_neural_style", false, GETS(video.dlssNeuralStyle),
+         [](Settings& s, const std::string& v) {
+             const std::string u = lower(trim(v));
+             if (u == "natural" || u == "standard" || u == "cinematic")
+                 s.video.dlssNeuralStyle = u;
+         },
+         "how DLSS 5 treats light and contrast: natural (keeps the game's tones) | standard | cinematic"},
         {"subtitles", "narration", false, GETB(subtitles.narration), SETB(subtitles.narration),
          "1 = show subtitles for the intro / outro narration (text files in the subtitles folder)"},
         {"subtitles", "size", false,
@@ -1041,6 +1078,9 @@ std::string settingLabel(const std::string& key) {
         {"video.dlss", "Upscaling"},
         {"video.dlss_preset", "DLSS model"},
         {"video.dlss_sharpness", "Upscaling sharpness"},
+        {"video.frame_generation", "Frame generation"},
+        {"video.frame_generator", "Frame generator"},
+        {"video.reflex", "NVIDIA Reflex"},
         {"video.hud_aspect_correct", "HUD aspect correction"},
         {"video.hud_scale", "HUD size"},
         {"video.smooth_menu_highlight", "Smooth menu highlight"},

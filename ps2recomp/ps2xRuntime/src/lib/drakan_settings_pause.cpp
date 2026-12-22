@@ -53,12 +53,16 @@ void pauseDraw(const dsettings::SettingsOverlay::ScreenFrame& f, bool background
         ui.reactivated = sh.reactivated.load();
         gameui::PauseConfig cfg;
         cfg.screen.measure = tu.renderer.measure();
+        cfg.screen.original = sh.original.load();
+        if (cfg.screen.original)
+            tu.device = drakan_menu_screens::shared().barState().gamepad ? gameui::InputDevice::Gamepad
+                                                                         : gameui::InputDevice::KeyboardMouse;
         // Stage 2 / 3: host Options / Audio / Controller pages over the hidden native screens 9 / 13 / 10, the host
         // Default Settings and Quit cards (drakan_pause_screen.inl executes their actions).
         cfg.hostPages = true;
         cfg.quitCard = true;
         // One Options screen: the PC settings pages with the game options folded in (F1 stays the overlay).
-        cfg.pcSettingsPages = cfg.unifiedOptions = g_pcs != nullptr;
+        cfg.pcSettingsPages = cfg.unifiedOptions = !cfg.screen.original && g_pcs != nullptr;
         ui.screen = gameui::PauseScreen(cfg);
         ui.screen.open();
         tu.gate.reset(); // Esc / START that opened the pause count only after their release
@@ -111,6 +115,8 @@ void pauseDraw(const dsettings::SettingsOverlay::ScreenFrame& f, bool background
         hostUiSound(out.sound, nativeSound(out.actions));
         if (out.wantsResume)
             sh.resuming.store(true);
+        if (out.wantsBack && sh.original.load())
+            sh.closeOriginal.store(true);
         if (g_pcs && !out.settings.empty())
             g_pcs->applyAll(out.settings, ui.screen.pcSettings());
         ui.last = std::move(out.draw);

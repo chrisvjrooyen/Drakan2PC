@@ -10,6 +10,22 @@ Lobby passwords and game traffic travel in plaintext. [See the hosting instructi
 Use the LAN list or **Add Server** to find a game. The old master servers are gone. **Dragon Appearance** stays
 on the original Arokh.
 
+### Find the multiplayer menus
+
+With **Modern** menus, choose **Multiplayer** for an arena or **New Game > Co-op** for the campaign.
+With **Original** menus, click a button below the game's title menu or use a shortcut.
+
+| Open | Keyboard | Xbox pad | PlayStation pad |
+| --- | --- | --- | --- |
+| Co-op campaign | C | LB | L1 |
+| Multiplayer arena | M | RB | R1 |
+| Switch Campaigns | G | View | Select |
+| PC Menu | P | Y | Triangle |
+
+**Switch Campaigns** appears when you have more than one campaign installed. **PC Menu** also lets you pick
+Co-op or Multiplayer with the arrow keys or D-pad. Back returns to the page you came from. You can keep
+Original menus for solo play and use the same player profile, LAN list and lobbies as players using Modern.
+
 ## Play against each other (deathmatch)
 
 ### Host a game
@@ -24,6 +40,9 @@ on the original Arokh.
 5. Set **Maximum Number of Players** (2 to 12). Both the map and the lobby need at least one slot per team.
    Use a unique **Password** if you want to limit who can join.
 6. Choose **Begin Game**. When everyone in the lobby has pressed **Ready**, press **Start Match**.
+
+To remove someone from the lobby, use the arrows to select their name.
+Check the name, then choose **Kick player**.
 
 ### Order of the Flame arenas
 
@@ -51,13 +70,14 @@ individually or in teams.
 | F6 | Chat |
 | Esc | Pause menu (Quit to Title leaves the match) |
 
-When the match ends, click a map card to vote. The host chooses **Back to lobby**, **Next map** or **Rematch**.
+When the match ends, click a map card or press **Q** or **E** to vote. The highlighted card shows your pick.
+The host chooses **Back to lobby**, **Next map** or **Rematch**.
 On a dedicated server the operator controls the result. With `host-kick = yes`, the longest-connected player
 can also kick players and choose what happens after the match.
 
 ## Play the campaign together (co-op)
 
-1. On the title screen choose **New Game > Co-op**.
+1. On the title screen choose **New Game > Co-op** (Modern) or **Co-op** (Original).
 2. The host chooses **Host Game**, picks a level from the selected campaign and chooses **Begin Game**.
    Friends choose **Join Game** and connect as above. For a campaign from a pack, everyone needs that pack enabled.
 3. Players share creatures and cannot hurt each other. The host takes campaign exits for the party. If a guest reaches the exit first, they stay in the current level until the host takes it.
@@ -118,6 +138,14 @@ level =
 
 ### The server window
 
+To share the server address, choose the network you play on in **Join address** and press **Copy**.
+Use **Collapse** on the server log to make more room for the current tab.
+
+In **Settings > Appearance**, choose **Retro (Order of the Flame)** for bronze frames and dark stone,
+or **GitHub Pages** for the look of this site. The window previews the theme immediately. Choose
+**Undo changes** to go back, or **Apply changes** and then **Save to file** to keep it for the next launch.
+You can switch while a match is running. In `server.ini`, the choices are `theme=retro` (default) and `theme=pages`.
+
 * **Players**: everyone connected with team, Ready, score, kills / deaths, ping and role (Host, or World owner in
   co-op). **Kick** asks first and can give a reason every player sees. Send a message to everyone below the table.
 * **Match**: the picture of the map being played, start the match now (also with nobody connected), end it, restart
@@ -132,10 +160,11 @@ level =
   starts the next co-op match from one, **Start fresh**, **Rename**, **Delete** and **Import** (pick a `.dsave` file).
 * **Mods**: the mod packs in the server's `mods` folder. Tick **Required** for the packs every player must have turned
   on; a player without one cannot join and is told which pack is missing. **Rescan** reads the folder again.
-* **Settings**: every `server.ini` setting with a short explanation. A badge says when a change takes effect: now (also
-  during a match: kills to win, match length, slots, the password, the server name and the other rules), next match,
-  or restart (Stop and Start the server). Settings that take a file or a folder have a **Browse** button.
-  **Save to file** writes `server.ini` and keeps its comments; **Save as** and **Load from** pick another file.
+* **Settings** lists every `server.ini` setting with a short explanation. Type in **Find a setting** to filter the list.
+  Each badge tells you when a change takes effect. **Now** includes changes during a match, such as the kill
+  limit, match length, slots, password and server name. Other changes wait for the **next match** or a
+  **restart** (Stop and Start the server). Settings that take a file or folder have a **Browse** button.
+  **Save to file** writes `server.ini` and keeps its comments. Open **File** to save as or load from another file.
 * **Server log**: what happens on the server, and a command line for the console commands below.
 
 Closing the window stops the server; players are told it is closing.

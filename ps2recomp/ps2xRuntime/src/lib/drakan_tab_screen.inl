@@ -109,15 +109,6 @@ std::string readLevelPath(const uint8_t* ram) {
     return path;
 }
 
-std::string levelTitleFromPath(const std::string& path) {
-    const size_t slash = path.find_last_of("/\\");
-    std::string stem = slash == std::string::npos ? path : path.substr(slash + 1);
-    const size_t dot = stem.rfind('.');
-    if (dot != std::string::npos)
-        stem.resize(dot);
-    return stem;
-}
-
 // The level's authored objectives (gameui/Objectives.h), looked up when the map / Tab screen binds: the snapshots
 // carry them to the screens.
 std::vector<gameui::AuthoredObjective> g_tabObjectives;
@@ -136,8 +127,7 @@ void tabBegin(const uint8_t* ram, uint32_t screen, drakan_tab::HostKind kind) {
     g_tab = {};
     g_tabGrid = {}; // a placement left from an earlier opening belongs to a freed section: never written back
     g_tab.screen = screen;
-    const std::string path = readLevelPath(ram);
-    g_tab.levelTitle = levelTitleFromPath(path);
+    g_tab.levelTitle = drakan_lifecycle::levelNameForPath(readLevelPath(ram));
     g_tabObjectives = levelObjectivesFor(g_tab.levelTitle, "map");
     auto& sh = drakan_tab::shared();
     sh.actions.clear();
@@ -147,7 +137,7 @@ void tabBegin(const uint8_t* ram, uint32_t screen, drakan_tab::HostKind kind) {
     sh.boxUp.store(false);
     {
         std::lock_guard<std::mutex> l(sh.gridM);
-        sh.location = drakan_tab::levelDisplayName(path);
+        sh.location = drakan_tab::levelDisplayName(g_tab.levelTitle);
         sh.markers.clear();
         sh.mapTarget = {};
         sh.gridTarget = {};

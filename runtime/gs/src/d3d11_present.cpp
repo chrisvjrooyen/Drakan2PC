@@ -3,6 +3,8 @@
 #include "d3d11_backend_impl.h"
 #include "ray_status.h"
 
+#include <gsr/latency.h>
+
 namespace gsr::backend_hook {
 
 // Backend interface of gs_present.inl.
@@ -135,6 +137,8 @@ inline void latchCompare(D3D11Backend::Impl& s, const DisplayState& d) {
 }
 inline void displayLatched(D3D11Backend::Impl& s, const DisplayState& d, uint32_t w, uint32_t h) {
     s.renderViewImage(d, w, h);
+    if (s.frameGen)
+        s.frameGenLatched();
     if (s.tpLog && s.frame % 240 == 0)
         std::fprintf(stderr,
                      "[dlss-view] f%llu display %ux%u circuits %d/%d origin %u,%u / %u,%u atOrigin=%d window %ux%u "
@@ -149,7 +153,14 @@ inline void displayLatched(D3D11Backend::Impl& s, const DisplayState& d, uint32_
                         r->wstate = 0;
 }
 inline ID3D11RenderTargetView* acquireWindowImage(D3D11Backend::Impl& s) {
-    return s.gone() ? nullptr : s.swapRtv.Get();
+    if (s.gone())
+        return nullptr;
+    if (s.frameGen) {
+        s.updateFrameGen();
+        if (s.frameGenShows())
+            return s.frameGen->presenter->windowImage();
+    }
+    return s.swapRtv.Get();
 }
 inline void skipPresent(D3D11Backend::Impl&) {}
 inline bool readWindowImage(D3D11Backend::Impl& s, ID3D11RenderTargetView* window, Image& image) {
@@ -269,6 +280,11 @@ inline void afterOverlay(D3D11Backend::Impl& s, ID3D11RenderTargetView* window) 
 inline int presentWindowImage(D3D11Backend::Impl& s, ID3D11RenderTargetView*) {
     s.ctx->OMSetRenderTargets(0, nullptr, nullptr);
     s.gpuPasses.frameBoundary();
+    if (s.frameGenShows()) {
+        const int shown = s.presentFrameGen();
+        s.neuralPresentation.present(false, s.latchedGameWorld, s.latchedWorldEpoch, shown > 0);
+        return shown;
+    }
     if (!s.swap)
         return -1;
     HRESULT hr = (HRESULT)device_loss::kDeviceRemoved;
@@ -279,7 +295,7 @@ inline int presentWindowImage(D3D11Backend::Impl& s, ID3D11RenderTargetView*) {
     s.deviceOk(hr, "Present"); // DXGI_ERROR_DEVICE_REMOVED / _RESET end the session (d3d11_device_loss.cpp)
     s.presentSlotHeld = false;
     const bool shown = SUCCEEDED(hr) && hr != DXGI_STATUS_OCCLUDED;
-    s.neuralPresentation.present(false, s.latchedGameWorld, s.latchedWorldEpoch, shown);
+    s.neuralPresentation.present(s.latchedNeuralWorld, s.latchedGameWorld, s.latchedWorldEpoch, shown);
     return shown ? 1 : 0;
 }
 inline bool frameEnding(D3D11Backend::Impl& s) {
@@ -383,7 +399,9 @@ void D3D11Backend::Impl::renderViewImage(const DisplayState& d, uint32_t w, uint
     RT* rt = getRT(only->fbp, std::max(only->fbw, 1u), psm, only->dby + h);
     // The picture must be this window's pixels of this display: a resized window or another display size since the
     // world was drawn falls back to the scaled display (the next world is planned for the new size).
-    const upscale::Plan plan = upscale::plan(rt->wgeom.frameW, rt->wgeom.frameH, scale, 1.0f, false, {w, h, vpW, vpH});
+    const float ratio = float(rt->wgeom.renderW) / float(std::max(1u, rt->wgeom.resolveW));
+    const upscale::Plan plan = upscale::plan(rt->wgeom.frameW, rt->wgeom.frameH, scale, ratio, false,
+                                             {w, h, vpW, vpH, runtimeFlags().upscaleBeyondTarget});
     if (!rt->srViewSrv || !plan.windowSized || plan.resolve.width != rt->srViewW ||
         plan.resolve.height != rt->srViewH || plan.target.width != rt->srTargetW ||
         plan.target.height != rt->srTargetH || dispW != w * scale || dispH != h * scale)
@@ -457,6 +475,10 @@ void D3D11Backend::Impl::renderViewImage(const DisplayState& d, uint32_t w, uint
 }
 
 HANDLE D3D11Backend::Impl::beginPresentWait() {
+    if (frameGenShows())
+        return frameGen->presenter->waitHandle();
+    if (!vsyncOn) // asked only for the sake of frame generation, which is not running
+        return nullptr;
     HANDLE source = swapWait;
     // Duplicate: the swapchain (and its waitable) may be recreated while the caller waits without the lock.
     HANDLE wait = nullptr;

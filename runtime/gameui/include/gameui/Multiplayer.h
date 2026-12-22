@@ -361,6 +361,8 @@ private:
     void padEdit(UiKey k);
     bool stepList(int dir, const MpState& st);
     void layoutRows(const MpState& st);
+    Rect fieldControl(const Row& row) const; // value area, shared by pointer input and drawing
+    int modeCards() const;
     std::vector<CharacterEntry> allowedCharacters(const MpState& st) const;
     CharacterEntry selectedCharacter(const MpState& st) const;
     int rowOf(RowId id) const;
@@ -453,7 +455,7 @@ struct HudState {
     bool chatOpen = false;
     double now = 0;
 };
-// Draws the full-screen scoreboard (Player / Kills / Deaths / Ping / Time, sorted by kills, then fewer deaths; team
+// Draws the scoreboard (Player / Kills / Deaths / Ping / Time, sorted by kills, then fewer deaths; team
 // columns in team games; the local player highlighted), the results screen (winner, standings, what happens next), the
 // kill feed, the respawn overlay and the fading chat log (lines younger than `chatLifeSec`, the last `maxLines`), in
 // the game's panel style, over the world.

@@ -208,6 +208,15 @@ sample is < 700 ms old (movies and loading do not call it) and the game is eithe
 `0x4fbafc` clear). Measured screen ids: 30 (0x1e) logo movie, 8 title, 14 (0xe) new game / loading, 29 (0x1d) intro movie. Ignored presses are logged (`[settings] F1 ignored (...)`). Closing is never gated; an overlay that is
 open when a movie / cut scene / loading screen starts is closed. Debug: `DRAKAN_F1_ALWAYS=1` disables the gate; `DRAKAN_OVERLAY_SHOT_DIR=<dir>` writes `<dir>\state.txt` and a BMP of the presented frame whenever `<dir>\shot.txt` appears.
 
+## PC Settings with Original menus
+
+The native title and pause roots have a **PC Menu** button (P or the top face button).
+**PC Settings** there opens the same overlay as F1. The native Options hook remains available.
+The extra pages reuse `GameSkin::window`, the brass selector plates, arrows, fire and game font through
+`GameUiRenderer`. Text outside the game font's coverage uses the menu text font. The existing
+**Title menu** choice also selects the look of the co-op and multiplayer pages, including results.
+The **Pause menu** choice is independent. See [mouse and menu input](mouse-menus.md) sections 14 and 15.
+
 ## PC Settings inside the modern pause menu (2026-10-25)
 
 With `[general] pause_menu = modern` the pause menu's Options > PC Settings (and Controller > Key Bindings) open the

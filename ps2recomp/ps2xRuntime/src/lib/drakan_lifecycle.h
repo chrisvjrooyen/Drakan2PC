@@ -76,6 +76,8 @@ bool transitionActive();
 // the stem of a level load's path into the real level name before listeners see it (Event::level). Pass an empty
 // function to clear. Runs on the EE game thread, must not block.
 void setLevelNameMapper(std::function<std::string(const std::string&)> mapper);
+// Same result as Event::level for a level path. Pause and map screens also need the name after redirects.
+std::string levelNameForPath(const std::string& path);
 
 // A level load can be pointed at another file before the engine sees it: `rewriter(path, fromSave)` returns the path to
 // load instead, or an empty string to keep it. Unlike a file redirect the engine then knows the level by its real name

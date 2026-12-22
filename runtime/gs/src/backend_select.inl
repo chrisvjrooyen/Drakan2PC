@@ -279,6 +279,9 @@ bool Backend::waterRenderingAvailable(std::string& status) const {
 std::string Backend::waterRenderingStatus() const {
     return m_api->waterRenderingStatus();
 }
+std::string Backend::frameGenerationStatus() const {
+    return m_api->frameGenerationStatus();
+}
 std::string Backend::rayTracingStatus() const {
     return m_api->rayTracingStatus();
 }

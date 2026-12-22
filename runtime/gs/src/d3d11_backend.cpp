@@ -5,6 +5,8 @@
 #include "ray_status.h"
 #include "upscaler_factory.h"
 
+#include <gsr/latency.h>
+
 namespace gsr::backend_hook {
 
 // Backend interface of gs_backend_api.inl.
@@ -19,6 +21,8 @@ inline void releaseBeforeWorkers(D3D11Backend::Impl& s) {
     s.joinPrewarm(); // its shader objects and ray device use the device
     s.tp.reset();    // release the upscaler before context/device teardown
     s.combinedSr.reset();
+    s.neuralHalf.reset();
+    s.neuralSession.reset();
     s.neuralGuides.reset();
     dlssShutdown(s.dev.Get());
 }
@@ -26,6 +30,7 @@ inline void markGpuPass(D3D11Backend::Impl& s, gpupass::Pass pass, bool begin) {
     s.gpuPasses.mark(pass, begin);
 }
 inline void worldPhaseOpened(D3D11Backend::Impl& s) {
+    latency::worldStarted();
     if (s.neuralEnabled)
         s.neuralStatusText = "Waiting for a valid world camera, depth and render target.";
 }
@@ -182,6 +187,9 @@ UpscalerVendor D3D11Backend::upscalerInUse() const {
 }
 bool D3D11Backend::neuralRenderingAvailable(std::string& status) const {
     return m_impl->neuralAvailable(status);
+}
+std::string D3D11Backend::frameGenerationStatus() const {
+    return m_impl->frameGenStatus();
 }
 std::string D3D11Backend::neuralRenderingStatus() const {
     return m_impl->neuralStatus();

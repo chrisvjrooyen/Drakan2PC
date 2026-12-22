@@ -48,7 +48,7 @@ public:
     void setTouchPrompts(bool touch) { touch_ = touch; }
     // Text width with the screen fonts (for gameui::ScreenConfig::measure). Valid while the fonts are.
     gameui::TextMeasure measure() const;
-    ImFont* font(gameui::FontRole role) const;
+    ImFont* font(gameui::FontRole role, std::string_view text = {}) const;
 
     // Draws the list into `dl`. `fade` 0..1 multiplies every alpha (open / close); `time` animates the flame.
     void draw(ImDrawList* dl, const gameui::DrawList& list, const GameUiCanvas& canvas, const IconSource& icons,

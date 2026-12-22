@@ -512,12 +512,12 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
     const bool fsr = !portableAa && caps.upscalerInUse == "fsr";
     pg.sections.push_back({portableAa ? "Anti-aliasing" : "Upscaling", {}});
     b.sec = &pg.sections.back();
-    // Neural rendering rows only appear for a renderer that reports the capability; this build has no such backend.
+    // Neural rendering rows only appear when the player has added NVIDIA's runtime (and on an NVIDIA GPU).
     if (caps.dlssNeural)
         b.toggle("video.dlss_neural", "DLSS 5 neural rendering",
-                 caps.dlssNeuralStatus.empty() ? "Enhances the 3D scene before the HUD is drawn. Requires a supported "
-                                                 "NVIDIA GPU and the signed neural rendering runtime."
-                                               : caps.dlssNeuralStatus,
+                 "NVIDIA's neural model repaints light, skin and surface detail of the 3D scene before the HUD is "
+                 "drawn. It changes the look of the game and always lowers the frame rate. Needs a supported NVIDIA "
+                 "GPU.",
                  false, true);
     if (caps.dlssNeural && !caps.dlssNeuralStatus.empty()) {
         SettingRow& r =
@@ -587,12 +587,23 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
     if (caps.dlssNeural)
         b.choice(
              "video.dlss_neural_resolution", "Neural rendering resolution",
-             "Where DLSS 5 runs when DLSS SR renders the world at a reduced size. Output: on the upscaled image (best "
-             "detail, most expensive). Render: on the reduced image before Super Resolution, which then upscales it "
-             "(much cheaper). Same result with DLAA or SR off.",
-             {{"output", "Output resolution"}, {"render", "Render resolution"}}, false,
-             (caps.dlssNeural || v.dlssNeural) && v.dlssNeural)
+             "The picture DLSS 5 works on. Output: the finished 3D picture (most detail, highest cost). Render: the "
+             "smaller picture before DLSS SR enlarges it (same as Output without a reduced SR mode). Half: at half "
+             "size, "
+             "and only its changes are added to the full picture (lowest cost).",
+             {{"output", "Output resolution"}, {"render", "Render resolution"}, {"half", "Half resolution"}}, false,
+             v.dlssNeural)
             .needs = "Needs DLSS 5 neural rendering.";
+    if (caps.dlssNeural) {
+        b.choice("video.dlss_neural_style", "Neural rendering style",
+                 "How strongly DLSS 5 changes light and contrast. Natural stays closest to the game.",
+                 {{"natural", "Natural"}, {"standard", "Standard"}, {"cinematic", "Cinematic"}}, false, v.dlssNeural)
+            .needs = "Needs DLSS 5 neural rendering.";
+        b.slider("video.dlss_neural_strength", "Neural rendering strength",
+                 "How much of the DLSS 5 picture is shown over the game's own. The cost is the same at any value.",
+                 v.dlssNeuralStrength, 0.1f, 1.0f, "%.2f", 0.05f, v.dlssNeural)
+            .needs = "Needs DLSS 5 neural rendering.";
+    }
     {
         SettingRow& r =
             b.choice("video.dlss_preset", "DLSS model",
@@ -614,6 +625,31 @@ void displayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& e
         .needs = portableAa ? "Needs NVIDIA DLSS (the Direct3D 11 renderer)."
                  : fsr      ? "Needs FSR (not Off)."
                             : "Needs DLSS SR (not Off).";
+
+    pg.sections.push_back({"Frame generation", {}});
+    b.sec = &pg.sections.back();
+    b.choice(
+         "video.frame_generation", "Frame generation",
+         "The graphics card adds images between the frames of the game, so movement looks smoother. The game itself "
+         "does not run faster and does not react sooner. 3x and 4x need a GeForce RTX 50 card.",
+         {{"off", "Off"}, {"2x", "2x"}, {"3x", "3x"}, {"4x", "4x"}}, false,
+         caps.frameGeneration || v.frameGeneration != "off")
+        .needs = "Needs the Direct3D 11 renderer.";
+    const bool generating = caps.frameGeneration && v.frameGeneration != "off";
+    if (generating && !caps.frameGenerationStatus.empty()) {
+        SettingRow& r = b.row("video.frame_generation_status", SettingKind::Info, "Status", caps.frameGenerationStatus,
+                              false, true);
+        r.text = caps.frameGenerationStatus;
+    }
+    b.choice("video.frame_generator", "Frame generator",
+             "What makes the extra images. Automatic takes DLSS on a GeForce RTX 40 or 50 card and AMD FSR on others.",
+             {{"auto", "Automatic"}, {"dlss", "NVIDIA DLSS"}, {"fsr", "AMD FSR"}}, false, generating)
+        .needs = "Needs frame generation.";
+    b.choice("video.reflex", "NVIDIA Reflex",
+             "Keeps the delay between your input and the picture short while DLSS makes the extra images. DLSS cannot "
+             "make them without it, so Off acts as On. Boost also keeps the card's clock high.",
+             {{"off", "Off"}, {"on", "On"}, {"boost", "Boost"}}, false, generating && v.frameGenerator != "fsr")
+        .needs = "Needs frame generation with NVIDIA DLSS.";
 }
 
 void audioPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& env) {
@@ -1067,9 +1103,9 @@ void gameplayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& 
             "time the inventory opens.",
             {{"modern", "Modern"}, {"native", "Original"}});
     b.choice("general.pause_menu", "Pause menu",
-             "Modern: shows your location, objectives and health over the dimmed world "
-             "(Save, Load, Options and Quit still open the game's own screens). Original: the game's own pause menu. "
-             "Takes effect the next time the game is paused.",
+             "Modern shows your status and options over the world. Original keeps the game's pause menu. "
+             "Open PC Menu with P or the top face button for objectives, character stats, PC Settings and "
+             "quit choices.",
              {{"modern", "Modern"}, {"native", "Original"}});
     b.choice("general.save_menu", "Save / load screens",
              "Modern: Save Game and Load Game as a PC slot browser with large previews of each save. Original: the "
@@ -1077,10 +1113,9 @@ void gameplayPage(gameui::SettingPage& pg, const Settings& st, const SchemaEnv& 
              {{"modern", "Modern"}, {"native", "Original"}});
     if (!caps.touchControls)
         b.choice("general.title_menu", "Title menu",
-                 "Modern: the main menu (Load Game, New Game, Options, Credits, Quit) as a PC menu over the title art. "
-                 "Original: the game's own title menu; with extra campaigns installed it first shows a plain Choose "
-                 "your game "
-                 "list in the same style (no covers, no mod pack card). Takes effect right away on the title screen.",
+                 "Modern combines the PC and game menus. Original keeps the game's title screen and adds "
+                 "shortcuts for Co-op (C), Multiplayer (M), Switch Campaigns (G) and PC Menu (P) where "
+                 "available. The change takes effect on the title screen.",
                  {{"modern", "Modern"}, {"native", "Original"}});
 
     b.toggle("general.show_issue_reporting", "Show Report an Issue",

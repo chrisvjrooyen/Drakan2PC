@@ -52,6 +52,8 @@ struct HostCaps {
     std::string upscalerInUse;    // "dlss" or "fsr": what runs, or would run with a mode switched on; else empty
     bool dlssNeural = false;
     std::string dlssNeuralStatus;
+    bool frameGeneration = false;      // the renderer can hand its frames to a generator: frame_generation and its rows
+    std::string frameGenerationStatus; // what runs, or why nothing does
     bool modernWater = false;
     std::string modernWaterStatus;
     bool polyNearClip = false;    // polygon near-plane clip hook installed: poly_near_clip

@@ -51,6 +51,7 @@ enum class TitleRow : uint8_t {
     // Choose your game card without restarting.
     SwitchCampaigns,
     ReportIssue,
+    Back,
 };
 // Label shown (the skin's `title.row.<id>` when set, else the default), stable id, default label / description.
 const char* titleRowLabel(TitleRow r);
@@ -72,6 +73,7 @@ enum class TitleActionKind : uint8_t {
     ModsKeepOff,
     OpenMods,
     ReportIssue,
+    ReturnToOriginal, // release the host screen and return control to the game's own title menu
 };
 const char* titleActionName(TitleActionKind k);
 
@@ -95,6 +97,18 @@ private:
 };
 
 enum class TitleUpdateInstall : uint8_t { Unavailable, Available, Downloading, Failed };
+
+// Only the PC additions are hosted in Original mode. The retail menu keeps its own widgets and input.
+enum class OriginalEntry : uint8_t { None, Coop, Multiplayer, Campaigns, PcMenu };
+struct OriginalBar {
+    bool coop = false, multiplayer = false, campaigns = false, gamepad = false;
+    OriginalEntry hover = OriginalEntry::None;
+    bool pause = false;
+
+    Rect buttonRect(OriginalEntry entry, const Viewport& vp) const;
+    OriginalEntry hitTest(float x, float y, const Viewport& vp) const;
+    DrawList draw(const Viewport& vp, const ScreenConfig& cfg) const;
+};
 
 struct TitleState {
     bool canLoad = true;          // Load Game enabled (native 0x2302 enabled: 37e810(0) == 1, a save exists)
@@ -137,7 +151,8 @@ struct TitleState {
     // style (a heading and a list of names over the native art, no panels or covers) and picking a game, or Back, hands
     // the screen to the native title (the host glue restores it after the SelectGame action).
     bool classicGameChoice = false;
-    uint32_t gameChoiceResult = 0; // published with the campaign's menu state after a selection
+    OriginalEntry originalEntry = OriginalEntry::None; // native title shortcut that opened this visit
+    uint32_t gameChoiceResult = 0;                     // published with the campaign's menu state after a selection
     bool gameChoiceAccepted = true;
     int game = 0; // the game the menu is running for (index in `games`)
     std::vector<Game> games = {{"d2", "Drakan", "", {}}, {"ootf", "Drakan: Order of the Flame", "", {}}};
@@ -221,10 +236,6 @@ public:
     bool suspended() const { return suspendLeft_ > 0 || options_.suspended(); }
 
     TitleFrameOutput frame(const TitleState& st, const UiInput& in, const Viewport& vp);
-    // The Original style's Switch Campaigns button, drawn over the native title: hover/pressed state in, the draw list
-    // out. Hit test with switchButtonRect(). Sizes follow the viewport like the modern screens.
-    static Rect switchButtonRect(const Viewport& vp);
-    static DrawList drawSwitchButton(const Viewport& vp, bool hover, const ScreenConfig& cfg);
 
     TitlePage page() const { return page_; }
     bool gameChoicePending() const { return pendingChoice_.has_value(); }
@@ -306,9 +317,6 @@ Rect gameDescription();
 // The classic (original style) game list: a heading and plain rows centred on the screen.
 Rect classicHeading();
 Rect classicRow(int i); // i = visible position 0..kGameRowsShown-1
-// The Switch Campaigns button the Original menu style gets over the game's own title menu (bottom left, clear of the
-// native menu column and the copyright lines).
-Rect switchButton();
 // The new mod packs card: a wider confirm card with a few lines of text and three buttons.
 Rect modsCard();
 Rect modsRow(int i);

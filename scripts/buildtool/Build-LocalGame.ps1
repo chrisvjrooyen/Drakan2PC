@@ -27,6 +27,11 @@ param(
     # <repo>/tools/dlss/dlss_sdk is missing. Never needed for a build without DLSS.
     [switch]$AcceptNvidiaDlssLicense,
     [switch]$NoNvidia,
+    # NVIDIA Streamline SDK for DLSS Frame Generation. One at <repo>/tools/dlss/streamline is picked up automatically;
+    # without it the build has no DLSS Frame Generation. -AcceptNvidiaStreamlineLicense accepts the licences in it and
+    # downloads the pinned release from NVIDIA (fetch_streamline_sdk.py). -NoNvidia leaves it out too.
+    [string]$StreamlineSdkDirectory,
+    [switch]$AcceptNvidiaStreamlineLicense,
     # AMD FSR (any Direct3D 12 GPU). An FSR SDK at <repo>/tools/fsr/ffx_sdk is picked up automatically; pass
     # -FsrSdkDirectory for another location or -NoFsr to build without it. -AcceptAmdFsrLicense accepts AMD's licence and
     # downloads the pinned SDK files from AMD (fetch_fsr_sdk.py) when they are missing.
@@ -570,6 +575,30 @@ if ($windowsHost -and -not $NoNvidia) {
         $dlssBuild = 'ON'
     }
 }
+$streamlineBuild = 'OFF'
+$streamlineRuntime = 'sl.interposer.dll','sl.common.dll','sl.dlss_g.dll','sl.reflex.dll','sl.pcl.dll','nvngx_dlssg.dll',
+    'nvngx_dlss.license.txt','reflex.license.txt'
+if ($windowsHost -and -not $NoNvidia) {
+    if (-not $StreamlineSdkDirectory -and $AcceptNvidiaStreamlineLicense) {
+        Invoke-Checked $Python @((Join-Path $PSScriptRoot 'fetch_streamline_sdk.py'),'--accept-nvidia-license')
+    }
+    if (-not $StreamlineSdkDirectory) {
+        $defaultSdk = Join-Path $RepoRoot 'tools/dlss/streamline'
+        if (Test-Path -LiteralPath (Join-Path $defaultSdk 'include/sl_dlss_g.h') -PathType Leaf) {
+            $StreamlineSdkDirectory = $defaultSdk
+        }
+    }
+    if ($StreamlineSdkDirectory) {
+        $StreamlineSdkDirectory = (Resolve-Path -LiteralPath $StreamlineSdkDirectory).Path
+        foreach ($required in @('include/sl_dlss_g.h','include/sl_security.h') +
+                @($streamlineRuntime | ForEach-Object { "bin/x64/$_" })) {
+            if (-not (Test-Path -LiteralPath (Join-Path $StreamlineSdkDirectory $required) -PathType Leaf)) {
+                throw "The supplied Streamline SDK is missing $required"
+            }
+        }
+        $streamlineBuild = 'ON'
+    }
+}
 $fsrBuild = 'OFF'
 $fsrRuntime = 'amd_fidelityfx_loader_dx12.dll','amd_fidelityfx_upscaler_dx12.dll','amd_fidelityfx_framegeneration_dx12.dll'
 if ($windowsHost -and -not $NoFsr) {
@@ -598,6 +627,7 @@ if ($windowsHost -and (Test-Path -LiteralPath (Join-Path $RepoRoot 'KIT-VERSION.
     Invoke-Checked $Python @((Join-Path $PSScriptRoot 'refresh_kit_sources.py'), $RepoRoot)
 }
 Write-Detail "NVIDIA options: DLSS=$dlssBuild$(if ($DlssSdkDirectory) { " (SDK $DlssSdkDirectory)" })  [-NoNvidia disables]"
+Write-Detail "NVIDIA options: DLSS Frame Generation=$streamlineBuild$(if ($StreamlineSdkDirectory) { " (SDK $StreamlineSdkDirectory)" })"
 Write-Detail "AMD options: FSR=$fsrBuild$(if ($FsrSdkDirectory) { " (SDK $FsrSdkDirectory)" })  [-NoFsr disables]"
 # Use the same interpreter for disc profile generation, even if it is bundled off PATH.
 # Ask Python for its actual executable so command names and launchers also work with CMake.
@@ -610,10 +640,11 @@ $argsList = @('-S',$RepoRoot,'--preset',$preset,'-B',$runtimeBuild) + $generator
     "-DPS2X_GENERATED_DIR=$generatedDir","-DPS2X_OUTPUT_DIR=$gameOutput","-DDRAKAN_GAME_REGION=$gameRegion",
     "-DPython3_EXECUTABLE:FILEPATH=$pythonExecutable")
 if ($windowsHost) {
-    $argsList += @("-DGSR_DLSS=$dlssBuild","-DGSR_FSR=$fsrBuild",
+    $argsList += @("-DGSR_DLSS=$dlssBuild","-DGSR_FSR=$fsrBuild","-DGSR_STREAMLINE=$streamlineBuild",
         "-DPS2X_VU1_AOT_SERIAL=$(if ($SerialVuSlices -or $VuChunk -eq 0) { 'ON' } else { 'OFF' })")
     if ($DlssSdkDirectory) { $argsList += "-DGSR_DLSS_SDK_DIR=$DlssSdkDirectory" }
     if ($FsrSdkDirectory) { $argsList += "-DGSR_FSR_SDK_DIR=$FsrSdkDirectory" }
+    if ($StreamlineSdkDirectory) { $argsList += "-DGSR_STREAMLINE_SDK_DIR=$StreamlineSdkDirectory" }
 }
 if ($webBuild) {
     Invoke-Checked $Python @((Join-Path $PSScriptRoot 'prepare_web_deps.py'),'--repo-root',$RepoRoot,'--work-dir',$WorkDir,'--jobs',"$Jobs")
@@ -801,6 +832,19 @@ if (-not $NoDist) {
                 (Join-Path $DlssSdkDirectory 'lib/Windows_x86_64/rel/nvngx_dlss.dll')) |
                 Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
             if ($dlssRuntime) { Copy-Item -LiteralPath $dlssRuntime -Destination $DistDirectory -Force }
+            # DLSS 5 neural rendering: only when the player put NVIDIA's signed runtime there; it is never downloaded.
+            $neuralRuntime = Join-Path $RepoRoot 'local/nvidia/dlss/nvngx_dlssnr.dll'
+            if (Test-Path -LiteralPath $neuralRuntime -PathType Leaf) {
+                $neuralDest = Join-Path $DistDirectory 'nr'
+                New-Item -ItemType Directory -Force -Path $neuralDest | Out-Null
+                Copy-Item -LiteralPath $neuralRuntime -Destination $neuralDest -Force
+            }
+        }
+        # NVIDIA's signed Streamline runtime for DLSS Frame Generation, unmodified, with its licence texts.
+        if ($streamlineBuild -eq 'ON') {
+            foreach ($file in $streamlineRuntime) {
+                Copy-Item -LiteralPath (Join-Path $StreamlineSdkDirectory "bin/x64/$file") -Destination $DistDirectory -Force
+            }
         }
         # AMD's signed FSR runtime, unmodified, from the player's own download; AMD asks for its notice beside the files.
         if ($fsrBuild -eq 'ON') {

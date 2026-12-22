@@ -54,6 +54,7 @@ public:
     // ---- drawing helpers (valid when ready()) ----
     // Dark stone fill (tiled), tinted.
     void stone(ImDrawList* dl, ImVec2 a, ImVec2 b, float tilePx, ImU32 tint) const;
+    void window(ImDrawList* dl, ImVec2 a, ImVec2 b, float scale, float fade = 1.0f) const;
     // The brass frame (9-slice of the popup frame): outer rectangle a..b, `corner` = size of the corner studs in
     // pixels.
     void frame(ImDrawList* dl, ImVec2 a, ImVec2 b, float corner, ImU32 col = IM_COL32_WHITE) const;
