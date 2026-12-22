@@ -17,6 +17,7 @@ using namespace gameui;
 namespace {
 
 struct PreviewHost final : dsettings::ISettingsHost {
+    bool amd = false; // an AMD GPU: FSR instead of DLSS
     dsettings::HostCaps capabilities() const override {
         dsettings::HostCaps c; // as drakan_settings_host.cpp reports on an RTX machine
         c.frameLimiter = true;
@@ -28,6 +29,11 @@ struct PreviewHost final : dsettings::ISettingsHost {
         c.vendorUpscalers = c.upscalerDlss = c.upscalerFsr = true;
         c.upscalerInUse = "dlss";
         c.dlssStatus = "DLSS Super Resolution 310.2 ready on NVIDIA GeForce RTX 4080.";
+        if (amd) {
+            c.upscalerDlss = false;
+            c.upscalerInUse = "fsr";
+            c.dlssStatus = "FSR 4.1.0 Quality 2560x1440 -> 3840x2160";
+        }
         c.modernWater = true;
         c.rayTracingStatus = "DXR 1.1: shadows and reflections available.";
         c.restartKeys = {"video.world_rate", "general.language", "general.ui_prompts"};
@@ -81,8 +87,10 @@ struct Scene {
         c.hostPages = c.quitCard = c.pcSettingsPages = true;
         return c;
     }
-    explicit Scene(Viewport v = {0, 0, 1920, 1080})
-        : store({}, io(drakan, input)), ms(host, store), pause(config()), vp(v) {
+    explicit Scene(Viewport v = {0, 0, 1920, 1080}, bool amd = false)
+        : host{}, drakan(amd ? "[video]\ndlss = quality\n" : ""), store({}, io(drakan, input)), ms(host, store),
+          pause(config()), vp(v) {
+        host.amd = amd;
         ms.open();
         st.options.valid = true;
         pause.open();
@@ -132,6 +140,16 @@ int main(int argc, char** argv) {
             s.frame({UiKey::Confirm});
             s.shot(dir, std::string("pcs_display_") + a.name);
         }
+    }
+    for (const bool amd : {false, true}) { // the upscaling rows close the Display page
+        Scene s({0, 0, 1920, 1080}, amd);
+        s.frame({UiKey::Confirm});
+        size_t rows = 0;
+        for (const auto& section : s.ms.schema().pages[0].sections)
+            rows += section.rows.size();
+        for (size_t i = 2; i < rows; ++i) // to the row before the last one
+            s.frame({UiKey::Down});
+        s.shot(dir, amd ? "pcs_upscaling_fsr" : "pcs_upscaling_dlss");
     }
     {
         Scene s;
