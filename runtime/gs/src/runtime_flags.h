@@ -87,6 +87,8 @@ struct RuntimeFlags {
     // triangles last, and compared with what the GPU holds even when their count changed; 0 = the old layout and a
     // full upload whenever the count changed.
     bool rayStableUpload = true;
+    // GSR_RAY_ATTRIBUTE_REUSE=0: copy and compare every model's ray attributes in every pass
+    bool rayAttributeReuse = true;
     uint32_t waterCoverageDebug = 0;         // GSR_WATER_COVERAGE_DEBUG: atoi; default 0
     std::optional<float> waterTime;          // GSR_WATER_TIME: strtof; fixes the water clock (site rejects non-finite)
     std::optional<std::string> raySceneDump; // GSR_RAY_SCENE_DUMP: string; dump at raySceneDumpEpoch
