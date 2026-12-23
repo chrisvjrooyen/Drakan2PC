@@ -286,7 +286,7 @@ variable exists it wins over the `drakan.ini` value of `[section] key`. `DRAKAN_
 | `DRAKAN_DLSS` / `DRAKAN_DLSS_PRESET` / `DRAKAN_DLSS_SHARPNESS` | `[video] dlss` / `dlss_preset` / `dlss_sharpness` | `off` / `auto` / 0.0 |
 | `DRAKAN_UPSCALER` | `[video] upscaler` (`auto`, `dlss`, `fsr`): vendor of the upscaling modes | `auto` |
 | `DRAKAN_FRAME_GENERATION` | `[video] frame_generation`: off, 2x, 3x, 4x | off |
-| `DRAKAN_FRAME_GENERATOR` | `[video] frame_generator`: auto (FSR), fsr, dlss (needs VSync) | auto |
+| `DRAKAN_FRAME_GENERATOR` | `[video] frame_generator`: auto (FSR, or DLSS in a build without AMD's files), fsr, dlss (needs VSync) | auto |
 | `DRAKAN_REFLEX` | `[video] reflex`: off, on, boost | off |
 | `DRAKAN_STREAMLINE_DIR` | folder with NVIDIA's signed Streamline files | the game's folder, then `streamline` in it |
 | `GSR_FRAMEGEN_LOG` | 1: a line every 2 s with game and generated images per second and why images were left out; 2: all of Streamline's log | off |

@@ -73,6 +73,7 @@ struct Support {
     bool available = false;
     uint32_t maxMultiplier = 2;
     std::string reason; // why it is not available, one plain sentence without a full stop
+    bool built = true;  // false: this build was made without the vendor's files
 };
 
 struct Choice {
@@ -97,17 +98,18 @@ inline DlssTerms dlssTerms(bool vsync, bool test) {
     return {vsync ? "" : "NVIDIA DLSS needs VSync", 2};
 }
 
-// Auto is FSR, the one that is proven with and without vsync. A generator is never replaced by the other one: the
+// Auto is FSR, the one that is proven with and without vsync, and DLSS only in a build that has nothing else: a player
+// can accept NVIDIA's licences without AMD's. A generator that cannot run is never replaced by the other one: the
 // player gets the reason instead. Only the library of the chosen one is asked, so NVIDIA's files are loaded only for
-// DLSS by name.
-constexpr bool wantsDlss(const Request& request) {
-    return request.generator == Generator::Dlss;
+// DLSS.
+inline bool wantsDlss(const Request& request, const Support& dlss, const Support& fsr) {
+    return request.generator == Generator::Dlss || (request.generator == Generator::Auto && dlss.built && !fsr.built);
 }
 inline Choice choose(const Request& request, const Support& dlss, const Support& fsr, const DlssTerms& terms) {
     Choice choice;
     if (!request.on())
         return choice;
-    const bool useDlss = wantsDlss(request);
+    const bool useDlss = wantsDlss(request, dlss, fsr);
     if (useDlss && !terms.barrier.empty()) {
         choice.reason = terms.barrier;
         return choice;

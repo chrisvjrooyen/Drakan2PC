@@ -49,7 +49,20 @@ static void choices() {
             CHECK(c.ok && c.generator == Generator::Fsr);
         }
     }
-    CHECK(!wantsDlss({2, Generator::Auto}) && !wantsDlss({2, Generator::Fsr}) && wantsDlss({2, Generator::Dlss}));
+    // auto in a build without AMD's files: DLSS on its own terms, and AMD's reason when neither is there
+    const Support fsrMissing{true, false, 2, "no FSR", false}, dlssMissing{true, false, 2, "no DLSS", false};
+    auto only = choose({4, Generator::Auto}, yes(4), fsrMissing, vsync);
+    CHECK(only.ok && only.generator == Generator::Dlss && only.multiplier == 2);
+    CHECK(choose({2, Generator::Auto}, unknown, fsrMissing, vsync).pending);
+    CHECK(choose({2, Generator::Auto}, yes(4), fsrMissing, noVsync).reason == noVsync.barrier);
+    CHECK(choose({2, Generator::Auto}, no("a"), fsrMissing, vsync).reason == "a");
+    CHECK(choose({2, Generator::Auto}, dlssMissing, fsrMissing, vsync).reason == "no FSR");
+    CHECK(choose({2, Generator::Fsr}, yes(4), fsrMissing, vsync).reason == "no FSR"); // by name: never replaced
+    CHECK(choose({2, Generator::Dlss}, dlssMissing, yes(2), vsync).reason == "no DLSS");
+    for (const Generator generator : {Generator::Auto, Generator::Fsr, Generator::Dlss}) {
+        CHECK(wantsDlss({2, generator}, yes(4), yes(2)) == (generator == Generator::Dlss));
+        CHECK(wantsDlss({2, generator}, yes(4), fsrMissing) == (generator != Generator::Fsr));
+    }
     // DLSS by name: 2x with vsync, where its images were seen on the screen; never replaced by FSR
     auto c = choose({4, Generator::Dlss}, yes(6), yes(2), vsync);
     CHECK(c.ok && c.generator == Generator::Dlss && c.multiplier == 2);

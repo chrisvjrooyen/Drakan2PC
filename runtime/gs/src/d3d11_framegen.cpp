@@ -138,7 +138,8 @@ static void loadNext(D3D11Backend::Impl& s, framegen::Host& f) {
     DXGI_ADAPTER_DESC desc{};
     if (FAILED(s.dev.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&desc)))
         return;
-    framegen::Library* library = framegen::wantsDlss(f.request) ? f.dlss.get() : f.fsr.get();
+    const bool dlss = framegen::wantsDlss(f.request, f.dlss->support(), f.fsr->support());
+    framegen::Library* library = dlss ? f.dlss.get() : f.fsr.get();
     f.loading.store(true, std::memory_order_release);
     f.loader = std::thread([&f, library, luid = desc.AdapterLuid] {
         nameCurrentThread(L"GSR framegen load");

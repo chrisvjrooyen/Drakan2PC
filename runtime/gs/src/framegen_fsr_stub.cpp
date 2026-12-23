@@ -6,7 +6,7 @@ namespace {
 class NoFsr final : public Library {
 public:
     void load(LUID) override {}
-    Support support() const override { return {true, false, 2, "this build has no FSR Frame Generation"}; }
+    Support support() const override { return {true, false, 2, "this build has no FSR Frame Generation", false}; }
     Generator12* generator(std::string&) override { return nullptr; }
     void shutdown() override {}
 };
