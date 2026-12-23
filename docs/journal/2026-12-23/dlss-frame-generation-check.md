@@ -11,7 +11,7 @@ The screen was recorded with desktop duplication at 120 samples per second while
 | World beside the health display | **fault**: a dark red smear under it in 89 of 467 images, only in generated ones, while the camera turns |
 | Settings menu over it | **not tested**: a scripted `key tap F1` never reaches the overlay's hotkey |
 
-So DLSS frame generation stays out of the settings.
+So DLSS frame generation stayed out of the settings until the second run below.
 
 AMD FSR frame generation has no such smear: 0 of 209 images of an earlier recording at 1920x1080 with the display in
 view. It was given the world without the HUD, as DLSS was.
@@ -23,6 +23,24 @@ was handed over, so the red of the health display could be taken for a part of t
 
 The second is now computed from the finished image and the one without the HUD (`src/framegen_interface.h`), handed over
 as `kBufferTypeUIAlpha`, and DLSS is asked to generate the HUD on its own (`enableUserInterfaceRecomposition`). The
-shader is tested off screen (`framegen_interface`). **Whether the smear is gone has not been seen yet**: that takes
-another run on the real screen. `GSR_FRAMEGEN_INTERFACE=<s>` shows the three ways in turn within one run, to compare
-them.
+shader is tested off screen (`framegen_interface`).
+
+## The second run
+
+Same screen and settings, one run. She ran and turned while `GSR_FRAMEGEN_INTERFACE=3` changed what DLSS is told every
+3 seconds; images within 0.7 s of a change are left out.
+
+| What makes the images | Images | With the smear | Largest |
+| --- | --- | --- | --- |
+| DLSS, not told about the HUD (as in the first run) | 130 | 48 | 5964 pixels |
+| DLSS, told what the HUD covers | 194 | 22 | 1936 pixels |
+| **DLSS, told, and the HUD generated on its own (default)** | 188 | **0** | 0 |
+| AMD FSR | 194 | 0 | 0 |
+
+The coverage alone is not enough, the HUD has to be generated on its own. Two rows of eight consecutive images were also
+looked at: the display is sharp and stands still, the ground beside it is clean. The settings menu and the pause screen
+over it are clean as well; generation pauses there. DLSS showed 54 to 60 images per second (the changes of the test
+switch cost some), FSR 60.
+
+DLSS is therefore offered as a choice with VSync and as 2x. Automatic stays with FSR. Not seen yet: other places of the
+HUD (compass, messages, the magic display on the right), long play, other cards, screens above 60 Hz.

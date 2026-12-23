@@ -286,7 +286,7 @@ variable exists it wins over the `drakan.ini` value of `[section] key`. `DRAKAN_
 | `DRAKAN_DLSS` / `DRAKAN_DLSS_PRESET` / `DRAKAN_DLSS_SHARPNESS` | `[video] dlss` / `dlss_preset` / `dlss_sharpness` | `off` / `auto` / 0.0 |
 | `DRAKAN_UPSCALER` | `[video] upscaler` (`auto`, `dlss`, `fsr`): vendor of the upscaling modes | `auto` |
 | `DRAKAN_FRAME_GENERATION` | `[video] frame_generation`: off, 2x, 3x, 4x | off |
-| `DRAKAN_FRAME_GENERATOR` | `[video] frame_generator`: auto (FSR), fsr, dlss (only with `GSR_FRAMEGEN_DLSS=1`) | auto |
+| `DRAKAN_FRAME_GENERATOR` | `[video] frame_generator`: auto (FSR), fsr, dlss (needs VSync) | auto |
 | `DRAKAN_REFLEX` | `[video] reflex`: off, on, boost | off |
 | `DRAKAN_STREAMLINE_DIR` | folder with NVIDIA's signed Streamline files | the game's folder, then `streamline` in it |
 | `GSR_FRAMEGEN_LOG` | 1: a line every 2 s with game and generated images per second and why images were left out; 2: all of Streamline's log | off |
@@ -295,7 +295,7 @@ variable exists it wins over the `drakan.ini` value of `[section] key`. `DRAKAN_
 | `GSR_FRAMEGEN_ALWAYS` | generate also when the game alone fills the screen (test) | off |
 | `GSR_FRAMEGEN_FSR_PACING` | "margin ms,variance factor,hybrid spin,wait" for FSR; `0.1,0.1,0,0` is AMD's own (test) | automatic margin |
 | `GSR_FRAME_TIMES` | a file that gets one line per game frame: milliseconds, generated images so far (test) | off |
-| `GSR_FRAMEGEN_DLSS` | 1: DLSS may make images whatever was proven about it, and is in the settings (test) | off |
+| `GSR_FRAMEGEN_DLSS` | 1: DLSS also without VSync and above 2x (test) | off |
 | `GSR_FRAMEGEN_DISPLAY` | 1: a log line with the images per second that Windows counts as shown, the presents and those never shown (test) | off |
 | `GSR_FRAMEGEN_IDLE` | the Direct3D 12 presenter runs and nothing is generated (its own cost) | off |
 | `DRAKAN_DLSS_NEURAL` | `[video] dlss_neural` | off |

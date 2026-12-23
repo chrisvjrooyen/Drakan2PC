@@ -103,9 +103,12 @@ Measurements and pictures: [fsr-upscaling.md](../journal/2026-12-22/fsr-upscalin
 - `[video] frame_generation = off | 2x | 3x | 4x`, Direct3D 11 renderer only, off by default, live. Images are added
   between the frames of the game. They raise smoothness, not the speed of the game, and input is not faster.
 - AMD FSR makes one image per frame (2x) on any Direct3D 12 GPU through AMD's signed DLLs; AMD's loader picks the
-  version, 3.1.6 on the RTX 5080. NVIDIA DLSS frame generation is built in but not offered (`kDlssUse`,
-  `framegen_policy.h`): its images reach the screen with VSync, seen in
-  one short run, and are not confirmed without it. `GSR_FRAMEGEN_DLSS=1` allows it.
+  version, 3.1.6 on the RTX 5080. NVIDIA DLSS (GeForce RTX 40 and 50, through Streamline) runs
+  only when it is chosen by name, with VSync and as 2x (`dlssTerms`, `framegen_policy.h`): there a screen recording
+  shows its images, without VSync it does not. `auto` is FSR. 3x and 4x in the ini run as 2x.
+- DLSS must be told what the HUD covers, or the health display's red leaks into the ground beside it in generated
+  images. The coverage is computed from the finished image and the one without the HUD (`framegen_interface.h`), and
+  DLSS generates the HUD on its own. FSR does not need it.
 - Both need a Direct3D 12 swap chain. `present12.*` makes one only while a generator runs and presents from its own
   thread; the Direct3D 11 swap chain comes back when it stops. A window can have one of them at a time, and every
   queued ray pass must be submitted before the change (`finishRayPass`), or the driver can block for good.
@@ -117,7 +120,8 @@ Measurements and pictures: [fsr-upscaling.md](../journal/2026-12-22/fsr-upscalin
   on. After a lost device a restart of the game is needed to use it again.
 - Not run yet: Radeon and Intel cards, AMD's machine learning version, GeForce RTX 40, screens above 60 Hz, HDR.
 
-Measurements and the open questions: [frame-generation.md](../journal/2026-12-22/frame-generation.md).
+Measurements and the open questions: [frame-generation.md](../journal/2026-12-22/frame-generation.md) and
+[dlss-frame-generation-check.md](../journal/2026-12-23/dlss-frame-generation-check.md).
 
 ## Motion tracking and the posed capture in one pass, 17 November 2026
 
