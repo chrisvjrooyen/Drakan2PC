@@ -230,11 +230,11 @@ void D3D11Backend::Impl::updateFrameGen() {
             if (gone())
                 return;
         }
-    static const bool test = std::getenv("GSR_FRAMEGEN_DLSS") != nullptr; // DLSS without vsync and above 2x
-    const framegen::DlssTerms terms = framegen::dlssTerms(vsyncOn, test);
+    static const bool test = std::getenv("GSR_FRAMEGEN_DLSS") != nullptr; // DLSS above 2x
     framegen::Choice choice;
     if (f.failure.empty())
-        choice = framegen::choose(f.request, f.dlss->support(), f.fsr->support(), terms);
+        choice = framegen::choose(f.request, f.dlss->support(), f.fsr->support(),
+                                  test ? framegen::kMaxMultiplier : framegen::kDlssMultiplier);
     f.reason = choice.reason;
     f.multiplier = choice.multiplier;
     if (choice.pending)

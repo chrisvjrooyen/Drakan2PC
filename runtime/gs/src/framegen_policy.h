@@ -84,36 +84,23 @@ struct Choice {
     std::string reason; // !ok && !pending: why nothing runs
 };
 
-// DLSS: 2x with vsync, where every image gets a refresh of its own and a screen recording shows it. Without vsync its
-// images are presented, but neither the recording nor the swap chain's own count sees them, and more than 2x was not
-// tried with vsync (docs/journal/2026-12-22/frame-generation.md).
-struct DlssTerms {
-    std::string barrier; // why DLSS must not be used now although the card may have it, empty = it may
-    uint32_t most = 2;   // multiplier
-};
-// `test`: GSR_FRAMEGEN_DLSS=1, everything the card can do.
-inline DlssTerms dlssTerms(bool vsync, bool test) {
-    if (test)
-        return {{}, kMaxMultiplier};
-    return {vsync ? "" : "NVIDIA DLSS needs VSync", 2};
-}
+// The most DLSS is asked for: more than 2x was never checked on a screen (docs/journal/2026-12-22/frame-generation.md).
+// GSR_FRAMEGEN_DLSS=1 takes everything the card can do.
+constexpr uint32_t kDlssMultiplier = 2;
 
-// Auto is FSR, the one that is proven with and without vsync, and DLSS only in a build that has nothing else: a player
-// can accept NVIDIA's licences without AMD's. A generator that cannot run is never replaced by the other one: the
-// player gets the reason instead. Only the library of the chosen one is asked, so NVIDIA's files are loaded only for
-// DLSS.
+// Auto is FSR, whose images a screen recording shows with and without vsync, and DLSS only in a build that has nothing
+// else: a player can accept NVIDIA's licences without AMD's. A generator that cannot run is never replaced by the other
+// one: the player gets the reason instead. Only the library of the chosen one is asked, so NVIDIA's files are loaded
+// only for DLSS.
 inline bool wantsDlss(const Request& request, const Support& dlss, const Support& fsr) {
     return request.generator == Generator::Dlss || (request.generator == Generator::Auto && dlss.built && !fsr.built);
 }
-inline Choice choose(const Request& request, const Support& dlss, const Support& fsr, const DlssTerms& terms) {
+inline Choice choose(const Request& request, const Support& dlss, const Support& fsr,
+                     uint32_t dlssMost = kDlssMultiplier) {
     Choice choice;
     if (!request.on())
         return choice;
     const bool useDlss = wantsDlss(request, dlss, fsr);
-    if (useDlss && !terms.barrier.empty()) {
-        choice.reason = terms.barrier;
-        return choice;
-    }
     const Support& support = useDlss ? dlss : fsr;
     choice.pending = !support.known;
     if (choice.pending)
@@ -123,7 +110,7 @@ inline Choice choose(const Request& request, const Support& dlss, const Support&
         choice.reason = support.reason;
         return choice;
     }
-    const uint32_t most = useDlss ? std::min(support.maxMultiplier, terms.most) : support.maxMultiplier;
+    const uint32_t most = useDlss ? std::min(support.maxMultiplier, dlssMost) : support.maxMultiplier;
     choice.generator = useDlss ? Generator::Dlss : Generator::Fsr;
     choice.multiplier = std::clamp(request.multiplier, 2u, std::max(2u, most));
     return choice;

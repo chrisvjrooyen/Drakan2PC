@@ -265,10 +265,10 @@ void testRoundTrip() {
         CHECK(sc.find("video.frame_generation_status")->text == "DLSS Frame Generation 2x");
         owner.video.frameGenerator = "fsr";
         CHECK(!buildSettingsSchema(owner, host).find("video.reflex")->enabled);
-        owner.video.frameGenerator = "dlss"; // Reflex works for DLSS alone, and DLSS needs vsync
+        owner.video.frameGenerator = "dlss"; // Reflex works for DLSS alone, with and without vsync
         CHECK(buildSettingsSchema(owner, host).find("video.reflex")->enabled);
         owner.video.vsync = false;
-        CHECK(!buildSettingsSchema(owner, host).find("video.reflex")->enabled);
+        CHECK(buildSettingsSchema(owner, host).find("video.reflex")->enabled);
         owner.video.vsync = true;
         owner.video.frameGenerator = "auto";
         owner.video.frameGeneration = "4x"; // only in drakan.ini: shown while it is set, so that it can be changed

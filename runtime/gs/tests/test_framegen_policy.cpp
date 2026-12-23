@@ -34,49 +34,43 @@ static void names() {
 
 static void choices() {
     const Support unknown;
-    const DlssTerms vsync = dlssTerms(true, false), noVsync = dlssTerms(false, false), test = dlssTerms(false, true);
-    CHECK(!choose({}, yes(4), yes(2), vsync).ok && !choose({}, unknown, unknown, vsync).pending);
-    for (const DlssTerms& terms : {vsync, noVsync, test}) {
+    CHECK(!choose({}, yes(4), yes(2)).ok && !choose({}, unknown, unknown).pending);
+    for (const uint32_t most : {kDlssMultiplier, kMaxMultiplier}) {
         // auto: FSR whatever the card can do, and DLSS is not even asked
         for (const Support& dlss : {yes(6), no("a"), unknown}) {
-            auto c = choose({4, Generator::Auto}, dlss, yes(2), terms);
+            auto c = choose({4, Generator::Auto}, dlss, yes(2), most);
             CHECK(c.ok && c.generator == Generator::Fsr && c.multiplier == 2);
-            c = choose({2, Generator::Auto}, dlss, unknown, terms);
+            c = choose({2, Generator::Auto}, dlss, unknown, most);
             CHECK(!c.ok && c.pending);
-            c = choose({2, Generator::Auto}, dlss, no("b"), terms);
+            c = choose({2, Generator::Auto}, dlss, no("b"), most);
             CHECK(!c.ok && !c.pending && c.reason == "b");
-            c = choose({2, Generator::Fsr}, dlss, yes(2), terms);
+            c = choose({2, Generator::Fsr}, dlss, yes(2), most);
             CHECK(c.ok && c.generator == Generator::Fsr);
         }
     }
-    // auto in a build without AMD's files: DLSS on its own terms, and AMD's reason when neither is there
+    // auto in a build without AMD's files: DLSS, and AMD's reason when neither is there
     const Support fsrMissing{true, false, 2, "no FSR", false}, dlssMissing{true, false, 2, "no DLSS", false};
-    auto only = choose({4, Generator::Auto}, yes(4), fsrMissing, vsync);
+    auto only = choose({4, Generator::Auto}, yes(4), fsrMissing);
     CHECK(only.ok && only.generator == Generator::Dlss && only.multiplier == 2);
-    CHECK(choose({2, Generator::Auto}, unknown, fsrMissing, vsync).pending);
-    CHECK(choose({2, Generator::Auto}, yes(4), fsrMissing, noVsync).reason == noVsync.barrier);
-    CHECK(choose({2, Generator::Auto}, no("a"), fsrMissing, vsync).reason == "a");
-    CHECK(choose({2, Generator::Auto}, dlssMissing, fsrMissing, vsync).reason == "no FSR");
-    CHECK(choose({2, Generator::Fsr}, yes(4), fsrMissing, vsync).reason == "no FSR"); // by name: never replaced
-    CHECK(choose({2, Generator::Dlss}, dlssMissing, yes(2), vsync).reason == "no DLSS");
+    CHECK(choose({2, Generator::Auto}, unknown, fsrMissing).pending);
+    CHECK(choose({2, Generator::Auto}, no("a"), fsrMissing).reason == "a");
+    CHECK(choose({2, Generator::Auto}, dlssMissing, fsrMissing).reason == "no FSR");
+    CHECK(choose({2, Generator::Fsr}, yes(4), fsrMissing).reason == "no FSR"); // by name: never replaced
+    CHECK(choose({2, Generator::Dlss}, dlssMissing, yes(2)).reason == "no DLSS");
     for (const Generator generator : {Generator::Auto, Generator::Fsr, Generator::Dlss}) {
         CHECK(wantsDlss({2, generator}, yes(4), yes(2)) == (generator == Generator::Dlss));
         CHECK(wantsDlss({2, generator}, yes(4), fsrMissing) == (generator != Generator::Fsr));
     }
-    // DLSS by name: 2x with vsync, where its images were seen on the screen; never replaced by FSR
-    auto c = choose({4, Generator::Dlss}, yes(6), yes(2), vsync);
+    // DLSS by name: 2x unless the test switch asks for more; never replaced by FSR
+    auto c = choose({4, Generator::Dlss}, yes(6), yes(2));
     CHECK(c.ok && c.generator == Generator::Dlss && c.multiplier == 2);
-    c = choose({2, Generator::Dlss}, unknown, yes(2), vsync);
+    c = choose({2, Generator::Dlss}, unknown, yes(2));
     CHECK(!c.ok && c.pending);
-    c = choose({2, Generator::Dlss}, no("a"), yes(2), vsync);
+    c = choose({2, Generator::Dlss}, no("a"), yes(2));
     CHECK(!c.ok && !c.pending && c.reason == "a");
-    for (const Support& dlss : {yes(6), no("a"), unknown}) {
-        c = choose({2, Generator::Dlss}, dlss, yes(2), noVsync);
-        CHECK(!c.ok && !c.pending && !c.reason.empty() && c.reason == noVsync.barrier);
-    }
-    c = choose({4, Generator::Dlss}, yes(6), yes(2), test);
+    c = choose({4, Generator::Dlss}, yes(6), yes(2), kMaxMultiplier);
     CHECK(c.ok && c.multiplier == 4);
-    c = choose({4, Generator::Dlss}, yes(2), yes(2), test);
+    c = choose({4, Generator::Dlss}, yes(2), yes(2), kMaxMultiplier);
     CHECK(c.ok && c.multiplier == 2);
     CHECK(runningText(Generator::Fsr, 2, 4).find("no more than 2x here") != std::string::npos);
     CHECK(runningText(Generator::Dlss, 2, 2).find("no more") == std::string::npos);

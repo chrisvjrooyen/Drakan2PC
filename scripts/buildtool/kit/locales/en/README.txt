@@ -133,7 +133,7 @@ OPTIONAL EXTRAS
 * DLSS Frame Generation (GeForce RTX 40 or newer): its own box and question.
   "y" accepts the NVIDIA RTX SDKs License and the NVIDIA Reflex SDK license
   and downloads about 280 MB from NVIDIA. Turn it on in the game under F1 >
-  Display > Frame generation, together with VSync.
+  Display > Frame generation.
 * Renderer (F1 > Display > Renderer, or renderer = ... under [video] in
   drakan.ini; a restart applies it): webgpu is the default and uses Vulkan when
   your graphics driver has it, otherwise Direct3D 12. vulkan is the same

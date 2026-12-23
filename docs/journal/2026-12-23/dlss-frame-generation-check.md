@@ -44,3 +44,11 @@ switch cost some), FSR 60.
 
 DLSS is therefore offered as a choice with VSync and as 2x. Automatic stays with FSR. Not seen yet: other places of the
 HUD (compass, messages, the magic display on the right), long play, other cards, screens above 60 Hz.
+
+## VSync is no longer required
+
+DLSS was only allowed with VSync because without it neither the recording nor `GetFrameStatistics` saw its images
+([frame-generation.md](../2026-12-22/frame-generation.md#dlss-seen-with-vsync-not-seen-without)). That was a rule of this
+port, not of NVIDIA. NVIDIA's guide says that other tools may miss images that the graphics card spaces out itself, so
+the measurement cannot prove that they are missing on the screen. The owner decided to drop the rule. DLSS now follows
+the VSync setting like FSR, the Reflex row is open in both cases, and 2x stays the limit.

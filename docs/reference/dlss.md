@@ -104,9 +104,11 @@ Measurements and pictures: [fsr-upscaling.md](../journal/2026-12-22/fsr-upscalin
   between the frames of the game. They raise smoothness, not the speed of the game, and input is not faster.
 - AMD FSR makes one image per frame (2x) on any Direct3D 12 GPU through AMD's signed DLLs; AMD's loader picks the
   version, 3.1.6 on the RTX 5080. NVIDIA DLSS (GeForce RTX 40 and 50, through Streamline) runs
-  only with VSync and as 2x (`dlssTerms`, `framegen_policy.h`): there a screen recording shows its images, without
-  VSync it does not. `auto` is FSR, and DLSS only in a build without AMD's files (`wantsDlss`). 3x and 4x in the ini run
-  as 2x.
+  as 2x, with and without VSync (`kDlssMultiplier`, `framegen_policy.h`); 3x and 4x in the ini run as 2x. `auto` is FSR,
+  and DLSS only in a build without AMD's files (`wantsDlss`).
+- Without VSync neither a screen recording nor `GetFrameStatistics` sees the images of DLSS, only those of the game (60 Hz
+  screen). NVIDIA spaces them behind the point where both look, so this does not show what a player sees. Nobody has
+  judged it by eye yet.
 - Players get NVIDIA's files from Setup's DLSS page, from its question before an update, or from the builder's question
   (`Build-Drakan.ps1 -EnableDlssFrameGeneration`, remembered as `enableDlssFrameGeneration`):
   [setup-frame-generation.md](../journal/2026-12-23/setup-frame-generation.md).
