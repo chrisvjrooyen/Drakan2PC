@@ -24,6 +24,11 @@ function Get-BuildVideoControllers {
     }
 }
 
+# A GeForce RTX 40 or newer (RTX 4050 and up, laptop versions included): the cards that can run DLSS Frame Generation.
+function Test-BuildFrameGenerationCard {
+    @(Get-BuildVideoControllers | Where-Object { $_.Name -match 'GeForce RTX (\d{4})' -and [int]$Matches[1] -ge 4000 }).Count -gt 0
+}
+
 # How many MSBuild projects (Jobs) and cl /MP processes per project the player builder starts.
 # Measured (docs/journal/2026-11-06/issue-1-kit-build-parallelism.md, vu1-compile-cost.md): a generated-code cl process
 # peaks at ~1.3 GB and a VU1 AOT slice at ~1.9 GB, so every compiler process gets the same 2 GB budget and two projects

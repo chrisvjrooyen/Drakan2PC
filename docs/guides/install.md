@@ -18,7 +18,7 @@ There are two sets of requirements. **Building** the game is a one-time job that
 | Memory | At least 8 GB; **16 GB or more recommended**. Each compiler process needs up to about 2 GB, and the builder starts fewer of them when there is less memory |
 | CPU | Any 64-bit CPU. More cores build faster; the installer's **Build speed** page sets how many the build may use |
 | Disk space | About 10 GB free: Microsoft's C++ Build Tools (about 3 GB), the build folder and the play folder |
-| Network | Internet access for Microsoft's C++ Build Tools (first run only) and, if chosen, the NVIDIA DLSS SDK |
+| Network | Internet access for Microsoft's C++ Build Tools (first run only) and, if chosen, NVIDIA's DLSS files (about 60 MB, with frame generation 280 MB more) and AMD's FSR files |
 | Time | **One to two hours** for the first build, depending on CPU and memory; rebuilds after an update take minutes |
 
 ### Game specs (to play)
@@ -38,7 +38,7 @@ Measured on an RTX 5080 PC (29–30 October 2026); slower hardware will run the 
 1. Open the [GitHub releases page](https://github.com/chrisvjrooyen/Drakan2PC/releases/latest) and download [**DrakanPC-Setup.exe**](https://github.com/chrisvjrooyen/Drakan2PC/releases/latest/download/DrakanPC-Setup.exe). If a release is unavailable, use the [source build instructions](../../BUILDING.md).
 2. Run the installer. Choose an installation folder (the builder and its build files, about 2 GB once built) and your supported ISO.
 3. On **Play folder**, choose where the built game goes, for example a folder on your games drive. The game keeps its saves and settings there; rebuilds refresh the game files and keep saves, settings, mods and HD textures, and uninstalling the builder leaves the folder in place. The default is `dist\DrakanPC` inside the installation folder.
-4. Choose optional components if wanted. **NVIDIA DLSS** requires compatible hardware and acceptance of NVIDIA's SDK licence. **Browser version** requires WSL with Ubuntu. **Keep the PC responsive** compiles at low priority, so other programs stay smooth while the build runs. **Start the game when the build has finished** launches it as soon as the build is done. **Compile the VU1 microcode as whole blocks** is the older build method: four files then need up to 17 GB of memory and 10 to 20 minutes each, and the game runs no faster, so leave it off unless you want to compare the two. `DrakanPC-Setup.exe /VUBLOCKS=whole` ticks it; Rebuild Drakan keeps the choice (`Build-Drakan.cmd -VuBlocks Chunked` switches back).
+4. Choose optional components if wanted. **NVIDIA DLSS** has a box for upscaling (any NVIDIA RTX card) and one for frame generation (GeForce RTX 40 or newer); each needs your acceptance of the NVIDIA licences it names. **AMD FSR** offers both on any graphics card with Direct3D 12. **Browser version** requires WSL with Ubuntu. **Keep the PC responsive** compiles at low priority, so other programs stay smooth while the build runs. **Start the game when the build has finished** launches it as soon as the build is done. **Compile the VU1 microcode as whole blocks** is the older build method: four files then need up to 17 GB of memory and 10 to 20 minutes each, and the game runs no faster, so leave it off unless you want to compare the two. `DrakanPC-Setup.exe /VUBLOCKS=whole` ticks it; Rebuild Drakan keeps the choice (`Build-Drakan.cmd -VuBlocks Chunked` switches back).
 5. On **Build speed**, enter how many CPU cores the build may use, or leave it empty for the automatic choice (half the cores, at most 4). Memory still limits how many compilers run at once. These settings only affect the build, not the game, and **Rebuild Drakan** keeps them.
 6. Leave **Build the game now** selected. The builder installs Microsoft's C++ Build Tools if they are missing; Windows may ask for permission.
 7. Leave the build window open until it reports completion. Slow files say so when they start, and the window prints a "still compiling" line every few minutes while they run.
@@ -69,7 +69,7 @@ Close Drakan and find your two folders before you start. The **builder folder** 
 1. Download `DrakanPC-Setup.exe` and run it from wherever you saved it. [Latest release](https://github.com/chrisvjrooyen/Drakan2PC/releases/latest)
 2. In Setup, select the existing **builder folder** as the installation folder. Keep `build\game` so the builder can reuse its previous work.
 3. Select the same PS2 ISO. On the **Play folder** page, select the existing **play folder** so the game keeps using your saves, settings, mods, and textures there.
-4. If you use **Order of the Flame**, select its source again. Review the other Setup options, including HD texture generation, because the choices you make here apply to the rebuild.
+4. If you use **Order of the Flame**, select its source again. Review the other Setup options, including HD texture generation, because the choices you make here apply to the rebuild. To add DLSS Frame Generation or AMD FSR to an existing game, tick its box here. Files from NVIDIA or AMD that an earlier build downloaded stay in use, ticked or not.
 5. Leave **Build the game now** selected. If the builder offers to continue, press **Enter**. When it says **Drakan is ready to play**, launch the game from the play folder.
 
 ### Update with the builder ZIP
@@ -78,6 +78,8 @@ Close Drakan and find your two folders before you start. The **builder folder** 
 2. Merge the extracted `DrakanPC-Builder` contents into your existing builder folder and replace matching files. `Build-Drakan.cmd` should be in the same place as before. Keep `build\game` so the builder can reuse it.
 3. Run `Build-Drakan.cmd`. Confirm the **Play folder** line shows your usual play folder. Use the same ISO and press **Enter** if the builder offers to continue.
 4. When you see **Drakan is ready to play**, start the game from that play folder. If HD texture generation stopped, see [Generate HD textures with the Windows builder](extras.md#generate-hd-textures-with-the-windows-builder).
+
+If your PC has a GeForce RTX 40 or newer, the builder asks once whether to add DLSS Frame Generation. Answer `y` to accept the two NVIDIA licences it links to and download the files.
 
 Both methods reuse compatible build files and rebuild what the release changed. An update can still recompile much of the game. If you choose a new builder folder, expect a first build. You can still point it at the same play folder.
 
@@ -93,7 +95,14 @@ Drakan checks the download against the release checksum. Windows may ask for app
 installer. The title screen stays responsive until Setup starts, then Drakan closes and rebuilds from your remembered
 disc image. Keep the drive with your `.iso`
 connected. The rebuild needs temporary free space on the play folder's drive for a second copy of the game and
-its assets. Your saves, settings, mods, and textures carry over. If the rebuild fails, open the game from its usual
+its assets. Your saves, settings, mods, and textures carry over.
+
+With a GeForce RTX 40 or newer, Setup asks once before the update whether to add DLSS Frame Generation. **Yes** accepts
+the two NVIDIA licences it links to and downloads another 280 MB. The update goes on without it if that download fails,
+and the next one tries again. After **No**, run the full Setup to add it. It stays off until you turn it on in
+[PC settings](settings.md).
+
+If the rebuild fails, open the game from its usual
 shortcut and retry the update from the title screen. If an interruption leaves the shortcut unavailable, run **Rebuild
 Drakan** from Start to recover the play folder.
 

@@ -102,6 +102,7 @@ Type: dirifempty; Name: "{app}\ps2recomp"
 const
   SetupRegistration = '{#SetupRegistration}';
   SetupRelease = '{#ReleaseTag}';
+  DisplayAdapters = 'SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}';
   Synchronize = $00100000;
   InvalidProcessId = 87;
   WaitSignaled = 0;
@@ -116,6 +117,7 @@ var
   UpdatePlayDir: String;
   BuildLockHandle: THandle;
   UpdateExitCode: Integer;
+  UpdateFrameGen: String;
   IsoPage: TInputFileWizardPage;
   PlayPage: TInputDirWizardPage;
   OotfPage: TWizardPage;
@@ -174,6 +176,44 @@ begin
   end;
 end;
 
+// A GeForce RTX 40 or newer, the cards that can run DLSS Frame Generation.
+function HasFrameGenerationCard: Boolean;
+var
+  Adapters: TArrayOfString;
+  Name: String;
+  I, Series: Integer;
+begin
+  Result := False;
+  if not RegGetSubkeyNames(HKLM, DisplayAdapters, Adapters) then
+    Exit;
+  for I := 0 to GetArrayLength(Adapters) - 1 do
+    if RegQueryStringValue(HKLM, DisplayAdapters + '\' + Adapters[I], 'DriverDesc', Name) then begin
+      Series := Pos('GeForce RTX ', Name);
+      if (Series > 0) and (StrToIntDef(Copy(Name, Series + Length('GeForce RTX '), 4), 0) >= 4000) then
+        Result := True;
+    end;
+end;
+
+// An update shows no pages, and the versions before DLSS Frame Generation never asked for its licenses. Ask once; the
+// builder remembers the answer (Build-Drakan.ps1 -EnableDlssFrameGeneration). Setup's page can change it later.
+procedure AskForFrameGeneration;
+var
+  Choices: AnsiString;
+begin
+  if FileExists(AddBackslash(UpdateBuilderDir) + 'tools\dlss\streamline\include\sl_dlss_g.h') then
+    Exit;
+  if LoadStringFromFile(AddBackslash(UpdateBuilderDir) + 'build\build-options.json', Choices) and
+     (Pos('"enableDlssFrameGeneration"', String(Choices)) > 0) then
+    Exit;
+  if not HasFrameGenerationCard then
+    Exit;
+  // With /SUPPRESSMSGBOXES nobody answers: 0 leaves the question open for the next update.
+  case SuppressibleMsgBox(CustomMessage('UpdateFrameGen'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, 0) of
+    IDYES: UpdateFrameGen := ' -EnableDlssFrameGeneration';
+    IDNO: UpdateFrameGen := ' -EnableDlssFrameGeneration:$false';
+  end;
+end;
+
 function InitializeSetup: Boolean;
 var
   BuildDir: String;
@@ -211,6 +251,7 @@ begin
       mbError, MB_OK, IDOK);
     Exit;
   end;
+  AskForFrameGeneration;
   Result := True;
 end;
 
@@ -314,6 +355,7 @@ begin
     CustomMessage('DlssTitle'), CustomMessage('DlssSubtitle'),
     CustomMessage('DlssDescription'), False, False);
   DlssPage.Add(CustomMessage('DlssOption'));
+  DlssPage.Add(CustomMessage('DlssFrameGenOption'));
 
   FsrPage := CreateInputOptionPage(DlssPage.ID,
     CustomMessage('FsrTitle'), CustomMessage('FsrSubtitle'),
@@ -543,7 +585,7 @@ begin
       ExpandConstant('{app}\tools\pwsh\pwsh.exe'),
       '-NoProfile -ExecutionPolicy Bypass -File "' +
         ExpandConstant('{app}\scripts\buildtool\Build-Drakan.ps1') +
-        '" -TransactionalUpdate -DistDirectory "' + UpdatePlayDir + '"',
+        '" -TransactionalUpdate -DistDirectory "' + UpdatePlayDir + '"' + UpdateFrameGen,
       UpdateBuilderDir, SW_SHOWNORMAL, ewWaitUntilTerminated, Code) then
       Code := 1;
     if Code <> 0 then begin
@@ -642,6 +684,10 @@ begin
     Arguments := Arguments + ' -EnableDlss'
   else
     Arguments := Arguments + ' -EnableDlss:$false';
+  if DlssPage.Values[1] then
+    Arguments := Arguments + ' -EnableDlssFrameGeneration'
+  else
+    Arguments := Arguments + ' -EnableDlssFrameGeneration:$false';
   if FsrPage.Values[0] then
     Arguments := Arguments + ' -EnableFsr'
   else

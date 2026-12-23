@@ -14,11 +14,15 @@ import argparse
 import hashlib
 import json
 import shutil
+import ssl
 import sys
 import tempfile
 import time
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the kit's Python leaves the script's folder out
+from extras import fetch_with_system_tools
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -44,12 +48,16 @@ def sha256(path: Path) -> str:
 
 
 def download(url: str, target: Path) -> None:
+    """Python cannot complete the certificate chain of github.com on every Windows PC, while Windows itself can. Such a
+    failure goes to the system's own curl, as in extras.py; every caller checks the SHA-256 of what arrives."""
     for attempt in range(3):
         try:
             with urllib.request.urlopen(url, timeout=120) as response, target.open("wb") as output:
                 shutil.copyfileobj(response, output)
             return
-        except OSError:
+        except OSError as error:
+            if isinstance(getattr(error, "reason", error), ssl.SSLError) and fetch_with_system_tools(url, target):
+                return
             if attempt == 2:
                 raise
             time.sleep(2 * (attempt + 1))

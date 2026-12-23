@@ -419,6 +419,34 @@
     "fr": "Terminé",
     "it": "Completata"
   },
+  "frame_gen_failed": {
+    "de": "Die Dateien für DLSS Frame Generation konnten nicht geladen werden. Das Spiel wird ohne sie erstellt; der nächste Build versucht es erneut.",
+    "en": "The files for DLSS Frame Generation could not be downloaded. The game is built without them, and the next build tries again.",
+    "es": "No se pudieron descargar los archivos de DLSS Frame Generation. El juego se compila sin ellos y la próxima compilación lo intentará de nuevo.",
+    "fr": "Les fichiers de DLSS Frame Generation n'ont pas pu être téléchargés. Le jeu est compilé sans eux et la prochaine compilation réessaiera.",
+    "it": "Impossibile scaricare i file di DLSS Frame Generation. Il gioco viene compilato senza e la prossima compilazione riproverà."
+  },
+  "frame_gen_optional": {
+    "de": "NVIDIA DLSS Frame Generation (optional)",
+    "en": "NVIDIA DLSS Frame Generation (optional)",
+    "es": "NVIDIA DLSS Frame Generation (opcional)",
+    "fr": "NVIDIA DLSS Frame Generation (facultatif)",
+    "it": "NVIDIA DLSS Frame Generation (facoltativo)"
+  },
+  "frame_gen_prompt": {
+    "de": "Lizenzen akzeptieren und DLSS Frame Generation hinzufügen? [j/N]",
+    "en": "Accept the licences and add DLSS Frame Generation? [y/N]",
+    "es": "¿Aceptar las licencias y añadir DLSS Frame Generation? [s/N]",
+    "fr": "Accepter les licences et ajouter DLSS Frame Generation ? [o/N]",
+    "it": "Accettare le licenze e aggiungere DLSS Frame Generation? [s/N]"
+  },
+  "frame_gen_terms": {
+    "de": "Deine NVIDIA-Karte kann zusätzliche Bilder für flüssigere Bewegungen erzeugen. Dafür lädt der Builder etwa 280 MB von NVIDIA, wenn du beide Lizenzen akzeptierst.",
+    "en": "Your NVIDIA card can add extra images for smoother movement. The build downloads about 280 MB from NVIDIA for it if you accept both licences.",
+    "es": "Tu tarjeta NVIDIA puede añadir imágenes para que el movimiento sea más fluido. Para ello se descargan unos 280 MB de NVIDIA si aceptas ambas licencias.",
+    "fr": "Votre carte NVIDIA peut ajouter des images pour des mouvements plus fluides. L'outil télécharge pour cela environ 280 Mo depuis NVIDIA si vous acceptez les deux licences.",
+    "it": "La tua scheda NVIDIA può aggiungere immagini per movimenti più fluidi. Per questo vengono scaricati circa 280 MB da NVIDIA, se accetti entrambe le licenze."
+  },
   "fresh_start": {
     "de": "Vollständigen Build starten",
     "en": "Starting a fresh build",

@@ -279,7 +279,10 @@ def fetch_with_system_tools(url: str, destination: Path) -> bool:
     curl = shutil.which("curl.exe") or shutil.which("curl")
     if not curl:
         return False
-    command = [curl, "-L", "--fail", "--silent", "--show-error", "--output", str(destination), url]
+    command = [curl, "-L", "--proto", "=https", "--proto-redir", "=https", "--fail", "--silent", "--show-error"]
+    # A dead connection ends the attempt instead of holding up the build.
+    command += ["--connect-timeout", "60", "--speed-limit", "1000", "--speed-time", "120"]
+    command += ["--output", str(destination), url]
     if subprocess.run(command, check=False).returncode == 0 and destination.is_file():
         return True
     destination.unlink(missing_ok=True)

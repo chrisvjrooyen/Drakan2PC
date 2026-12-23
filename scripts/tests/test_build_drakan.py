@@ -3,6 +3,7 @@
 - Every builder .ps1 parses.
 - Build-Drakan.ps1's retry policy (Invoke-BuildWithRetry, Build-Policy.ps1) against a stub Build-LocalGame.ps1.
 - Build-Drakan.ps1 -CheckOnly from a temporary copy of the builder scripts with a synthetic ISO.
+- Build-Drakan.ps1's DLSS Frame Generation choice, in an update and in a rebuild, with a stub download and build.
 - Build-LocalGame.ps1 -PrepareOnly with a synthetic ISO: all preflight runs and the ISO reader rejects the file.
 """
 
@@ -199,6 +200,27 @@ class BuildHardwareTests(unittest.TestCase):
             }
             if ((Get-BuildMemoryGb) -ne 16) { throw 'CIM memory was not respected' }
             if ((Get-BuildVideoControllers).Name -ne 'Sample GPU') { throw 'Missing CIM video controller' }
+            """
+        )
+
+    def test_frame_generation_is_offered_on_geforce_rtx_40_and_newer(self):
+        self.run_policy(
+            """
+            function Get-CimInstance($ClassName, $ErrorAction) {
+                foreach ($name in $script:cards) { [pscustomobject]@{ Name = $name } }
+            }
+            $cases = [ordered]@{
+                'NVIDIA GeForce RTX 5080' = $true; 'NVIDIA GeForce RTX 4050 Laptop GPU' = $true
+                'NVIDIA GeForce RTX 4070 Ti SUPER' = $true; 'NVIDIA GeForce RTX 3090' = $false
+                'NVIDIA GeForce RTX 2060' = $false; 'NVIDIA GeForce GTX 1660 Ti' = $false
+                'NVIDIA Quadro RTX 4000' = $false; 'AMD Radeon RX 9070 XT' = $false
+            }
+            foreach ($case in $cases.GetEnumerator()) {
+                $script:cards = @('AMD Radeon(TM) Graphics', $case.Key)
+                if ((Test-BuildFrameGenerationCard) -ne $case.Value) { throw "Wrong answer for $($case.Key)" }
+            }
+            $script:cards = @()
+            if (Test-BuildFrameGenerationCard) { throw 'Offered without a card' }
             """
         )
 
@@ -441,6 +463,7 @@ class CheckOnlyTests(unittest.TestCase):
                     "-OotfSource",
                     "none",
                     "-EnableDlss:$false",
+                    "-EnableDlssFrameGeneration:$false",
                     "-EnableFsr:$false",
                     "-Cores",
                     "2",
@@ -459,6 +482,7 @@ class CheckOnlyTests(unittest.TestCase):
             self.assertEqual(options["playFolder"], str(play))
             self.assertEqual(options["ootfSource"], "")
             self.assertIs(options["enableDlss"], False)
+            self.assertIs(options["enableDlssFrameGeneration"], False)
             self.assertIs(options["enableFsr"], False)
             self.assertEqual(options["cores"], 2)
 
@@ -577,6 +601,107 @@ class CheckOnlyTests(unittest.TestCase):
                 env=env,
             )
             self.assertNotIn("Where should the game go?", result.stdout + result.stderr)
+
+    def frame_generation_kit(self, temp, download_works=True):
+        """A kit with a finished build, where the toolchain, the disc reader, the download and the build are stand-ins."""
+        kit = self.kit_copy(temp, bundled=True)
+        tools = kit / "scripts/buildtool"
+        (tools / "vs_toolchain.py").write_text('print(\'{"path": "C:/VS"}\')\n')
+        (tools / "prepare_iso.py").write_text("print('pal')\n")
+        (tools / "fetch_streamline_sdk.py").write_text(
+            "import pathlib, sys\n"
+            "assert sys.argv[1:] == ['--accept-nvidia-license']\n"
+            "with open(pathlib.Path(__file__).with_name('downloads.txt'), 'a') as log: log.write('x')\n"
+            + ("print('SDK ready')\n" if download_works else "sys.exit('no connection')\n")
+        )
+        (tools / "Build-LocalGame.ps1").write_text(
+            "Set-Content -LiteralPath (Join-Path $PSScriptRoot 'built.txt') -Value 'built'\n"
+        )
+        work = kit / "build/game"
+        work.mkdir(parents=True)
+        (work / "local-input.json").write_text('{"boot": "SCES_500.06", "region": "pal"}')
+        (work / "SCES_500.06").touch()
+        (work / "config.toml").touch()
+        (kit / "build/iso-path.txt").write_text(str(synthetic_iso(temp)), encoding="utf-8")
+        return kit
+
+    def run_frame_generation(self, kit, arguments, card="NVIDIA GeForce RTX 4070", answer="y"):
+        """Returns the output, the saved choices, how often the SDK was downloaded and what was asked."""
+        env = dict(os.environ, PATH=str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+        for name in ("built.txt", "downloads.txt"):
+            (kit / "scripts/buildtool" / name).unlink(missing_ok=True)
+        result = pwsh(
+            f"""
+            function Get-CimInstance($ClassName, $ErrorAction) {{
+                [pscustomobject]@{{ Name = '{card}'; PNPDeviceID = 'PCI/VEN_10DE'; TotalPhysicalMemory = 32GB }}
+            }}
+            function Read-Host($Prompt) {{ Write-Host "ASKED: $Prompt"; '{answer}' }}
+            & {quote(kit / "scripts/buildtool/Build-Drakan.ps1")} -Language en {arguments}
+            """,
+            env=env,
+        )
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertTrue((kit / "scripts/buildtool/built.txt").is_file(), output)
+        downloads = kit / "scripts/buildtool/downloads.txt"
+        return (
+            output,
+            json.loads((kit / "build/build-options.json").read_text(encoding="utf-8")),
+            len(downloads.read_text()) if downloads.is_file() else 0,
+            re.findall(r"ASKED: (.*)", output),
+        )
+
+    def test_an_update_adds_the_frame_generation_answer_and_keeps_the_other_choices(self):
+        with tempfile.TemporaryDirectory() as temp:
+            kit = self.frame_generation_kit(temp)
+            options = kit / "build/build-options.json"
+            before = {"cores": 3, "enableDlss": True, "ootfSource": "", "playFolder": "", "vuBlocks": "Chunked"}
+            options.write_text(json.dumps(before))
+            update = f"-TransactionalUpdate -DistDirectory {quote(Path(temp) / 'play')}"
+            # An older Setup, or a card that cannot run it: nothing is asked, downloaded or remembered.
+            _, saved, downloads, asked = self.run_frame_generation(kit, update)
+            self.assertEqual((saved, downloads, asked), (before, 0, []))
+            _, saved, downloads, asked = self.run_frame_generation(kit, update + " -EnableDlssFrameGeneration")
+            self.assertEqual((saved, downloads, asked), ({**before, "enableDlssFrameGeneration": True}, 1, []))
+            # The next update has no answer to pass and still gets the files its version needs.
+            _, saved, downloads, _ = self.run_frame_generation(kit, update)
+            self.assertEqual((saved["enableDlssFrameGeneration"], downloads), (True, 1))
+            _, saved, downloads, _ = self.run_frame_generation(kit, update + " -EnableDlssFrameGeneration:$false")
+            self.assertEqual((saved, downloads), ({**before, "enableDlssFrameGeneration": False}, 0))
+
+    def test_an_update_goes_on_when_the_frame_generation_download_fails(self):
+        with tempfile.TemporaryDirectory() as temp:
+            kit = self.frame_generation_kit(temp, download_works=False)
+            (kit / "build/build-options.json").write_text("{}")
+            output, saved, downloads, _ = self.run_frame_generation(
+                kit, f"-TransactionalUpdate -DistDirectory {quote(Path(temp) / 'play')} -EnableDlssFrameGeneration"
+            )
+            self.assertEqual((saved["enableDlssFrameGeneration"], downloads), (True, 1))
+            self.assertIn("no connection", output)
+            self.assertIn("could not be downloaded", output)
+
+    def test_a_rebuild_asks_about_frame_generation_once(self):
+        with tempfile.TemporaryDirectory() as temp:
+            kit = self.frame_generation_kit(temp)
+            options = kit / "build/build-options.json"
+            known = {"enableDlss": True, "enableFsr": False, "ootfSource": "", "playFolder": ""}
+            for card, answer, asked_once, expected in (
+                ("NVIDIA GeForce RTX 3080", "y", False, None),
+                ("NVIDIA GeForce RTX 5080", "", True, False),
+                ("NVIDIA GeForce RTX 5080", "y", True, True),
+            ):
+                with self.subTest(card=card, answer=answer):
+                    options.write_text(json.dumps(known))
+                    output, saved, downloads, asked = self.run_frame_generation(kit, "", card, answer)
+                    asked = [question for question in asked if "Frame Generation" in question]
+                    self.assertEqual(len(asked), int(asked_once), output)
+                    self.assertIs(saved.get("enableDlssFrameGeneration"), expected)
+                    self.assertEqual(downloads, int(expected is True))
+                    if asked_once:
+                        self.assertIn("external/reflex-sdk-vk/reflex.license.txt", output)
+                        _, saved, _, asked = self.run_frame_generation(kit, "", card, "y")
+                        self.assertFalse([question for question in asked if "Frame Generation" in question])
+                        self.assertIs(saved["enableDlssFrameGeneration"], expected)
 
     def test_build_local_game_prepare_only_rejects_a_synthetic_iso(self):
         with tempfile.TemporaryDirectory() as temp:

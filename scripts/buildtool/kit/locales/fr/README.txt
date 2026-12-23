@@ -4,7 +4,7 @@ Jouer : lancez « Drakan - The Ancients' Gates » depuis le menu Démarrer aprè
 
 Recompiler : utilisez « Recompiler Drakan » ou Build-Drakan.cmd. Une compilation interrompue reprend là où elle s’est arrêtée. Le dossier du jeu conserve les sauvegardes (mc0, mc1, mc0_ootf), les réglages, les mods et les textures. Ne déplacez pas votre ISO.
 
-Options : la version navigateur nécessite WSL avec Ubuntu. Lancez Play-Browser.cmd dans dist\DrakanPC-web. DLSS nécessite une carte NVIDIA RTX et l’acceptation de la licence NVIDIA. Vous pouvez générer des textures HD depuis le disque ou réutiliser un pack.
+Options : la version navigateur nécessite WSL avec Ubuntu. Lancez Play-Browser.cmd dans dist\DrakanPC-web. DLSS nécessite une carte NVIDIA RTX et l’acceptation de la licence NVIDIA. DLSS Frame Generation nécessite une GeForce RTX 40 ou plus récente et aussi l’acceptation de la licence NVIDIA Reflex SDK. Vous pouvez générer des textures HD depuis le disque ou réutiliser un pack.
 
 Sous-titres : le disque fournit les sous-titres des dialogues. Pour la narration de début et de fin, placez intro_french.srt et outro_french.srt dans local\subtitles. Pour Order of the Flame, les sous-titres des scènes sont fournis en anglais et en allemand. Vous pouvez aussi générer des sous-titres à partir de votre copie, via le programme d’installation ou -OotfSubtitles generate.
 

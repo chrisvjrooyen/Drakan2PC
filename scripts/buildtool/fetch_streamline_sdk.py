@@ -27,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 LOCK = HERE / "streamline.lock.json"
 ACCEPTANCE = ".nvidia-license-accepted"
+SCRATCH = ".streamline-download-"
 
 
 def load_lock() -> dict:
@@ -48,8 +49,22 @@ def wanted(lock: dict, name: str) -> bool:
     return any(name == entry or (entry.endswith("/") and name.startswith(entry)) for entry in lock["files"])
 
 
+def ready(lock: dict, destination: Path) -> bool:
+    """The pinned release is there and complete, so a rebuild or update has nothing to download."""
+    try:
+        accepted = (destination / ACCEPTANCE).read_text(encoding="utf-8").split()
+    except OSError:
+        return False
+    return lock["tag"] in accepted and all((destination / entry).exists() for entry in lock["files"])
+
+
 def fetch(lock: dict, destination: Path) -> None:
-    with tempfile.TemporaryDirectory(prefix="drakan-streamline-") as scratch:
+    """Everything is unpacked beside its place first and then moved there, so an interrupted download or a full disk
+    never leaves half an SDK for the build to trip over."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    for leftover in destination.parent.glob(f"{SCRATCH}*"):  # a build window closed during an earlier download
+        shutil.rmtree(leftover, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix=SCRATCH, dir=destination.parent) as scratch:
         archive = Path(scratch) / "sdk.zip"
         download(archive_url(lock), archive)
         if sha256(archive) != lock["sha256"]:
@@ -59,11 +74,15 @@ def fetch(lock: dict, destination: Path) -> None:
             missing = [e for e in lock["files"] if not any(n == e or n.startswith(e) for n in names)]
             if missing:
                 raise RuntimeError(f"{lock['archive']} lacks {', '.join(missing)}")
+            staged = Path(scratch) / "sdk"
             for name in names:
-                target = destination / name
+                target = staged / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with sdk.open(name) as source, target.open("wb") as output:
                     shutil.copyfileobj(source, output)
+        for name in sorted(names):  # bin/ before include/, whose sl_dlss_g.h tells the build that the SDK is there
+            (destination / name).parent.mkdir(parents=True, exist_ok=True)
+            (staged / name).replace(destination / name)
     (destination / ACCEPTANCE).write_text(
         f"NVIDIA Streamline SDK licences accepted on {time.strftime('%Y-%m-%d')} for {lock['repository']} "
         f"{lock['tag']}\n{page_url(lock)}\n",
@@ -79,13 +98,19 @@ def main() -> int:
     lock = load_lock()
     if not args.accept_nvidia_license:
         print(
-            "DLSS Frame Generation is optional and needs a GeForce RTX 40 or RTX 50 card. The Streamline SDK is\n"
+            "DLSS Frame Generation is optional and needs a GeForce RTX 40 or newer. The Streamline SDK is\n"
             "downloaded from NVIDIA (about 280 MB) under the licences in it (license.txt, nvngx_dlss.license.txt,\n"
             f"reflex.license.txt): {page_url(lock)}\n"
             "Run again with --accept-nvidia-license to accept them and download the SDK."
         )
         return 2
-    print(f"Downloading the NVIDIA Streamline SDK {lock['tag']} from github.com/{lock['repository']} ...", flush=True)
+    if ready(lock, args.dest):
+        print(f"Streamline SDK {lock['tag']} is already in {args.dest}")
+        return 0
+    print(
+        f"Downloading the NVIDIA Streamline SDK {lock['tag']} (about 280 MB) from github.com/{lock['repository']} ...",
+        flush=True,
+    )
     try:
         fetch(lock, args.dest.resolve())
     except (OSError, RuntimeError, zipfile.BadZipFile) as error:

@@ -253,7 +253,7 @@ a plain "Rebuild Drakan" does not pass them, so it never overwrites the player's
 
 Both are made on the player's PC from files the player owns (`scripts/buildtool/extras.py`, standard library only, so it
 runs under the kit's embeddable Python; nothing is uploaded or committed). The setup has an "Order of the Flame" page
-(`/OOTF=<path>`), separate pages for NVIDIA DLSS, AMD FSR and HD texture generation (`/HD=1`), and one for the other options
+(`/OOTF=<path>`), separate pages for NVIDIA DLSS (upscaling and frame generation), AMD FSR and HD texture generation (`/HD=1`), and one for the other options
 (browser build, low priority, start when done, VU1 blocks). The builder asks about Order of the Flame on its first
 interactive run and remembers the answer and the HD generation choice in `build/build-options.json`.
 
@@ -510,6 +510,16 @@ The ordinary build needs no NVIDIA SDK. Two things are optional and independent:
   pinned SDK files from NVIDIA (`scripts/buildtool/fetch_dlss_sdk.py`, see `third_party/nvidia/dlss/README.md`); the
   guided `Build-Drakan.ps1` asks on PCs with an NVIDIA GPU, and the installer has an opt-in box. DLSS starts
   disabled in a fresh clone without the SDK.
+
+* **DLSS Frame Generation** (GeForce RTX 40 and newer). Works the same way with NVIDIA's Streamline SDK in
+  `tools/dlss/streamline`: `-AcceptNvidiaStreamlineLicense` accepts the
+  [NVIDIA RTX SDKs License](https://github.com/NVIDIA/DLSS/blob/v310.9.16/LICENSE.txt) and the
+  [Reflex SDK licence](https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/external/reflex-sdk-vk/reflex.license.txt)
+  and downloads the pinned release (`scripts/buildtool/fetch_streamline_sdk.py`, about 280 MB, once per version).
+  `-StreamlineSdkDirectory` names another location, `-NoNvidia` leaves it out. The signed DLLs and their licences are
+  copied into the play folder. The guided `Build-Drakan.ps1` asks once on PCs with such a card
+  (`-EnableDlssFrameGeneration` / `-EnableDlssFrameGeneration:$false` answers it), the installer has a box for it, and
+  asks before an update from the title screen. There a failed download does not stop the build.
 
 * **AMD FSR upscaling** (any Direct3D 12 GPU). Works the same way: `-AcceptAmdFsrLicense` accepts
   [AMD's licence](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/license.md)

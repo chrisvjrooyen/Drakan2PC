@@ -101,6 +101,19 @@ class BuilderKitTests(unittest.TestCase):
         self.assertIn(provision, build)
         self.assertLess(build.index(provision), build.index("Compiling and packaging the Android player"))
 
+    def test_an_update_asks_about_frame_generation_and_passes_the_answer(self):
+        wizard = (kit.KIT / "DrakanPC-Setup.iss").read_text(encoding="utf-8")
+        guided = (ROOT / "scripts/buildtool/Build-Drakan.ps1").read_text(encoding="utf-8")
+        self.assertIn("[switch]$EnableDlssFrameGeneration", guided)
+        self.assertEqual(wizard.count("' -EnableDlssFrameGeneration'"), 2)
+        self.assertEqual(wizard.count("' -EnableDlssFrameGeneration:$false'"), 2)
+        # The builder writes this key and folder; Setup looks for both before it asks.
+        self.assertIn("$options.enableDlssFrameGeneration", guided)
+        self.assertIn("""Pos('"enableDlssFrameGeneration"'""", wizard)
+        self.assertIn("tools/dlss/streamline/include/sl_dlss_g.h", guided)
+        self.assertIn("'tools\\dlss\\streamline\\include\\sl_dlss_g.h'", wizard)
+        self.assertIn("UpdatePlayDir + '\"' + UpdateFrameGen,", wizard)
+
     def test_android_builder_inputs_are_included(self):
         paths = [
             "docs/guides/android.md",

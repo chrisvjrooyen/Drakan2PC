@@ -86,6 +86,6 @@ Enable **Narration subtitles** in PC Settings and ensure the game's **Show Subti
 
 <!-- media:dlaa-compare -->
 
-The installer offers an optional NVIDIA DLSS download, subject to NVIDIA's licence and compatible RTX hardware. A source build can use a local SDK as described in [Build from source](../../BUILDING.md#optional-local-nvidia-build). DXR water and shadows require compatible hardware and a build with the required shader tools.
+The installer offers optional downloads of NVIDIA DLSS (upscaling on RTX cards, frame generation on GeForce RTX 40 or newer) and AMD FSR, each subject to its maker's licence. [Update an existing installation](install.md#update-an-existing-installation) describes how to add them later. A source build can use a local SDK as described in [Build from source](../../BUILDING.md#optional-local-nvidia-build). DXR water and shadows require compatible hardware and a build with the required shader tools.
 
 Use [Graphics & PC settings](settings.md) to turn enhancements on or off. Advanced Windows renderer features do not automatically carry over to Linux or browser builds.

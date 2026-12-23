@@ -104,8 +104,12 @@ Measurements and pictures: [fsr-upscaling.md](../journal/2026-12-22/fsr-upscalin
   between the frames of the game. They raise smoothness, not the speed of the game, and input is not faster.
 - AMD FSR makes one image per frame (2x) on any Direct3D 12 GPU through AMD's signed DLLs; AMD's loader picks the
   version, 3.1.6 on the RTX 5080. NVIDIA DLSS (GeForce RTX 40 and 50, through Streamline) runs
-  only when it is chosen by name, with VSync and as 2x (`dlssTerms`, `framegen_policy.h`): there a screen recording
-  shows its images, without VSync it does not. `auto` is FSR. 3x and 4x in the ini run as 2x.
+  only with VSync and as 2x (`dlssTerms`, `framegen_policy.h`): there a screen recording shows its images, without
+  VSync it does not. `auto` is FSR, and DLSS only in a build without AMD's files (`wantsDlss`). 3x and 4x in the ini run
+  as 2x.
+- Players get NVIDIA's files from Setup's DLSS page, from its question before an update, or from the builder's question
+  (`Build-Drakan.ps1 -EnableDlssFrameGeneration`, remembered as `enableDlssFrameGeneration`):
+  [setup-frame-generation.md](../journal/2026-12-23/setup-frame-generation.md).
 - DLSS must be told what the HUD covers, or the health display's red leaks into the ground beside it in generated
   images. The coverage is computed from the finished image and the one without the HUD (`framegen_interface.h`), and
   DLSS generates the HUD on its own. FSR does not need it.

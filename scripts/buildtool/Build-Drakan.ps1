@@ -25,6 +25,9 @@ param(
     # Accept the NVIDIA RTX SDKs licence and download NVIDIA's DLSS SDK (NVIDIA RTX GPUs only). Asked for when omitted
     # on a PC with an NVIDIA GPU.
     [switch]$EnableDlss,
+    # Accept the licences of NVIDIA's Streamline SDK and download it (about 280 MB) for DLSS Frame Generation. Asked for
+    # when omitted on a PC with a GeForce RTX 40 or newer; Setup asks before an update and passes the answer.
+    [switch]$EnableDlssFrameGeneration,
     # Accept AMD's FSR licence and download AMD's FSR files (upscaling on any Direct3D 12 GPU). Asked for when omitted on a
     # PC without an NVIDIA GPU.
     [switch]$EnableFsr,
@@ -117,6 +120,9 @@ if (-not $HdTextures) { $HdTextures = if ($saved.hdTextures) { 'on' } else { 'au
 if ($HdGpu -eq -2) { $HdGpu = if ($null -ne $saved.hdGpu) { [int]$saved.hdGpu } else { -1 } }
 $dlssKnown = $PSBoundParameters.ContainsKey('EnableDlss') -or [bool]($saved -and $saved.PSObject.Properties['enableDlss'])
 if (-not ($TransactionalUpdate -or $PSBoundParameters.ContainsKey('EnableDlss'))) { $EnableDlss = [bool]$saved.enableDlss }
+$frameGenAnswered = $PSBoundParameters.ContainsKey('EnableDlssFrameGeneration')
+$frameGenKnown = $frameGenAnswered -or [bool]($saved -and $saved.PSObject.Properties['enableDlssFrameGeneration'])
+if (-not $frameGenAnswered) { $EnableDlssFrameGeneration = [bool]$saved.enableDlssFrameGeneration }
 $fsrKnown = $PSBoundParameters.ContainsKey('EnableFsr') -or [bool]($saved -and $saved.PSObject.Properties['enableFsr'])
 if (-not ($TransactionalUpdate -or $PSBoundParameters.ContainsKey('EnableFsr'))) { $EnableFsr = [bool]$saved.enableFsr }
 
@@ -126,6 +132,7 @@ $saveOptions = {
     if ($playKnown) { $options.playFolder = $DistDirectory }
     if ($extrasKnown) { $options.ootfSource = $OotfSource; $options.ootfSubtitles = $OotfSubtitles }
     if ($dlssKnown) { $options.enableDlss = [bool]$EnableDlss }
+    if ($frameGenKnown) { $options.enableDlssFrameGeneration = [bool]$EnableDlssFrameGeneration }
     if ($fsrKnown) { $options.enableFsr = [bool]$EnableFsr }
     $options.hdTextures = ($HdTextures -eq 'on')
     if ($languagePreference) { $options.language = $languagePreference }
@@ -446,6 +453,12 @@ try {
     Write-BuildValue (Get-BuildText 'disc') $IsoPath
     New-Item -ItemType Directory -Force -Path (Split-Path $rememberedIso) | Out-Null
     if (-not $TransactionalUpdate) { Set-Content -LiteralPath $rememberedIso -Value $IsoPath -NoNewline }
+    elseif ($frameGenAnswered) {
+        # An update leaves the remembered choices alone and only adds this answer, so that Setup asks once.
+        $choices = if ($saved) { $saved } else { [pscustomobject]@{} }
+        $choices | Add-Member -NotePropertyName enableDlssFrameGeneration -NotePropertyValue ([bool]$EnableDlssFrameGeneration) -Force
+        $choices | ConvertTo-Json | Set-Content -LiteralPath $optionsFile
+    }
 
     # NVIDIA DLSS is opt-in: the SDK is downloaded from NVIDIA only after its licence is accepted.
     $dlssSdk = Join-Path $RepoRoot 'tools/dlss/dlss_sdk/include/nvsdk_ngx.h'
@@ -462,6 +475,21 @@ try {
             $dlssKnown = $true
             & $saveOptions
         }
+    }
+    # DLSS Frame Generation has files and licences of its own.
+    $streamlineSdk = Join-Path $RepoRoot 'tools/dlss/streamline/include/sl_dlss_g.h'
+    if (-not ($CheckOnly -or $TransactionalUpdate -or $NoNvidia -or $frameGenKnown) -and [Environment]::UserInteractive -and
+        -not (Test-Path -LiteralPath $streamlineSdk -PathType Leaf) -and (Test-BuildFrameGenerationCard)) {
+        $lock = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'streamline.lock.json') -Raw | ConvertFrom-Json
+        Write-BuildHeading (Get-BuildText 'frame_gen_optional')
+        Write-Host ('  ' + (Get-BuildText 'frame_gen_terms'))
+        foreach ($licence in 'ngx-sdk/license.txt','reflex-sdk-vk/reflex.license.txt') {
+            Write-BuildValue (Get-BuildText 'licence') "https://github.com/$($lock.repository)/blob/$($lock.tag)/external/$licence"
+        }
+        $answer = Read-Host (Get-BuildText 'frame_gen_prompt')
+        $EnableDlssFrameGeneration = $answer.Trim().ToLowerInvariant() -in (Get-BuildText 'yes').Split(',')
+        $frameGenKnown = $true
+        & $saveOptions
     }
     # AMD FSR is opt-in the same way. It runs on every vendor's GPU, but only PCs without DLSS are asked.
     $fsrSdk = Join-Path $RepoRoot 'tools/fsr/ffx_sdk/upscalers/include/ffx_upscale.h'
@@ -633,6 +661,17 @@ try {
         if (Test-Path -LiteralPath $WorkDir) { & $rescueSaves; Remove-Item -LiteralPath $WorkDir -Recurse -Force }
     }
     $started = Get-Date
+    if ($EnableDlssFrameGeneration -and -not $NoNvidia) {
+        # Build-LocalGame.ps1 picks the SDK up by itself. The game is complete without it, so a failed download is only
+        # reported, and the next build or update tries again.
+        Write-BuildHeading (Get-BuildText 'frame_gen_optional')
+        & $python -u (Join-Path $PSScriptRoot 'fetch_streamline_sdk.py') --accept-nvidia-license 2>&1 |
+            ForEach-Object { Write-Host "  $_" }
+        if ($LASTEXITCODE) {
+            Write-Warning (Get-BuildText 'frame_gen_failed')
+            $extraNotes.Add((Get-BuildText 'frame_gen_failed'))
+        }
+    }
     $ootfPack = $null
     if ($OotfSource) {
         # Before the game build: the converter needs only the ISO's level template, and the build then installs the pack
