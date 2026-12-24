@@ -23,15 +23,22 @@ std::string oneLine(const std::string& s) {
 bool sameLevel(const std::string& a, const std::string& b) {
     return asciiLower(trim(a)) == asciiLower(trim(b));
 }
+// The Russian translation pack was renamed from russian.draft to russian.translation in 1.0: saves written before
+// still name the old id, which is the same pack for the pack check.
+std::string canonicalPackId(const std::string& id) {
+    return id == "russian.draft" ? std::string("russian.translation") : id;
+}
 // A level-scoped pack (save_scope = "levels") that does not register `level`: saves of that level do not depend on it.
 // The save's name can be the level title cut short (`OotF 02 - Ruined Village .rsg` for "OotF 02 - Ruined Village
 // Book"), so a title that starts with the trimmed name counts as the pack's level: a wrong "in scope" only refuses.
 bool outOfScope(const ActivePacks& active, const std::string& packId, const std::string& level) {
-    if (std::find(active.levelScoped.begin(), active.levelScoped.end(), packId) == active.levelScoped.end())
+    const std::string id = canonicalPackId(packId);
+    if (std::none_of(active.levelScoped.begin(), active.levelScoped.end(),
+                     [&](const std::string& p) { return canonicalPackId(p) == id; }))
         return false;
     const std::string want = asciiLower(trim(level));
     return std::none_of(active.levels.begin(), active.levels.end(), [&](const ActivePacks::LevelOwner& l) {
-        return l.packId == packId && asciiLower(trim(l.level)).compare(0, want.size(), want) == 0;
+        return canonicalPackId(l.packId) == id && asciiLower(trim(l.level)).compare(0, want.size(), want) == 0;
     });
 }
 } // namespace
@@ -173,8 +180,9 @@ SaveCheck checkSave(const SaveCheckInput& save, const ActivePacks& active) {
             return r;
         }
         for (const PackStamp& want : save.record) {
+            const std::string wantId = canonicalPackId(want.id);
             const auto have = std::find_if(active.packs.begin(), active.packs.end(),
-                                           [&](const PackStamp& p) { return p.id == want.id; });
+                                           [&](const PackStamp& p) { return canonicalPackId(p.id) == wantId; });
             if (have == active.packs.end()) {
                 r.verdict = SaveVerdict::MissingPack;
                 r.pack = want;
@@ -185,7 +193,7 @@ SaveCheck checkSave(const SaveCheckInput& save, const ActivePacks& active) {
             if (have->build != want.build) {
                 const auto compatible = std::find_if(
                     active.compatibleBuilds.begin(), active.compatibleBuilds.end(),
-                    [&](const auto& build) { return build.packId == want.id && build.build == want.build; });
+                    [&](const auto& build) { return canonicalPackId(build.packId) == wantId && build.build == want.build; });
                 if (compatible != active.compatibleBuilds.end()) {
                     r.needsUpgrade = true;
                     continue;
@@ -204,8 +212,9 @@ SaveCheck checkSave(const SaveCheckInput& save, const ActivePacks& active) {
         if (!l.buildDeclared || !sameLevel(l.level, save.level))
             continue;
         r.verdict = SaveVerdict::OlderThanPack;
-        const auto pack = std::find_if(active.packs.begin(), active.packs.end(),
-                                       [&](const PackStamp& p) { return p.id == l.packId; });
+        const auto pack = std::find_if(active.packs.begin(), active.packs.end(), [&](const PackStamp& p) {
+            return canonicalPackId(p.id) == canonicalPackId(l.packId);
+        });
         r.pack = pack != active.packs.end() ? *pack : PackStamp{l.packId, l.packId, {}, {}};
         r.overridden = active.loadOtherBuilds;
         return r;
