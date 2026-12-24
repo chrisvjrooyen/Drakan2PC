@@ -192,8 +192,9 @@ SaveCheck checkSave(const SaveCheckInput& save, const ActivePacks& active) {
                 continue;
             if (have->build != want.build) {
                 const auto compatible = std::find_if(
-                    active.compatibleBuilds.begin(), active.compatibleBuilds.end(),
-                    [&](const auto& build) { return canonicalPackId(build.packId) == wantId && build.build == want.build; });
+                    active.compatibleBuilds.begin(), active.compatibleBuilds.end(), [&](const auto& build) {
+                        return canonicalPackId(build.packId) == wantId && build.build == want.build;
+                    });
                 if (compatible != active.compatibleBuilds.end()) {
                     r.needsUpgrade = true;
                     continue;
