@@ -116,7 +116,7 @@
     {"{0} skill points to spend", "{0} очков умения для распределения"},
     {"Your Magic skill ({0}) is enough.", "Вашего умения магии ({0}) достаточно."},
     {"Needs Magic {0} (yours: {1}).", "Нужна магия {0} (у вас: {1})."},
-    {"Nothing of this kind is equipped: {0} it to wear it.", "Ничего подобного не экипировано: {0}, чтобы надеть."},
+    {"Nothing of this kind is equipped: {0} it to wear it.", "Ничего подобного не надето. Доступно: {0}."},
     {"Health", "Здоровье"},
     {"Mana", "Мана"},
     {"Gold", "Золото"},
@@ -664,4 +664,3 @@
     {"Frame generation", "Генерация кадров"},
     {"Frame generator", "Генератор кадров"},
     {"NVIDIA Reflex", "NVIDIA Reflex"},
-    {"A campaign level used as a deathmatch map until dedicated arenas are available.", "Уровень кампании как карта для дезматча, пока нет отдельных арен."},
