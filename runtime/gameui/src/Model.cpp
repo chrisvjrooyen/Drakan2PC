@@ -323,13 +323,13 @@ int currentRegion(const Snapshot& s) {
 std::string regionName(const Snapshot& s, int index) {
     for (const MapRegion& r : s.regions)
         if (r.index == index)
-            return r.name;
+            return menuTextOrSelf(r.name);
     return {};
 }
 
 std::string locationName(const Snapshot& s, const std::string& override) {
     if (!override.empty())
-        return override;
+        return menuTextOrSelf(override);
     return regionName(s, currentRegion(s));
 }
 

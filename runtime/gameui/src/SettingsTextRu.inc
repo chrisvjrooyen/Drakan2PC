@@ -783,4 +783,12 @@ static const RussianText kSettingsRu[] = {
     {"Custom font file", "Файл своего шрифта"},
     {"Set ui_font_path in drakan.ini and restart the game.", "Задайте ui_font_path в drakan.ini и перезапустите игру."},
     {"Set in drakan.ini", "Задаётся в drakan.ini"},
+    {"Screen", "Экран"},
+    {"Picture", "Изображение"},
+    {"Brightness", "Яркость"},
+    {"Brightens or darkens the game picture (1.00 = original). Raise it if caves and night scenes look black on your screen. Menus and this overlay keep their own brightness.", "Осветляет или затемняет картинку игры (1.00 — как было). Увеличьте, если пещеры и ночные сцены выглядят слишком тёмными. Меню и эта панель сохраняют собственную яркость."},
+    {"Needs the WebGPU, Vulkan or Direct3D 11 renderer.", "Нужен рендерер WebGPU, Vulkan или Direct3D 11."},
+    {"Contrast", "Контраст"},
+    {"Spreads the picture's tones apart around mid-gray (1.00 = original). Lower values lift dark areas and soften bright ones.", "Раздвигает тона картинки вокруг средних серых (1.00 — как было). Меньшие значения осветляют тёмные участки и смягчают светлые."},
+    {"On (DLSS DLAA on Direct3D 11)", "Вкл (DLSS DLAA на Direct3D 11)"},
 };

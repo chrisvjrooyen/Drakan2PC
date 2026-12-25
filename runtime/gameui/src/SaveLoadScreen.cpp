@@ -46,7 +46,7 @@ std::string dateLine(const SaveSlotsState& st, const SaveSlot& s) {
 }
 
 std::string locationOf(const SaveSlot& s) {
-    return s.location.empty() ? std::string(menuText("Unknown location")) : s.location;
+    return s.location.empty() ? std::string(menuText("Unknown location")) : menuTextOrSelf(s.location);
 }
 
 const char* confirmLabel(SaveLoadMode mode, SlotState s) {
