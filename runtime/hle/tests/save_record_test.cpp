@@ -222,7 +222,8 @@ int main() {
         // An unreadable record never loads.
         save.recordReadable = false;
         CHECK(checkSave(save, active({ootf, tex})).verdict == SaveVerdict::BadRecord);
-        // The Russian translation pack renamed russian.draft to russian.translation in 1.0: old saves still find it.
+        // The Russian translation pack renamed russian.draft to russian.translation in 1.0. It only ships text, so old
+        // saves load with any build of it; a missing pack and the other packs of the record are still refused.
         save.recordReadable = true;
         const PackStamp ruOld{"russian.draft", "Russian translation", "0.3.3", "oldbuild"},
             ruNew{"russian.translation", "Russian translation", "1.0.0", "newbuild"};
@@ -231,13 +232,17 @@ int main() {
         ruSave.record = {ruOld};
         ruSave.level = "Level 1A - Surdana";
         ActivePacks ruStrict = active({ruNew});
-        CHECK(checkSave(ruSave, ruStrict).verdict == SaveVerdict::DifferentBuild);
-        ActivePacks ruOther = active({ruNew});
-        ruOther.loadOtherBuilds = true;
-        SaveCheck ruCheck = checkSave(ruSave, ruOther);
-        CHECK(ruCheck.ok() && ruCheck.overridden);
+        SaveCheck ruCheck = checkSave(ruSave, ruStrict);
+        CHECK(ruCheck.verdict == SaveVerdict::Ok && !ruCheck.overridden && !ruCheck.needsUpgrade);
+        CHECK(checkSave(ruSave, active({})).verdict == SaveVerdict::MissingPack);
         ruSave.record = {ruNew};
         CHECK(checkSave(ruSave, ruStrict).ok());
+        PackStamp ootfOther = ootf;
+        ootfOther.build = "otherbuild";
+        ruSave.record = {ruOld, ootf};
+        CHECK(checkSave(ruSave, active({ruNew, ootf})).ok());
+        ruCheck = checkSave(ruSave, active({ruNew, ootfOther}));
+        CHECK(ruCheck.verdict == SaveVerdict::DifferentBuild && ruCheck.pack.id == ootf.id);
 
         // No record: stock saves and saves made without content packs load, with or without packs.
         SaveCheckInput stock;

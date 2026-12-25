@@ -456,6 +456,10 @@ was made with, and the game refuses a save it cannot vouch for.
   says `mods: '<id>' build <id> (from the manifest | content hash)` and `[saves] content pack '<id>' build ...`.
 * **Pin it only on purpose.** A hand-made pack may set `build` itself and keep it across updates that leave every save
   valid (new textures or text only). Change it (or leave it out) whenever an update changes level, class or object data.
+* **The Russian translation pack skips the build check.** `russian.translation` (named `russian.draft` before 1.0; both
+  ids count as the same pack) only ships text, fonts and subtitles, which a save does not store. A save made with any
+  build of it loads while the pack is active (`savesIgnoreBuild`, `SaveRecord.cpp`). A missing pack is still refused,
+  and so is another build of any other recorded pack. The pack must not start shipping level, class or object data.
 * **The OotF converter's build is a save format** (2026-11-16, formats `savelayout.ts`,
   [journal](../journal/2026-11-16/save-compat.md)). A save names classes by `(database, class id)` (the first word of
   each 0x102 record) and level objects by uid (0x24 / 0x21); everything else (models, textures, sounds, music, terrain,

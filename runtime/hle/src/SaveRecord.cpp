@@ -28,6 +28,11 @@ bool sameLevel(const std::string& a, const std::string& b) {
 std::string canonicalPackId(const std::string& id) {
     return id == "russian.draft" ? std::string("russian.translation") : id;
 }
+// The Russian translation pack only ships text, fonts and subtitles, which a save does not store: a save made with
+// another build of it is safe to load. The pack must still be active, and every other recorded pack is still checked.
+bool savesIgnoreBuild(const std::string& canonicalId) {
+    return canonicalId == "russian.translation";
+}
 // A level-scoped pack (save_scope = "levels") that does not register `level`: saves of that level do not depend on it.
 // The save's name can be the level title cut short (`OotF 02 - Ruined Village .rsg` for "OotF 02 - Ruined Village
 // Book"), so a title that starts with the trimmed name counts as the pack's level: a wrong "in scope" only refuses.
@@ -188,7 +193,7 @@ SaveCheck checkSave(const SaveCheckInput& save, const ActivePacks& active) {
                 r.pack = want;
                 return r;
             }
-            if (outOfScope(active, want.id, save.level))
+            if (savesIgnoreBuild(wantId) || outOfScope(active, want.id, save.level))
                 continue;
             if (have->build != want.build) {
                 const auto compatible = std::find_if(
