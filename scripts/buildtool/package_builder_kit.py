@@ -122,6 +122,7 @@ BUILDER_FILES = {
             "Build-Drakan.sh",
             "powershell/Build-Job.ps1",
             "Build-LocalGame.ps1",
+            "powershell/Build-Memory.ps1",
             "powershell/Build-Policy.ps1",
             "powershell/Build-Progress.ps1",
             "Build-Recovery.ps1",

@@ -699,6 +699,20 @@
     "fr": "Création des aperçus de cartes multijoueur",
     "it": "Creazione delle anteprime delle mappe multigiocatore"
   },
+  "memory_chunks": {
+    "de": "Die größten Dateien werden in kleineren Teilen kompiliert. Das dauert länger.",
+    "en": "Compiling the largest files in smaller parts. This takes longer.",
+    "es": "Los archivos más grandes se compilan en partes más pequeñas. Tardará más.",
+    "fr": "Les fichiers les plus volumineux sont compilés en parties plus petites. Cela prend plus de temps.",
+    "it": "I file più grandi vengono compilati in parti più piccole. Richiede più tempo."
+  },
+  "memory_retry": {
+    "de": "Zu wenig Arbeitsspeicher. Es geht mit weniger Last weiter (Compiler-Prozesse: {0}).",
+    "en": "Not enough memory. Continuing with less load (compiler processes: {0}).",
+    "es": "No hay memoria suficiente. Se continúa con menos carga (procesos de compilación: {0}).",
+    "fr": "Mémoire insuffisante. La compilation continue avec moins de charge (processus de compilation : {0}).",
+    "it": "Memoria insufficiente. Si continua con un carico minore (processi di compilazione: {0})."
+  },
   "mods_install": {
     "de": "Mod-Pakete installieren (Order of the Flame)",
     "en": "Installing the mod packs (Order of the Flame)",

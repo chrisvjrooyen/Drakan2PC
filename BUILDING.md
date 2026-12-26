@@ -222,9 +222,15 @@ applied to a configured tree because the flag change would recompile everything)
 `build-log.txt`. The result is `dist/DrakanPC` in the install folder, with the `scripts/launchers` `Play*.cmd` files.
 The 106 PC Settings help pictures (`scripts/buildtool/kit/art/settings`, about 100 MB, listed in `settings.sha256` which the repository guard reads) are
 copied into `previews/settings` the same way, so `setting_shots.py` is not needed for a normal build.
+**Short of memory:** the compile step watches the free memory (`scripts/buildtool/powershell/Build-Memory.ps1`, Windows). When less than
+about 8 % is free (768 MB to 2 GB) it pauses the newest compilers and always keeps one running; they continue when twice that is free. A
+compile that still runs out of memory is continued with fewer compilers, then with the VU1 slices in smaller chunks (8, 4, 2 pairs). One
+compiler that is alone, above 1.5 GB and without memory for 30 seconds is stopped for that too. Finished files are kept, except that a new
+chunk size compiles the four slices again. The size that worked is kept in `WORKDIR/build-memory.json`; delete the file to go back to 8.
+Any other compile error still stops the build at once.
 **Ending the builder ends the compilers:** `Build-Drakan.ps1` and `Build-LocalGame.ps1` put their PowerShell in a Windows job object with kill-on-close
 (`scripts/buildtool/powershell/Build-Job.ps1`), so closing the window, Ctrl+C or ending PowerShell also ends cmake, MSBuild, `cl.exe`, the picture runs and
-MSBuild's reusable nodes; `-LaunchWhenDone` releases the job first so the started game survives.
+MSBuild's reusable nodes (with PowerShell 7 from the Microsoft Store or winget too, whose child processes Windows starts outside the job); `-LaunchWhenDone` releases the job first so the started game survives.
 The 13 multiplayer map pictures ship with the builder (`scripts/buildtool/kit/art/maps`, SHA-pinned in the repository guard) and are copied
 into the play folder first, never over one the player has, so that step normally starts no game at all. For any map without a
 picture (and for settings pictures, which the guided build does not make) the last step starts the built game once (one short run per multiplayer map and per settings picture that does

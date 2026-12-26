@@ -94,6 +94,7 @@ Initialize-BuildConsole $Language -Plain:$Plain
 . (Join-Path $PSScriptRoot 'Build-Recovery.ps1')
 . (Join-Path $PSScriptRoot 'powershell/Build-Job.ps1')
 [void](Enter-BuildJob) # no-op when Build-Drakan.ps1 already did
+. (Join-Path $PSScriptRoot 'powershell/Build-Memory.ps1')
 if ($CpuAffinity -and (-not $windowsHost -or $TargetPlatform -eq 'web')) {
     throw '-CpuAffinity supports native Windows builds only; Linux/WSL/browser builds keep their platform defaults.'
 }
@@ -652,6 +653,7 @@ if ($webBuild) {
     $argsList += @("-DCMAKE_TOOLCHAIN_FILE=$($webDeps.toolchain)","-DPS2X_WEB_FFMPEG_DIR=$($webDeps.ffmpeg)",'-DPS2X_ENABLE_FFMPEG=ON')
 }
 if ($NoWarnings) { $argsList += '-DDRAKAN_COMPILER_WARNINGS=OFF' }
+if ($windowsHost) { $VuChunk = Get-BuildVuChunk $WorkDir $VuChunk } # smaller when an earlier build ran out of memory
 $argsList += "-DPS2X_VU1_AOT_CHUNK=$VuChunk"
 Write-Detail "VU1 blocks: $(if ($VuChunk -eq 0) { 'whole (up to ~17 GB per slice, compiled one after another)' } else { "chunks of $VuChunk pairs" })"
 if (-not $DependencyDirectory -and (Test-Path -LiteralPath (Join-Path $RepoRoot 'deps/raylib') -PathType Container)) {
@@ -692,9 +694,42 @@ if ($windowsHost -and -not $WindowsNinja) {
 Write-BuildStep "Compiling the game$compileTitle"
 if ($windowsHost -and -not $WindowsNinja) {
     $savedCompilerOptions = [Environment]::GetEnvironmentVariable('_CL_','Process')
+    $errorLog = Join-Path $WorkDir 'compile-errors.log'
+    function Test-BuildSlicePending { @(Get-PendingCompiles $script:compilePlan | Where-Object { $_.Name -like 'ps2_vu1_aot_?.cpp' }).Count -gt 0 }
+    $memoryLog = if ($Progress) { $outputLog.Replace('-output.log', '-memory.log') } else { $null }
     try {
-        [Environment]::SetEnvironmentVariable('_CL_',("$savedCompilerOptions /MP$CompilerProcesses").Trim(),'Process')
-        Invoke-Checked $cmake @('--build',$runtimeBuild,'--config','Release','--target','ps2EntryRunner','--',"/m:$Jobs","/p:CL_MPCount=$CompilerProcesses") $compileTotal
+        # Short of memory, the build gets slower and then smaller (Build-Memory.ps1); any other error stops it at once.
+        while ($true) {
+            Remove-Item -LiteralPath $errorLog -Force -ErrorAction SilentlyContinue
+            [Environment]::SetEnvironmentVariable('_CL_',("$savedCompilerOptions /MP$CompilerProcesses").Trim(),'Process')
+            $canChunk = (Test-BuildSlicePending) -and $null -ne (Get-BuildMemoryStep 1 1 $VuChunk)
+            $memoryWatch = Start-BuildMemoryWatch $memoryLog -Echo:(-not $Progress) -CanChunk:$canChunk
+            $compileFailure = $null
+            try {
+                Invoke-Checked $cmake @('--build',$runtimeBuild,'--config','Release','--target','ps2EntryRunner','--',"/m:$Jobs",'/nr:false',"/p:CL_MPCount=$CompilerProcesses",
+                    "/flp:errorsonly;encoding=UTF-8;logfile=$errorLog") $compileTotal
+            } catch { $compileFailure = $_ } finally { if ($memoryWatch) { $memoryWatch.Dispose() } }
+            if ($memoryWatch -and $memoryWatch.RanLow) {
+                Write-Detail ("Memory ran low while compiling: {0:N1} GB free at the least, {1} compiler pauses" -f ($memoryWatch.LowestFree / 1GB), $memoryWatch.Pauses)
+            }
+            if (-not $compileFailure) { break }
+            $errorText = if (Test-Path -LiteralPath $errorLog -PathType Leaf) { Get-Content -LiteralPath $errorLog -Raw } else { '' }
+            $stopped = [bool]($memoryWatch -and $memoryWatch.Stopped)
+            if (-not (Test-BuildOutOfMemory $errorText ([bool]($memoryWatch -and $memoryWatch.RanLow)) $stopped)) { throw $compileFailure }
+            $next = Get-BuildMemoryStep $Jobs $CompilerProcesses $VuChunk -Stopped:$stopped -SlicesDone:(-not (Test-BuildSlicePending))
+            if (-not $next) { throw $compileFailure }
+            Write-Warning (Get-BuildText 'memory_retry' @(($next.Jobs * $next.CompilerProcesses)))
+            $Jobs = $next.Jobs
+            $CompilerProcesses = $next.CompilerProcesses
+            if ($next.VuChunk -ne $VuChunk) {
+                Write-Host (Get-BuildText 'memory_chunks')
+                $argsList = @($argsList | Where-Object { $_ -notlike '-DPS2X_VU1_AOT_CHUNK=*' }) + "-DPS2X_VU1_AOT_CHUNK=$($next.VuChunk)"
+                $VuChunk = $next.VuChunk
+                Invoke-Checked $cmake $argsList
+                Save-BuildVuChunk $WorkDir $VuChunk
+            }
+            if ($script:compilePlan.Count) { $compileTotal = @(Get-PendingCompiles $script:compilePlan).Count }
+        }
     } finally { [Environment]::SetEnvironmentVariable('_CL_',$savedCompilerOptions,'Process') }
 } else {
     Invoke-Checked $cmake @('--build',$runtimeBuild,'--target','ps2EntryRunner','--parallel',"$Jobs") $compileTotal
