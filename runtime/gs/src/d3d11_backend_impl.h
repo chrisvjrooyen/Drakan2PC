@@ -459,6 +459,7 @@ struct D3D11Backend::Impl {
     std::atomic<bool> lostHere{false};   // when the Impl runs without its D3D11Backend (renderer tests)
     std::atomic<bool>* lost = &lostHere; // the owning backend's BackendApi::lostNow
     mutable std::mutex lossMutex;
+    std::string adapterDetail;      // the card, its ids, driver version and memory, for the log
     mutable std::string lossReason; // plain words (device_loss::plainWords), for deviceLost()
     bool gone() const { return lost->load(std::memory_order_relaxed); }
     // The result of a call on the device or its context: true when it succeeded. A failure that means the device is

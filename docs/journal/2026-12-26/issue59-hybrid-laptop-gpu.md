@@ -37,6 +37,12 @@ The game with the player settings (HD textures, scale auto) starts on the RTX an
 ## Not known
 
 - Why the Intel unit hangs. The log ends 2.5 s after the start with 35 draws in all, so it is not load. There is no
-  such unit here to test with. A laptop with only that unit, or with "Power saving" chosen, can still hang; the
+  such unit here to test with. One lead: that log has `filter 2` (texture filter forced to bilinear), and the player's
+  v0.1.109 ran until the filter was changed from auto to bilinear. The filter code has no unbounded loop, so this is a
+  suspect and not a finding.
+- The log did not say which driver was in use or what the card was drawing. Since this change it has the driver
+  version, card ids and memory kind at the start (`[gsr] Direct3D 11 on ...`) and, after a loss, the last three frames'
+  work (`[gsr-trail]`, `work_trail.h`). A report from an Intel unit then names a handful of draws.
+- A laptop with only that unit, or with "Power saving" chosen, can still hang; the
   notice now names the card whose driver to update.
 - This desktop has the RTX as adapter 0 anyway, so the reporter's exact order was not reproduced here.

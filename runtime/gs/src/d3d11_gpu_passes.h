@@ -1,8 +1,10 @@
 // GSR_GPU_PASS_TIMING=1: Direct3D 11 timestamp queries at the pass boundaries of every presented frame, read a few
 // frames later without waiting, printed as "[gpu-pass] ..." every 120 frames. The arithmetic and the meaning of the
-// numbers are in gpu_pass_stats.h. Off: no query is created and every call returns at once.
+// numbers are in gpu_pass_stats.h. Off: no query is created, and a call only notes the pass for the log of a lost
+// device (work_trail.h).
 #pragma once
 #include "gpu_pass_stats.h"
+#include "work_trail.h"
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -23,12 +25,14 @@ public:
     }
     bool on() const { return m_on; }
     gpupass::Pass current() const { return m_current; }
+    WorkTrail trail; // always on, whether the passes are timed or not
 
     // From here on the GPU works for `pass`. worldBegin: the engine opens a world here.
     void mark(gpupass::Pass pass, bool worldBegin = false) {
         if (pass == gpupass::Pass::PresentBlit) // frameBoundary returns to what the present interrupted
             m_interrupted = m_current;
         m_current = pass;
+        trail.pass(pass);
         if (!m_on)
             return;
         Slot& slot = m_ring[m_slot];

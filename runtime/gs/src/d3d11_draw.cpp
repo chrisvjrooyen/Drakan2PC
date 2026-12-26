@@ -272,6 +272,13 @@ void D3D11Backend::Impl::bindDraw(RT& rt, DepthBuf& db, bool useHw, GpuView text
     if (drawState.set(Slot::PixelConstants, word(cbPS.Get())))
         c->PSSetConstantBuffers(0, 1, cbPS.GetAddressOf());
     ID3D11PixelShader* const ps = drawPixelShader(useHw, pixelFlags);
+    using TrailShader = WorkTrail::Shader;
+    const TrailShader trailShader = ps == psHw.Get() || ps == psSb.Get()               ? TrailShader::General
+                                    : ps == psHwSimple.Get() || ps == psSbSimple.Get() ? TrailShader::Simple
+                                    : ps == psHwSnow.Get() || ps == psSbSnow.Get()     ? TrailShader::Snow
+                                    : pixelFlags & kTerrainRepeatFilter                ? TrailShader::TerrainRepeat
+                                                                                       : TrailShader::Other;
+    gpuPasses.trail.draw(trailShader, !useHw, samplesTarget, (uint32_t)viewportW, (uint32_t)viewportH);
     if ((pixelFlags & kTerrainRepeatFilter) && !terrainRepeatLogged) {
         terrainRepeatLogged = true;
         std::fputs("[gsr-shader] terrain repeat filtering in use\n", stderr);
@@ -329,6 +336,7 @@ void D3D11Backend::Impl::setPass(const PSConsts& k, const rhi::BlendState& blend
 void D3D11Backend::Impl::drawVertices(uint32_t count) {
     if (!vbMapped) // the vertices of a failed Map never reached the buffer
         return;
+    gpuPasses.trail.vertices(count);
     if (joinDraws.empty()) {
         if (drawStateVerify)
             verifyDrawState();

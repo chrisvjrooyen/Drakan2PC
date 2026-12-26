@@ -153,11 +153,10 @@ bool D3D11Backend::Impl::init() {
     // Render targets scale on both axes. Use native targets for Auto on shared-memory GPUs.
     D3D11_FEATURE_DATA_D3D11_OPTIONS2 options{};
     const char* umaScale = std::getenv("GSR_AUTO_SCALE_UMA");
-    if ((!umaScale || umaScale[0] != '0') &&
-        SUCCEEDED(dev->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS2, &options, sizeof(options))) &&
-        options.UnifiedMemoryArchitecture) {
+    if (FAILED(dev->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS2, &options, sizeof(options))))
+        options = {};
+    if ((!umaScale || umaScale[0] != '0') && options.UnifiedMemoryArchitecture)
         autoScaleLimit = 1;
-    }
     if (cfg.scaleAuto)
         scale = std::min(scale, autoScaleLimit);
     initTexQuality();
@@ -193,6 +192,18 @@ bool D3D11Backend::Impl::init() {
             char buf[256];
             WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, buf, sizeof(buf), nullptr, nullptr);
             adapter = buf;
+            LARGE_INTEGER driver{};
+            char detail[400];
+            if (SUCCEEDED(ad->CheckInterfaceSupport(__uuidof(IDXGIDevice), &driver)))
+                std::snprintf(detail, sizeof detail, "'%s' (%04x:%04x), driver %u.%u.%u.%u", buf, d.VendorId,
+                              d.DeviceId, unsigned(driver.QuadPart >> 48), unsigned(driver.QuadPart >> 32 & 0xffff),
+                              unsigned(driver.QuadPart >> 16 & 0xffff), unsigned(driver.QuadPart & 0xffff));
+            else
+                std::snprintf(detail, sizeof detail, "'%s' (%04x:%04x), driver unknown", buf, d.VendorId, d.DeviceId);
+            adapterDetail = detail;
+            adapterDetail += options.UnifiedMemoryArchitecture ? ", shared memory" : ", own memory";
+            std::fprintf(stderr, "[gsr] Direct3D 11 on %s, feature level %u.%u\n", adapterDetail.c_str(),
+                         unsigned(got) >> 12, unsigned(got) >> 8 & 0xf);
             if (texBudgetAuto) {
                 const uint64_t vram = (uint64_t)d.DedicatedVideoMemory;
                 texBudget = std::clamp<uint64_t>(vram * 4 / 10, 1536ull << 20, 8192ull << 20);

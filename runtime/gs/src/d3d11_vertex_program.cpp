@@ -610,6 +610,7 @@ void D3D11Backend::Impl::drawProgramVertices(const VertexProgramBatch& batch) {
     ProgramGpu::Shaders& sh = g.of(batch.batchPath);
     if (sh.state.load(std::memory_order_relaxed) != ProgramGpu::Ready || g.lost.load(std::memory_order_relaxed))
         return;
+    gpuPasses.trail.vertices(batch.indexCount);
     auto& st = g.surfaceStream;
     if (st.pending && !st.streamed && !batch.batchPath && sh.surfaceReady && st.buffer && !surfaceGpuToggledOff()) {
         // The first colour pass of a streamed batch writes the stream as it draws (one pass instead of two). Stream

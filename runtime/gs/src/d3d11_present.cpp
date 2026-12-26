@@ -317,6 +317,7 @@ inline void endFrameWorlds(D3D11Backend::Impl& s) {
     s.toggleUpscaler();
 }
 inline void frameAdvanced(D3D11Backend::Impl& s) {
+    s.gpuPasses.trail.beginFrame(s.frame);
     if (s.upMode) // safety net: a world that never got a UI draw / display, or a resolved target that is never
                   // displayed, does not stay in its phase
         for (auto& r : s.rts) {

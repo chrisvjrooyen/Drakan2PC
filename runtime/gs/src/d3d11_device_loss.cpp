@@ -24,6 +24,14 @@ bool D3D11Backend::Impl::deviceFailed(HRESULT hr, const char* site, bool simulat
                      "0x%08x%s%s (%s); no further call reaches the device\n",
                      simulated ? " (test: GSR_TEST_DEVICE_LOSS)" : "", site, (unsigned long)GetCurrentThreadId(),
                      result, removed, *code ? " " : "", code, lossReason.c_str());
+        // Direct3D 11 does not name the draw that hung: list the last frames' work and what shaped it.
+        std::fprintf(stderr,
+                     "[gsr-trail] on %s; %.0f ms into frame %llu; scale %u, texture filter %u, texture upscale %u, "
+                     "anisotropy %u, upscaler mode %u, window %ux%u\n",
+                     adapterDetail.c_str(), gpuPasses.trail.frameAgeMs(), (unsigned long long)frame, scale,
+                     cfg.textureFilter, cfg.textureUpscale, cfg.anisotropic, upMode, swapW, swapH);
+        for (const std::string& line : gpuPasses.trail.lines())
+            std::fprintf(stderr, "[gsr-trail] %s\n", line.c_str());
         lost->store(true, std::memory_order_release);
     }
     return false;

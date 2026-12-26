@@ -465,7 +465,9 @@ to try; `gsr::session::lossNotice`) and closes with exit code 0. Which Direct3D 
 through `d3d11_device_loss.cpp` (`deviceOk`, `map`), which sets `BackendApi::lostNow`, so `gsr::Backend` stops at the
 next forwarded call rather than at the next frame boundary. After a WebGPU loss the next start uses Direct3D 11 once;
 after a Direct3D 11 loss nothing changes at the next start (there is no safer renderer), and a second loss in a row
-says so in the notice. The device is not recreated in the running game. Forced-loss test hook:
+says so in the notice. Direct3D 11 does not name the draw that hung, so the log then lists the last three frames' work
+in order (`[gsr-trail]`, `work_trail.h`): pass, shader, target size, draws and vertices, with the card, its driver
+version and the picture settings. The device is not recreated in the running game. Forced-loss test hook:
 `GSR_TEST_DEVICE_LOSS` / `GSR_TEST_DEVICE_LOSS_SITE` ([env-flags.md](env-flags.md)). Proofs, the call-site list and
 what recreating the device would take: [d3d11-device-removed.md](../journal/2026-11-13/d3d11-device-removed.md).
 DLSS, DLSS ray
