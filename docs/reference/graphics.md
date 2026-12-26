@@ -382,6 +382,12 @@ one of two hardware backends chosen at start-up from `[video] renderer` in `drak
 `gsr/renderer_choice.h` maps the names; `[gpu] device: <adapter> via <API>, ..., driver <text>` in the log is what the
 adapter itself reported. There is no hand-written Vulkan backend: Vulkan is reached through wgpu-native.
 
+On a PC with two graphics units both backends ask for the fast one. Direct3D 11 takes the first hardware adapter in
+Windows' high performance order (`d3d11_adapter.h`), not DXGI's adapter 0, which on many laptops is the unit inside the
+processor. A choice made for the game in Windows (Settings > Display > Graphics) comes first in that order. The log lists
+the cards when there is more than one
+([issue59-hybrid-laptop-gpu.md](../journal/2026-12-26/issue59-hybrid-laptop-gpu.md)).
+
 **PC Settings > Display > Picture** has Brightness and Contrast sliders (`[video] brightness` and `contrast` in
 `drakan.ini`). Both default to `1.0` and accept `0.5` to `1.5`. A change applies at once
 (`gsr::Renderer::setPictureTone`, a live setting queued for the next frame). Before this they were ini-only and needed a
@@ -452,7 +458,7 @@ measurements: [renderer-shared-code.md](../journal/2026-11-12/renderer-shared-co
 
 A lost graphics device ends the session in order on both renderers (`gsr::Renderer::deviceLost`,
 `gsr/renderer_session.h`): the renderer stops forwarding work, the host records the loss in `renderer_session.txt`,
-shows one notice in plain words (what happened, that the game closes, that progress since the last save is lost, what
+shows one notice in plain words (what happened, the graphics card in use, that the game closes, that progress since the last save is lost, what
 to try; `gsr::session::lossNotice`) and closes with exit code 0. Which Direct3D 11 results mean a removed device
 (`DXGI_ERROR_DEVICE_REMOVED`, `_HUNG`, `_RESET`, `DXGI_ERROR_DRIVER_INTERNAL_ERROR`, and any other failure while
 `GetDeviceRemovedReason` reports one) and the words for each are in `device_loss.h`; the Direct3D 11 call sites go

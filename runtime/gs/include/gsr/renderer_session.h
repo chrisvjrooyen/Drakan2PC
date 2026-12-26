@@ -131,10 +131,16 @@ inline Record lost(Record r, const std::string& reason) {
 // - A loss on Direct3D 11 changes nothing at the next start: there is no renderer that is safer than it (the shared
 //   renderer has its own losses, and Direct3D 11 is the one the WebGPU path falls back to), so the notice is all.
 // - A second loss in a row on the same renderer says so and puts the driver update first.
-inline std::string lossNotice(const Record& current, const std::string& reason, bool fallback) {
+// `card`: the graphics card the game ran on. A PC with two of them has two drivers, and the player must know which.
+inline std::string lossNotice(const Record& current, const std::string& reason, bool fallback,
+                              const std::string& card = {}) {
     const bool plain = current.api == Config::Api::D3D11 && !reason.empty();
     std::string text = "The graphics card stopped working: " +
                        (plain ? reason : std::string("the graphics driver stopped responding")) + ".\n\n";
+    // The WebGPU backend's name ends in the API in use, " (Vulkan)": not for the player.
+    const std::string name = current.api == Config::Api::WebGpu ? card.substr(0, card.rfind(" (")) : card;
+    if (!name.empty())
+        text += "The game was using this graphics card: " + name + ".\n\n";
     text += "The game will close now. Progress since your last save is lost.\n\n";
     if (fallback)
         text += "The next start uses the Direct3D 11 renderer once; your renderer setting is not changed.\n\n";

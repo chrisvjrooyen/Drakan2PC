@@ -120,6 +120,10 @@ int main() {
         expect(second.lostInRow == 2, "a second loss in a row is counted");
         const std::string twice = lossNotice(second, second.reason, false);
         expect(twice.find("2 sessions in a row") != std::string::npos, "the second notice says it happened again");
+        const std::string named = lossNotice(second, second.reason, false, "Intel(R) UHD Graphics");
+        expect(named.find("graphics card: Intel(R) UHD Graphics.") != std::string::npos,
+               "the notice names the graphics card in use");
+        expect(twice.find("this graphics card") == std::string::npos, "and leaves the line out when it is not known");
         const Record clean = cleanEnd(begin(second, D3D11));
         expect(clean.end == End::Clean && clean.abnormalInRow == 0 && clean.lostInRow == 0,
                "a clean end clears both counts in the record");
@@ -131,10 +135,13 @@ int main() {
                "a record written before the count reads as no losses");
         // WebGPU: the library's text stays in the log, the player reads plain words and the fallback.
         const Record web = lost(begin(Record{}, WebGpu), "Parent device is lost");
-        const std::string webText = lossNotice(web, web.reason, lossFallsBack(WebGpu, true));
+        const std::string webText =
+            lossNotice(web, web.reason, lossFallsBack(WebGpu, true), "AMD Radeon(TM) Graphics (Vulkan)");
+        expect(webText.find("graphics card: AMD Radeon(TM) Graphics.") != std::string::npos,
+               "the card is named without the graphics API");
         expect(webText.find("Parent device") == std::string::npos, "library text is not shown to the player");
         expect(webText.find("Direct3D 11 renderer once") != std::string::npos, "the fallback is announced");
-        for (const std::string* t : {&once, &twice, &webText}) {
+        for (const std::string* t : {&once, &twice, &named, &webText}) {
             expect(t->find("\xE2\x80\x94") == std::string::npos, "no em-dash in the notice");
             expect(t->find("DXGI") == std::string::npos && t->find("device") == std::string::npos,
                    "no API terms in the notice");

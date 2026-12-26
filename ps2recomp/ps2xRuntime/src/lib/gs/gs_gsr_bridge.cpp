@@ -1621,7 +1621,7 @@ void GsrBridge::hostTick() {
                          reason.c_str(), s.session.lostInRow);
             const bool fallback =
                 gsr::session::lossFallsBack(s.session.api, gsr::backendAvailable(gsr::Config::Api::D3D11));
-            const std::string text = gsr::session::lossNotice(s.session, reason, fallback);
+            const std::string text = gsr::session::lossNotice(s.session, reason, fallback, s.gs->adapterName());
             drakan_win::notice(gsr::session::lossNoticeTitle(), text.c_str());
             drakan_win::requestClose();
         }

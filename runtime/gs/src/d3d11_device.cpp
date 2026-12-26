@@ -1,5 +1,6 @@
 // Device, swap chain, neural bridge lifecycle, live settings and reset.
 #include "d3d11_backend_impl.h"
+#include "d3d11_adapter.h"
 #include "shader_cache.h"
 
 #include <charconv>
@@ -114,14 +115,33 @@ bool D3D11Backend::Impl::init() {
             return false;
         }
     }
-    const auto driver = selected ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE;
-    HRESULT hr = E_FAIL;
+    // The adapters to try in order: the one asked for, or all of them, best first, and then DXGI's default (null).
+    std::vector<ComPtr<IDXGIAdapter>> candidates;
+    if (!selected && !cfg.forceWarp)
+        for (const auto& adapterByRank : adaptersByPerformance())
+            candidates.push_back(adapterByRank);
+    if (candidates.size() > 1)
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            DXGI_ADAPTER_DESC d{};
+            candidates[i]->GetDesc(&d);
+            std::fprintf(stderr, "[gsr] graphics card %zu of %zu, in Windows' order for games: %ls\n", i + 1,
+                         candidates.size(), d.Description);
+        }
     if (!cfg.forceWarp)
-        hr = D3D11CreateDevice(selected.Get(), driver, nullptr, flags, lv, 2, D3D11_SDK_VERSION, &dev, &got, &ctx);
+        candidates.push_back(selected);
+    HRESULT hr = E_FAIL;
+    const auto openHardware = [&] {
+        for (const auto& candidate : candidates) {
+            hr = D3D11CreateDevice(candidate.Get(), candidate ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
+                                   nullptr, flags, lv, 2, D3D11_SDK_VERSION, &dev, &got, &ctx);
+            if (SUCCEEDED(hr))
+                return;
+        }
+    };
+    openHardware();
     if (FAILED(hr) && cfg.debugLayer) {
         flags &= ~D3D11_CREATE_DEVICE_DEBUG;
-        if (!cfg.forceWarp)
-            hr = D3D11CreateDevice(selected.Get(), driver, nullptr, flags, lv, 2, D3D11_SDK_VERSION, &dev, &got, &ctx);
+        openHardware();
     }
     if (FAILED(hr) && !selected && (cfg.allowWarp || cfg.forceWarp))
         hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, lv, 2, D3D11_SDK_VERSION, &dev, &got,
