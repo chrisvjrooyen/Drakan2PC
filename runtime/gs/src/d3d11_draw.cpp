@@ -233,7 +233,9 @@ ID3D11PixelShader* D3D11Backend::Impl::drawPixelShader(bool useHw, uint32_t flag
         if (repeat)
             return repeat.Get();
     }
-    if (!(flags & PF_TERRAIN_SIDE) && (flags & (PF_TERRAIN | PF_TERRAIN_RELIEF | PF_TERRAIN_SNOW))) {
+    // Only the side projection needs the general shader's loop over three projections. Text, HUD, sprites and models
+    // give the same pixels without it.
+    if (!(flags & PF_TERRAIN_SIDE)) {
         const bool snow = (flags & PF_TERRAIN_SNOW) != 0u;
         const auto& single = snow ? (useHw ? psHwSnow : psSbSnow) : (useHw ? psHwSimple : psSbSimple);
         if (single)

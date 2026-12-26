@@ -357,6 +357,27 @@ bool D3D11Backend::Impl::init() {
     return true;
 }
 
+// What the warm draws read. The buffers are created without contents and Direct3D 11 does not say what is in them then:
+// on a graphics unit that shares the PC's memory it can be anything. The shaders take loop counts from them (the
+// anisotropy taps), so leftovers there can keep such a unit busy until Windows restarts its driver (issue #59).
+bool D3D11Backend::Impl::writeWarmConstants() {
+    PSConsts draw{}; // no texture, test or blend: every optional part of the shader is off
+    draw.rt[0] = draw.rt[1] = 8.0f;
+    draw.rt[2] = draw.rt[3] = 1.0f;
+    draw.f[0] = draw.f[2] = 1.0f;
+    const DispConsts display{};
+    const PresentConsts present{{8.0f, 8.0f, 8.0f, 8.0f}, {0, 0, 0, 1}, {1.0f, 1.0f, 0.0f, 0.0f}};
+    const auto write = [this](ID3D11Buffer* buffer, const auto& values) {
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if (FAILED(map(buffer, D3D11_MAP_WRITE_DISCARD, mapped, "warm draw constants")))
+            return false;
+        std::memcpy(mapped.pData, &values, sizeof(values));
+        ctx->Unmap(buffer, 0);
+        return true;
+    };
+    return write(cbPS.Get(), draw) && write(cbDisp.Get(), display) && write(cbPresent.Get(), present);
+}
+
 void D3D11Backend::Impl::warmMainPipelines() {
     // Drivers translate a shader for the GPU at its first draw, not at Create*Shader: on a clean machine under load
     // that took 13 to 30 s inside the first menu frame, on the GS worker, while the EE waited for its commit
@@ -394,7 +415,7 @@ void D3D11Backend::Impl::warmMainPipelines() {
         D3D11_SUBRESOURCE_DATA previous{prev, 0, 0};
         dev->CreateBuffer(&d, &previous, &mvb);
     }
-    if (!vb || !mvb)
+    if (!vb || !mvb || !writeWarmConstants())
         return;
     const D3D11_VIEWPORT vp{0, 0, 8, 8, 0, 1};
     const D3D11_RECT sc{0, 0, 8, 8};

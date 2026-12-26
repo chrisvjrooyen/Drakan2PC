@@ -536,6 +536,7 @@ struct D3D11Backend::Impl {
     void startPrewarm();
     void startRayPrewarm();
     void joinPrewarm();
+    bool writeWarmConstants();
     void warmMainPipelines();
     surface::ResidentScene residentScene;
     std::vector<surface::Texture> reflectionTextures;

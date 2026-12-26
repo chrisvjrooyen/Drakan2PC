@@ -643,8 +643,8 @@ The EE profile is diffuse guest code (more objects in view), our capture hooks a
   before the guest starts, every start-up pipeline is drawn once (drivers translate at the first draw), and a
   background thread compiles the lazy shaders and builds the DXR device. Compiled blobs are cached in
   `<exe>/shadercache`. Anything still compiled late prints `[gsr-shader] late ...` (switches in `env-flags.md`).
-* Direct3D 11 uses a single-projection color shader for terrain detail or cliff relief without mountain snow
-  or side projection. Both shaders use the existing anisotropy, mip selection, alpha test, and blend math. See
+* Direct3D 11 uses a single-projection color shader for every draw without mountain snow or side projection (since
+  2026-12-27 also for draws that are not terrain). Both shaders use the existing anisotropy, mip selection, alpha test, and blend math. See
   [the in-game comparison](../journal/2026-11-19/ootf-renderer-performance.md).
 * The [4K Order of the Flame level survey](../journal/2026-11-19/ootf-4k-level-survey.md) records repeatable
   camera views, the GPU limit in the Grotto, and the game thread's terrain-layer lookup cost in Volcanic.
