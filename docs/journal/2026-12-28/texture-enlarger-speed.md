@@ -29,4 +29,12 @@ included.
 ## Left
 
 * The map page still has one 80 ms step (a single 256x256 xBRZ x8 picture).
-* The settings page itself was not timed again after the change.
+* The settings page froze the picture for 336 ms in the final play test, against 916 ms before: better, not gone.
+
+## Play test of the final build
+
+12 levels on both chips, game in front, default settings, 24 s of running, jumping and swinging each. 21 of 24 runs averaged
+60.0 fps. The others: level 8 on the UHD 630 59.1 (20 lost refreshes; 59.6 and 10 in the test before the changes, and
+between 59.8 and 60.0 in six runs in between), level 3A on the GTX 59.8 (4 lost, as before), level 1D on the GTX 59.2 (the
+settings page above). The level 1D runs are play only for the first 20 s. Not covered: HD textures, fullscreen, modern
+water, long sessions, battery.
