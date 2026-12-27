@@ -1796,23 +1796,26 @@ void EeScheduler::processPendingEvents() {
             dispatchIrq(false, 9u + timer);
         }
     }
-    std::deque<EeEvent> pending;
-    {
-        std::lock_guard lock(m_eventMutex);
-        pending.swap(m_events);
-    }
-    for (const EeEvent& event : pending) {
-        processEvent(event);
-    }
-
-    {
-        std::lock_guard lock(m_eventMutex);
+    const auto settle = [this] { // with m_eventMutex held
         const uint64_t nextEventCycle = m_nextDeadlineCycle.load(std::memory_order_acquire);
         const bool cycleEventDue = nextEventCycle != 0u && m_eeCycle >= nextEventCycle;
         const bool pendingWork =
             !m_events.empty() || cycleEventDue || hostVblankDue() || m_stopRequested.load(std::memory_order_acquire);
         m_checkpointPending.store(pendingWork, std::memory_order_release);
+    };
+    // Most calls find no event: no list is made for them (an empty std::deque allocates here).
+    std::unique_lock lock(m_eventMutex);
+    if (!m_events.empty()) {
+        std::deque<EeEvent> pending;
+        pending.swap(m_events);
+        lock.unlock();
+        for (const EeEvent& event : pending) {
+            processEvent(event);
+        }
+        lock.lock();
     }
+    settle();
+    lock.unlock();
     applyPendingPreemption();
 }
 
