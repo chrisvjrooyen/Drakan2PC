@@ -25,6 +25,7 @@
 #include "gs_pipeline_state.h"
 #include "gs_texdecode.h"
 #include "gs_texup.h"
+#include "menu_pictures.h"
 #include "gs_palette_hd.h"
 #include "gs_shaders.h"
 #include "gs_alpha.h"
@@ -843,6 +844,13 @@ struct D3D11Backend::Impl {
     std::unordered_set<UpKey, UpKeyHash> upDropped;
     std::vector<std::pair<uint64_t, std::chrono::steady_clock::time_point>> sweepTimes;
     uint32_t upGen = 0;
+    // Menu pictures built ahead (menu_pictures.h): the list, how far it was handed to the workers, the keys to keep
+    std::shared_ptr<MenuPictures> menuPictures;
+    std::vector<MenuPicture> menuList;
+    size_t menuNext = 0;
+    bool menuAhead = false; // setupUpscale is called for the list, not for a draw
+    std::unordered_set<UpKey, UpKeyHash> menuKeys;
+    uint64_t menuPlanned = 0; // estimated bytes of the pictures handed out
     std::mutex doneMu;
     std::vector<UpDone> done;
     std::atomic<uint32_t> doneCount{0};
@@ -934,6 +942,8 @@ struct D3D11Backend::Impl {
                                     uint32_t count, bool updatable, const char* label);
     void pumpUp(std::chrono::microseconds budget = std::chrono::microseconds(0)); // 0: drain everything
     void adoptUp(TexEntry& e);
+    void keepMenuPicture(const UpKey& key);
+    void buildMenuPictures();
     uint32_t upChainMxl(uint32_t W, uint32_t H, uint32_t mxl, uint32_t N) const;
     uint32_t upDrawMxl(uint32_t mxl, const UpEntry& up) const;
     static void resampleBilinear(const std::vector<uint32_t>& img, uint32_t rw, uint32_t rh, uint32_t tw, uint32_t th,

@@ -84,6 +84,10 @@ void GSR_IMPL::initTexQuality() {
     aniso = aniso > 16 ? 16 : aniso;
     scanTexDir();
     ensurePool();
+    if (!cfg.menuPictureFile.empty()) {
+        menuPictures = std::make_shared<MenuPictures>();
+        menuList = menuPictures->open(cfg.menuPictureFile);
+    }
 }
 
 uint32_t GSR_IMPL::normUpFactor(uint32_t f) {
@@ -225,6 +229,12 @@ void GSR_IMPL::pumpUp(std::chrono::microseconds budget) {
         UpDone& d = local[i];
         if (d.gen != upGen)
             continue; // started before a live settings change flushed the caches
+        // A menu page builds a picture itself when the job made ahead for it has not finished: the first copy stays.
+        if (const auto have = upCache.find(d.key); have != upCache.end() && have->second->tex) {
+            if (upInflight.erase(d.key) && st.texUpPending)
+                st.texUpPending--;
+            continue;
+        }
         auto ue = std::make_shared<UpEntry>();
         ue->factor = d.factor;
         ue->mxl = d.levelCount ? d.levelCount - 1 : 0u;
@@ -258,10 +268,40 @@ void GSR_IMPL::pumpUp(std::chrono::microseconds budget) {
             }
         } else
             ue->factor = 1;
+        ue->menu = menuKeys.count(d.key) != 0;
         upCache[d.key] = ue;
-        upInflight.erase(d.key);
-        if (st.texUpPending)
+        if (upInflight.erase(d.key) && st.texUpPending)
             st.texUpPending--;
+    }
+}
+
+// The copy with this key belongs to a menu page: it stays in the cache (endFrame), so the page opens without a wait.
+void GSR_IMPL::keepMenuPicture(const UpKey& key) {
+    menuKeys.insert(key);
+    if (const auto it = upCache.find(key); it != upCache.end())
+        it->second->menu = true;
+}
+
+// Hands the remembered menu pictures to the worker threads, a few per frame, the newest first, up to the share of the
+// budget they may keep.
+void GSR_IMPL::buildMenuPictures() {
+    if (!pool || upSync)
+        return;
+    for (unsigned n = 0; n < 8 && menuNext < menuList.size(); ++n) {
+        const MenuPicture& p = menuList[menuList.size() - 1 - menuNext++];
+        const uint64_t factor = std::max(pickFactor(p.w, p.h, p.ui != 0), texReplace && !replIndex.empty() ? 4u : 1u);
+        menuPlanned += uint64_t(p.w) * p.h * factor * factor * 16 / 3;
+        if (menuPlanned > texBudget / kMenuShare) {
+            menuNext = menuList.size();
+            return;
+        }
+        GsDrawState s{};
+        s.tex0 = uint64_t(p.psm) << 20;
+        s.clamp = p.clamp;
+        TexEntry unused{};
+        menuAhead = true;
+        setupUpscale(unused, p.pixels, p.w, p.h, p.mxl, s, p.ui != 0, false, &p.hash);
+        menuAhead = false;
     }
 }
 
@@ -390,7 +430,13 @@ void GSR_IMPL::setupUpscale(TexEntry& e, const std::vector<uint32_t>& base, uint
     if (generated && ((generatedFactor != 2 && generatedFactor != 4 && generatedFactor != 8) ||
                       generated->width != W * generatedFactor || generated->height != H * generatedFactor))
         generated.reset();
+    if (menuAhead && (generated || !preview.path.empty()))
+        return; // made by the program itself, not remembered
     const auto policy = texup::contentPolicy(isTextureHashExcluded(hash), excluded.count(hash) != 0);
+    // An entry of the built-in list has no pixels: it needs a pack image that is used as it is.
+    if (base.empty() &&
+        !(texReplace && policy.externalFiles && replIndex.count(hash) && !texup::preservesGameAlpha(hash)))
+        return;
     // A volatile slot is one whose content keeps changing (noteSlotAnimation below): palette or pixel animation, whose
     // frames are drawn native. Keep volatile full-color effect uploads on that path: an HD pack's orb-mask perimeter
     // is not safe to expose as artwork.
@@ -426,7 +472,7 @@ void GSR_IMPL::setupUpscale(TexEntry& e, const std::vector<uint32_t>& base, uint
     if (volatileSlot && !generated && preview.path.empty() && rit == replIndex.end())
         return;
     e.fontAtlas = generated && generated->fontAtlas;
-    if (texDump && policy.externalFiles && !dumped.count(hash)) {
+    if (texDump && policy.externalFiles && !menuAhead && !dumped.count(hash)) {
         dumped.insert(hash);
         std::vector<uint32_t> copy = base;
         const std::string path = dumpDir + "/" + texup::hashName(hash) + ".png";
@@ -495,11 +541,22 @@ void GSR_IMPL::setupUpscale(TexEntry& e, const std::vector<uint32_t>& base, uint
         key.packed |= 1u << 20;
     e.upKey = key;
     e.upWanted = true;
+    // Jobs of the page on screen run right here, with the pool's help (see below).
+    const bool guiPage = !menuAhead && !engineWorldOpen && sceneCamera.guiScreen >= 0;
+    if (menuPictures && (menuAhead || guiPage) && !generated && preview.path.empty()) {
+        keepMenuPicture(key);
+        MenuPicture picture{hash,         W, H, mxl, (uint32_t)bitsOf(s.tex0, 20, 6), (uint32_t)(s.clamp & 15),
+                            ui ? 1u : 0u, {}};
+        if (guiPage && menuPictures->note(picture)) {
+            picture.pixels = base;
+            submitJob([list = menuPictures, picture = std::move(picture)] { list->append(picture); });
+        }
+    }
     adoptUp(e);
-    if (!e.upWanted || upInflight.count(key))
+    if (!e.upWanted || (upInflight.count(key) && !guiPage))
         return;
-    upInflight.insert(key);
-    st.texUpPending++;
+    if (upInflight.insert(key).second)
+        st.texUpPending++;
     if (upDropped.erase(key))
         st.texUpRebuilt++;
     const std::string rpath = !preview.path.empty() ? preview.path : (replace ? rit->second : std::string());
@@ -507,8 +564,6 @@ void GSR_IMPL::setupUpscale(TexEntry& e, const std::vector<uint32_t>& base, uint
         std::fprintf(stderr, "[texup] menu artwork: %s\n", rpath.c_str());
     std::vector<uint32_t> copy = base;
     const uint32_t gen = upGen;
-    // Jobs of the page on screen run right here, with the pool's help (see below).
-    const bool guiPage = !engineWorldOpen && sceneCamera.guiScreen >= 0;
     const bool runHere = generated || guiPage;
     texup::RowSharer share;
     if (runHere && pool)
@@ -626,7 +681,7 @@ void GSR_IMPL::setupUpscale(TexEntry& e, const std::vector<uint32_t>& base, uint
     if (runHere)
         job();
     else
-        submitJob(std::move(job), ui);
+        submitJob(std::move(job), ui && !menuAhead);
     if (upSync || runHere) {
         pumpUp();
         adoptUp(e);
@@ -1375,6 +1430,9 @@ void GSR_IMPL::flushTexCaches() {
     upBytes = 0;
     upInflight.clear();
     st.texUpPending = 0;
+    menuKeys.clear();
+    menuNext = 0; // the menu pictures are built again with the new settings
+    menuPlanned = 0;
     ++upGen; // results of jobs still running on the pool are dropped when they arrive
 }
 

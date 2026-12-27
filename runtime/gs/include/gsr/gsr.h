@@ -130,6 +130,9 @@ struct Config {
                                 // Env GSR_TEXREPLACE=0 disables
     std::string textureDir =
         "textures"; // texture pack / dump folder (relative to the working directory). Env GSR_TEXDIR
+    // The pictures of the menu pages are remembered in this file and built in the background after the next start, so a
+    // page opens sharp without a stall (menu_pictures.h). Empty = off.
+    std::string menuPictureFile;
     uint32_t textureBudgetMB =
         0; // texture cache budget (0 = auto: 40 % of the dedicated VRAM, 1.5 - 8 GB; a number is in MB) (all decoded +
            // upscaled textures); least recently used entries are evicted above it. Env GSR_TEXBUDGET

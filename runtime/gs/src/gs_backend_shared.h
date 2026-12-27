@@ -139,6 +139,8 @@ struct TexKeyHash {
 };
 static_assert(sizeof(TexKey) % 8 == 0, "TexKey must have no padding");
 
+constexpr uint64_t kMenuShare = 8; // menu pictures may keep 1 / kMenuShare of the texture budget
+
 // upscaled / replaced texture, shared by every TexEntry with the same content (hash of the decoded level 0 + dims)
 struct UpKey {
     uint64_t hash;
@@ -164,6 +166,7 @@ struct UpEntryOf {
     // Material map of the texture (material_detail.h, packTexels), none when it has none.
     GpuTexture material;
     uint8_t materialClass = 0;
+    bool menu = false; // a menu page's picture: kept (keepMenuPicture)
 };
 template <class GpuTexture>
 struct UpDoneOf {

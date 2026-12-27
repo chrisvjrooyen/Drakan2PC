@@ -343,6 +343,7 @@ void GSR_IMPL::endFrame() {
                      (unsigned long long)cpuCuts.clutCollide);
     backend_hook::frameAdvanced(*this);
     clusterHud();
+    buildMenuPictures();
     pumpUp(std::chrono::milliseconds(2));
     st.texCacheBytes = texBytes + upBytes;
     texPeakBytes = std::max(texPeakBytes, st.texCacheBytes);
@@ -386,8 +387,14 @@ void GSR_IMPL::endFrame() {
                        ? std::max<uint64_t>(kTextureIdleFrames, frame - sweepTimes.front().first)
                        : UINT64_MAX;
     }
+    // Copies of menu pictures are kept while they take no more than their share of the budget.
+    uint64_t menuBytes = 0;
+    for (const auto& kv : upCache)
+        if (kv.second->menu)
+            menuBytes += kv.second->bytes;
+    const bool keepMenus = menuBytes <= texBudget / kMenuShare;
     for (auto it = upCache.begin(); it != upCache.end();) {
-        if (frame - it->second->lastFrame > upMaxAge) {
+        if (frame - it->second->lastFrame > upMaxAge && !(keepMenus && it->second->menu)) {
             upBytes -= std::min(upBytes, it->second->bytes);
             st.texUpAgeEvicted++;
             upDropped.insert(it->first);
@@ -408,7 +415,10 @@ void GSR_IMPL::endFrame() {
         for (auto& kv : texCache)
             ages.push_back(kv.second.lastFrame);
         for (auto& kv : upCache)
-            ages.push_back(kv.second->lastFrame);
+            if (!(keepMenus && kv.second->menu))
+                ages.push_back(kv.second->lastFrame);
+        if (ages.empty())
+            break;
         std::sort(ages.begin(), ages.end());
         const uint64_t cut = ages[ages.size() / 4];
         for (auto it = texCache.begin(); it != texCache.end();)
@@ -418,7 +428,7 @@ void GSR_IMPL::endFrame() {
             } else
                 ++it;
         for (auto it = upCache.begin(); it != upCache.end();)
-            if (it->second->lastFrame <= cut) {
+            if (it->second->lastFrame <= cut && !(keepMenus && it->second->menu)) {
                 upBytes -= std::min(upBytes, it->second->bytes);
                 st.texUpBudgetEvicted++;
                 upDropped.insert(it->first);

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <functional>
 #include <cstdio>
+#include <thread>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -1297,6 +1298,70 @@ static void guiPagePackFirstFrameTest(Config cfg, const std::string& outDir) {
     expectTrue(gs->captureFramebuffer(0, 1, 0, 64, 64, image), "capture GUI page");
     expectPixel(image, 40 * cfg.scale, 40 * cfg.scale, 0, 255, 0, 1,
                 "GUI page pack image on its first draw despite queued world upscales");
+}
+
+// A menu page's picture is remembered and built on the workers after the next start: opening the page then shows the
+// same sharp picture without building anything, also long after the picture was made.
+static void menuPictureTest(Config cfg, const std::string& outDir) {
+    std::printf("menu pictures built ahead\n");
+    cfg.textureUpscale = 4;
+    cfg.textureUpscaleSync = false;
+    cfg.textureReplace = false;
+    cfg.menuPictureFile = outDir + "/menu-pictures-test.bin";
+    std::remove(cfg.menuPictureFile.c_str());
+    std::vector<uint8_t> raw(64 * 64 * 4);
+    for (uint32_t y = 0; y < 64; ++y)
+        for (uint32_t x = 0; x < 64; ++x) {
+            uint8_t* p = &raw[(y * 64 + x) * 4];
+            p[0] = (uint8_t)(x * 4);
+            p[1] = (uint8_t)(y * 4);
+            p[2] = (uint8_t)((x / 4 + y / 4) % 2 * 200);
+            p[3] = 0x80;
+        }
+    Image shown[3];
+    uint64_t before[3]{}, after[3]{};
+    for (int start = 0; start < 3; ++start) {
+        if (start == 2) { // a cut off file must not hurt: the picture is made in the draw and remembered again
+            std::error_code ec;
+            std::filesystem::resize_file(cfg.menuPictureFile, 1000, ec);
+            expectTrue(!ec, "cut the remembered pictures off");
+        }
+        auto gs = Renderer::create(cfg);
+        if (!gs) {
+            ++g_fail;
+            return;
+        }
+        for (int i = 0; i < 400; ++i) { // the title screen; more frames than an unused picture is kept
+            gs->vsync(true);
+            if (i < 100)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        before[start] = gs->stats().texUpscaled;
+        SceneGuideCamera camera{};
+        camera.guiScreen = 21;
+        gs->noteSceneCamera(camera);
+        Gif g;
+        g.ad({{FRAME_1, 1ull << 16},
+              {ZBUF_1, 140ull | (1ull << 32)},
+              {XYOFFSET_1, kOfs},
+              {SCISSOR_1, 63ull << 16 | 63ull << 48},
+              {PRMODECONT, 1},
+              {COLCLAMP, 1},
+              {TEST_1, mkTest(0, 1, 0, 0, 0, 0, 0, 1)}});
+        uploadImage(g, 0x2000, 1, 0, 0, 0, 64, 64, raw);
+        g.ad({{TEXFLUSH, 0}, {TEX1_1, 0}, {CLAMP_1, 5}, {TEX0_1, mkTex0(0x2000, 1, 0, 6, 6, 1, 1, 0, 0, 0, 0, 0)}});
+        sprite(g, 0, 0, 64, 64, 128, 128, 128, 128, 0, (int)mkPrim(6, 0, 1, 0, 0, 1), 0, 0, 64, 64);
+        gs->submitGifPacket(GifPath::Path3, g.d.data(), (uint32_t)g.d.size());
+        expectTrue(gs->captureFramebuffer(0, 1, 0, 64, 64, shown[start]), "capture the menu page");
+        gs->vsync(true);
+        after[start] = gs->stats().texUpscaled;                     // published at the end of the frame
+        std::this_thread::sleep_for(std::chrono::milliseconds(50)); // the picture is written by a worker
+    }
+    expectTrue(before[0] == 0 && after[0] == 1, "first start: the picture is made when the page opens");
+    expectTrue(before[1] == 1 && after[1] == 1, "second start: the picture is ready before the page opens");
+    expectTrue(before[2] == 0 && after[2] == 1, "damaged file: the picture is made when the page opens");
+    expectTrue(shown[0].rgba == shown[1].rgba && shown[0].rgba == shown[2].rgba, "the page looks the same each time");
+    std::remove(cfg.menuPictureFile.c_str());
 }
 
 static void aliasedPackTest(Config cfg, const std::string& outDir) {
@@ -3532,6 +3597,7 @@ int main(int argc, char** argv) {
         if (!std::strcmp(argv[i], "--inventory-textures-only")) {
             streamedReplacementTest(cfg, outDir);
             guiPagePackFirstFrameTest(cfg, outDir);
+            menuPictureTest(cfg, outDir);
             aliasedPackTest(cfg, outDir);
             inventoryFontShadowTest(cfg);
             runtimeAtlasTest(cfg);
@@ -3753,6 +3819,7 @@ int main(int argc, char** argv) {
     runtimeAtlasTest(cfg);
     streamedReplacementTest(cfg, outDir);
     guiPagePackFirstFrameTest(cfg, outDir);
+    menuPictureTest(cfg, outDir);
     aliasedPackTest(cfg, outDir);
     savePreviewTest(cfg, outDir);
     inventoryFontShadowTest(cfg);

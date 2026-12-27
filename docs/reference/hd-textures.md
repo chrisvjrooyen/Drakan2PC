@@ -136,7 +136,7 @@ Options: `--iso`, `--work` (default build\hdpack), `--out`, `--exe`, `--scale` (
   A 4x pack texture decodes in ~26 ms on a worker (256 -> 1024 px), 55 pack textures + 25 live-upscaled ones were requested in the first 40 s of Level 0.
 * **GUI pages first** (2026-10-24): every image of the GUI page on screen (`sceneCamera.guiScreen >= 0` and no world phase open: inventory,
   menus, help boxes, not the world behind them), pack image or live upscale, is built on the render thread before the draw, so the page is HD
-  from its first frame; later opens hit the cache. The first open works on all pool threads at once (2026-12-28, `Pool::shareRows`), so it stalls far less than before ([journal](../journal/2026-12-28/texture-enlarger-speed.md)). 1:1 UI sprites outside a page
+  from its first frame; later opens hit the cache. The first open works on all pool threads at once (2026-12-28, `Pool::shareRows`), so it stalls far less than before ([journal](../journal/2026-12-28/texture-enlarger-speed.md)). Since 2026-12-28 the pictures are remembered in `menu-pictures.bin` beside the exe and built by the workers after the next start; they stay in the cache up to an eighth of the texture budget ([journal](../journal/2026-12-28/menu-pictures-ahead.md)). 1:1 UI sprites outside a page
   use the pool's urgent lane, which starts before queued background jobs. Before, the first inventory open
   queued its pack images behind every world upscale and showed native art for a while (`guiPagePackFirstFrameTest` in `gsr_test_synthetic`).
   Runtime atlases and overlays (`registerRuntimeTexture` / `registerRuntimeOverlay`) were already built inline.

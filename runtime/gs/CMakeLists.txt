@@ -18,7 +18,7 @@ target_include_directories(drakan_gs_headers INTERFACE "${CMAKE_CURRENT_SOURCE_D
 # Texture hashes, PNG/DDS pack decoding and upscaling are shared across renderers.
 # Keep them available even when the Direct3D renderer cannot be built.
 find_package(Threads REQUIRED)
-add_library(drakan_texture STATIC src/gs_texup.cpp src/gs_texup.h src/texture_pack.cpp include/gsr/texture_pack.h)
+add_library(drakan_texture STATIC src/gs_texup.cpp src/gs_texup.h src/menu_pictures.cpp src/menu_pictures.h src/menu_picture_list.h src/texture_pack.cpp include/gsr/texture_pack.h)
 add_library(drakan::texture ALIAS drakan_texture)
 target_link_libraries(drakan_texture PUBLIC drakan::gs_headers PRIVATE drakan::options Threads::Threads)
 

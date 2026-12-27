@@ -964,6 +964,12 @@ std::unique_ptr<GsrBridge> GsrBridge::create(void* parentHwnd, GSRegisters* priv
         if (td.size() < 2 || (td[1] != ':' && td[0] != '\\' && td[0] != '/'))
             td = drakan_cfg::exeDir() + td;
         cfg.textureDir = td;
+        // DRAKAN_MENU_PICTURES=<file> names another file, =0 turns it off
+        const char* menuFile = std::getenv("DRAKAN_MENU_PICTURES");
+        if (!menuFile)
+            cfg.menuPictureFile = drakan_cfg::exeDir() + "menu-pictures.bin";
+        else if (std::strcmp(menuFile, "0"))
+            cfg.menuPictureFile = menuFile;
         cfg.textureBudgetMB =
             (uint32_t)std::max(0, drakan_cfg::getInt("video", "texture_budget_mb", nullptr, 0)); // 0 = auto
         cfg.hdTextureKeepSeconds = (uint32_t)std::max(0, drakan_cfg::getInt("video", "hd_texture_keep_s", nullptr, 60));

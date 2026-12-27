@@ -170,6 +170,7 @@ Fresh settings now default reflections off because they can run on opaque scenes
 | `GSR_TEXBUDGET` | atoi MiB | config | Cache budget (<= 0 auto). |
 | `GSR_TEXKEEP` | atoi seconds | config | `[video] hd_texture_keep_s`: an HD / upscaled copy not drawn for this long leaves the cache (4-600; 0 = the old 240 frames). |
 | `GSR_HDMIPS` | atoi != 0 | config | `[video] hd_texture_mips`: mip-mapped draws of an N times larger copy choose their level on its own texels (0 = the old level). |
+| `DRAKAN_MENU_PICTURES` | file name, `0` = off | `menu-pictures.bin` beside the exe | The pictures the menus used, built in the background at the next start so pages open sharp without a stall (`runtime/gs/src/menu_pictures.h`). |
 | `GSR_TEXUP_LOG`, `GSR_TEXLOG`, `GSR_LODSTAT` | presence | off | Logging / LOD statistics. |
 | `GSR_MATERIAL_DETAIL` | `off`/`hard`/`all` (or 0/1/2) | config | Material detail: relief shading from `<texture dir>/materials` (Direct3D 11; `docs/reference/hd-textures.md` 12). `off` = the picture without it. |
 | `GSR_MATERIAL_STRENGTH`, `GSR_MATERIAL_SPECULAR`, `GSR_MATERIAL_OCCLUSION` | atof | config / config / 0.5 | Relief strength (0..2), highlight strength (0..1), share of the cavity occlusion applied (0..1). |
