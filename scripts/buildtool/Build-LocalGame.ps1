@@ -760,7 +760,7 @@ Invoke-Checked $Python @('-I',(Join-Path $RepoRoot 'analysis/scripts/character_m
     }
 if (-not $NoDist) {
     # Saves, user settings and hand-staged assets survive the clean; everything else is a build product or stale.
-    $keep = 'mc0','mc1','mc0_*','mc1_*','saves','save-backups','save-migrations','mods','textures','previews','movies','subtitles','nr','ngx_data','*.ini','Play*.cmd','Play*.sh','PLAY.txt'
+    $keep = 'mc0','mc1','mc0_*','mc1_*','saves','save-backups','save-migrations','mods','textures','previews','movies','subtitles','nr','ngx_data','shadercache','*.ini','Play*.cmd','Play*.sh','PLAY.txt'
     $textureSource = Find-BuildTextureDirectory $RepoRoot $DistDirectory $TextureDirectory $gameRegion
     if ($textureSource) {
         $relative = [IO.Path]::GetRelativePath($DistDirectory, $textureSource)
