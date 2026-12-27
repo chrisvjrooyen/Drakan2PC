@@ -277,6 +277,20 @@ inline void afterOverlay(D3D11Backend::Impl& s, ID3D11RenderTargetView* window) 
         }
     }
 }
+// GSR_PRESENT_STATS=1: one `[screen] <presents made> <last present on screen> <its refresh>` line per present. How long
+// the game waits for a free image does not show whether a picture stayed on screen for two refreshes; this does.
+inline void tracePresentStats(IDXGISwapChain1* swap) {
+    static const bool on = std::getenv("GSR_PRESENT_STATS") != nullptr;
+    if (!on)
+        return;
+    UINT made = 0;
+    DXGI_FRAME_STATISTICS stats{};
+    swap->GetLastPresentCount(&made);
+    if (const HRESULT hr = swap->GetFrameStatistics(&stats); FAILED(hr))
+        std::fprintf(stderr, "[screen] %u failed 0x%08lx\n", made, static_cast<unsigned long>(hr));
+    else
+        std::fprintf(stderr, "[screen] %u %u %u\n", made, stats.PresentCount, stats.PresentRefreshCount);
+}
 inline int presentWindowImage(D3D11Backend::Impl& s, ID3D11RenderTargetView*) {
     s.ctx->OMSetRenderTargets(0, nullptr, nullptr);
     s.gpuPasses.frameBoundary();
@@ -295,6 +309,8 @@ inline int presentWindowImage(D3D11Backend::Impl& s, ID3D11RenderTargetView*) {
     s.deviceOk(hr, "Present"); // DXGI_ERROR_DEVICE_REMOVED / _RESET end the session (d3d11_device_loss.cpp)
     s.presentSlotHeld = false;
     const bool shown = SUCCEEDED(hr) && hr != DXGI_STATUS_OCCLUDED;
+    if (shown)
+        tracePresentStats(s.swap.Get());
     s.neuralPresentation.present(s.latchedNeuralWorld, s.latchedGameWorld, s.latchedWorldEpoch, shown);
     return shown ? 1 : 0;
 }

@@ -44,3 +44,26 @@ on 2026-11-14 (103de920) did the same by hand; it was judged by frame time alone
 The guest clock (16.667 ms) and this display (60.055 Hz) drift apart by 0.9 ms a second and cross about every 19 s, which
 looked like the cause. A lock that moved the vertical blank by at most 1 % a tick held the phase at 6.6 ms, and the bursts
 stayed (102 missed frames in 45 s against 77 without it). Removed.
+
+## Checked again with the game in front (later the same day)
+
+All runs above had the game window behind the others (the default of `play_run.py`), where Windows treats it differently.
+They were no proof for real play. `scene_ab_bench.py --foreground` and the new `GSR_PRESENT_STATS=1` (what DXGI reports as
+shown, and in which refresh) repeat the comparison, 24 s per run, normal settings, two runs each:
+
+| View | Pictures that may wait | fps | Repeated minus never shown | Pictures ahead of the screen (mean) |
+|---|---|---|---|---|
+| Level 4A start, GTX 1050 Ti | 1 | 59.0, 59.0 | 25, 23 | 3.2, 3.3 |
+| Level 4A start, GTX 1050 Ti | 2 | 60.0, 60.0 | 0, 0 | 4.2, 4.2 |
+| Tundra C, GTX 1050 Ti | 1 | 53.1, 55.0 | 158, 119 | 3.0, 3.1 |
+| Tundra C, GTX 1050 Ti | 2 | 60.0, 60.0 | 0, 0 | 4.2, 4.2 |
+| Level 8 start, UHD 630 | 1 | 59.6, 51.8 | 11, 204 | 3.2, 3.3 |
+| Level 8 start, UHD 630 | 2 | 60.0, 60.0 | 0, 0 | 4.2, 4.3 |
+
+* The late display is real in front too, and the second picture removes the lost refreshes.
+* It costs about one more picture between the game and the screen, 17 ms at 60 Hz. The figure counts from the statistics
+  DXGI has at the time of the present, so only the difference means something. Input delay itself was not measured.
+* With two pictures 7 to 12 times per run one picture stays for two refreshes and the next one is left out. Whether that
+  is seen, or only how the statistics are updated, is not known.
+* A covered window gets no new statistics at all: `[screen]` lines that never change are no evidence.
+* The automatic mode was not among these runs; it uses one picture until it has seen three late ones in two seconds.
