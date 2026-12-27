@@ -181,6 +181,17 @@ file(GENERATE OUTPUT "${config_startup_ini}" CONTENT "[general]\ndeep_logging = 
 add_test(NAME config_startup COMMAND config_startup_test)
 set_tests_properties(config_startup PROPERTIES ENVIRONMENT "DRAKAN_INI=${config_startup_ini}")
 
+add_executable(config_revision_test config_revision_test.cpp
+  "${PS2X_RUNTIME_SOURCE}/ps2xRuntime/src/lib/drakan_config.cpp" "${DRAKAN_CONFIG_HOST}")
+target_include_directories(config_revision_test PRIVATE
+  "${PS2X_RUNTIME_SOURCE}/ps2xRuntime/src/lib" "${DRAKAN_ROOT}/runtime/input/include")
+drakan_enable_asserts(config_revision_test)
+foreach(case old chosen gpu fresh)
+  add_test(NAME config_revision_${case} COMMAND config_revision_test ${case})
+  set_tests_properties(config_revision_${case} PROPERTIES
+    ENVIRONMENT "DRAKAN_INI=${CMAKE_CURRENT_BINARY_DIR}/config revision ${case}.ini")
+endforeach()
+
 # Exercise the production VU SIMD headers on both native compilers without game
 # data or the full runtime. Covers PS2 conversion/normalization across rounding modes.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$")

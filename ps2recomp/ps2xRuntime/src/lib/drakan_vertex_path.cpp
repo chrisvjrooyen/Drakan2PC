@@ -57,7 +57,7 @@ void applyLocked() {
 void attach(gsr::Renderer* renderer) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_renderer = renderer;
-    const std::string text = drakan_cfg::getString("video", "vertex_processing", "DRAKAN_VERTEX_PROCESSING", "cpu");
+    const std::string text = drakan_cfg::getString("video", "vertex_processing", "DRAKAN_VERTEX_PROCESSING", "auto");
     if (!vpath::parseChoice(text.c_str(), g_choice)) {
         std::fprintf(stderr, "[vertex-path] unknown vertex_processing \"%s\", using cpu\n", text.c_str());
         g_choice = vpath::Choice::Cpu;

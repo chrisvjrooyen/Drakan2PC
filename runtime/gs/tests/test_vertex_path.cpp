@@ -29,6 +29,8 @@ int main() {
     expect(resolve(Choice::Gpu, unproven) == Eval::Gpu, "gpu on an unproven combination");
     expect(resolve(Choice::Auto, unproven) == Eval::Microprogram, "auto on an unproven combination");
     expect(resolve(Choice::Auto, proven) == Eval::Gpu, "auto on a proven combination");
+    expect(provenDirect3D11Vendor(0x10de) && !provenDirect3D11Vendor(0) && !provenDirect3D11Vendor(0x1414),
+           "auto only for the makers that passed the full proof");
 
     Choice choice = Choice::Gpu;
     expect(parseChoice("cpu", choice) && choice == Choice::Cpu, "parse cpu");

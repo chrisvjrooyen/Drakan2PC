@@ -91,6 +91,13 @@ struct Capability {
     bool cpuVertexReaders = false;
 };
 
+// The makers (PCI vendor ids) whose cards drew every frame of tests/test_vertex_records.cpp exactly as the packets of
+// the microprogram do on Direct3D 11 (docs/journal/2026-12-27/gpu-vertex-default.md): what `auto` may use. The
+// arithmetic is integer and the rasteriser gets the same vertices, so a maker is added after one full run on its card.
+inline constexpr bool provenDirect3D11Vendor(uint32_t vendorId) {
+    return vendorId == 0x10deu; // NVIDIA
+}
+
 // The setting to an evaluation mode. `gpu` asks for the GPU path wherever the backend has one (anything it cannot
 // draw exactly is evaluated on the CPU per record); `auto` only where the combination is proven.
 inline Eval resolve(Choice choice, const Capability& cap) {

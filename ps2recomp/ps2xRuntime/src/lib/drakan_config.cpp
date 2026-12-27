@@ -34,6 +34,8 @@ constexpr Entry kEntries[] = {
     {"general", "skip_intro_videos", "0",
      "skip the startup logo movie (Esc skips the logo or a New Game intro during playback). Takes effect after a "
      "restart"},
+    {"general", "settings_revision", "1",
+     "written by the game: which one-time changes of old defaults this file has had; leave it as it is"},
     {"general", "iso", "",
      "path of the game disc image (.iso). Empty = look for 'Drakan*.iso' next to the exe, then in the parent folders "
      "(env DRAKAN_ISO)"},
@@ -216,7 +218,7 @@ constexpr Entry kEntries[] = {
      "| classic (whole trees lean, the first version) (env DRAKAN_FOLIAGE_WIND)"},
     {"video", "foliage_wind_strength", "1.0",
      "how far foliage leans and how hard the gusts blow, 0.25 .. 2 (env DRAKAN_FOLIAGE_STRENGTH)"},
-    {"video", "vertex_processing", "cpu",
+    {"video", "vertex_processing", "auto",
      "where the 3D shapes of the game are worked out: cpu = on the processor, as the game always did | gpu = on the "
      "graphics card (takes work off the processor) | auto = the graphics card where it is proven to give the same "
      "picture, the processor elsewhere. Both give the same picture and the setting applies while the game runs (env "
@@ -446,6 +448,36 @@ bool complete(std::string& text, const std::string& nl) {
     return changed;
 }
 
+// One-time changes of defaults that older builds wrote into the file. A file without settings_revision is from before
+// revision 1; complete() adds the entry afterwards, so a value the player sets later is never touched again.
+// Revision 1: vertex_processing cpu (the former default) becomes auto.
+bool revise(std::string& text) {
+    std::map<std::string, std::string> have;
+    parseInto(text, have);
+    const auto value = have.find("video.vertex_processing");
+    if (have.count("general.settings_revision") || value == have.end() || lower(value->second) != "cpu")
+        return false;
+    bool changed = false;
+    for (size_t pos = sectionBodyStart(text, "video"); pos < text.size();) {
+        const size_t e = std::min(text.find('\n', pos), text.size());
+        const std::string line = text.substr(pos, e - pos);
+        if (trim(line).rfind('[', 0) == 0)
+            break;
+        const size_t eq = line.find('=');
+        if (eq != std::string::npos && lower(trim(line.substr(0, eq))) == "vertex_processing") {
+            const size_t at = lower(line).find("cpu", eq);
+            if (at != std::string::npos) {
+                text.replace(pos + at, 3, "auto");
+                changed = true;
+                pos = e + 2; // the line grew by one
+                continue;
+            }
+        }
+        pos = e + 1;
+    }
+    return changed;
+}
+
 const Entry* findEntry(const char* section, const char* key) {
     for (const Entry& e : kEntries)
         if (!std::strcmp(e.section, section) && !std::strcmp(e.key, key))
@@ -464,7 +496,8 @@ const std::map<std::string, std::string>& loadedValues() {
         bool ok = false;
         std::string text = readFile(path, ok);
         const std::string nl = (!ok || text.find("\r\n") != std::string::npos) ? "\r\n" : "\n";
-        if (complete(text, nl)) {
+        const bool revised = revise(text);
+        if (complete(text, nl) || revised) {
             if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
                 std::fwrite(text.data(), 1, text.size(), f);
                 std::fclose(f);

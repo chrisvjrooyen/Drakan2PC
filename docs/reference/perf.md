@@ -1049,3 +1049,10 @@ ray composition pass (6 to 6.6 ms of a 12 ms frame where water is in view) is th
 - What is left, by size, and how it was measured on a PC that other programs kept busy:
   [cpu-thread-costs.md](../journal/2026-12-22/cpu-thread-costs.md). Compare old and new only inside one run;
   `scene_ab_bench.py` records the cores that other programs used and marks uneven pairs.
+
+## GPU vertex path on by default on NVIDIA (2026-12-27)
+
+`vertex_processing = auto` is the default and uses the exact strip shader on NVIDIA cards with Direct3D 11. On a GTX
+1050 Ti with an i7-8750H the heaviest tundra view went from 76.7 to 89.8 fps and the VU1 worker from 10.9 to 8.3 ms per
+frame, with 0 of 13.2 billion test pixels different. Intel and AMD stay on the processor:
+[journal](../journal/2026-12-27/gpu-vertex-default.md).

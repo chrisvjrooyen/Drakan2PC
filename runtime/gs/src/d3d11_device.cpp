@@ -192,6 +192,7 @@ bool D3D11Backend::Impl::init() {
             char buf[256];
             WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, buf, sizeof(buf), nullptr, nullptr);
             adapter = buf;
+            adapterVendor = d.VendorId;
             LARGE_INTEGER driver{};
             char detail[400];
             if (SUCCEEDED(ad->CheckInterfaceSupport(__uuidof(IDXGIDevice), &driver)))

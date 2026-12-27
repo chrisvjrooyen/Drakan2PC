@@ -1109,8 +1109,8 @@ bool D3D11Backend::vertexPrograms(vpath::Fallback* why, bool batchPath) const {
 
 vpath::Capability D3D11Backend::vertexPathCapability() const {
     // The integer library needs nothing optional, so every Direct3D 11 adapter has the arithmetic unless the
-    // diagnosis switch asks for doubles on an adapter without them, or for none. `proven` is set by the project
-    // per combination after the full proof, not here.
+    // diagnosis switch asks for doubles on an adapter without them, or for none. `proven` follows the list of
+    // makers whose cards passed the full proof.
     D3D11_FEATURE_DATA_DOUBLES doubles{};
     const bool doubleSupport =
         m_impl->dev && SUCCEEDED(m_impl->dev->CheckFeatureSupport(D3D11_FEATURE_DOUBLES, &doubles, sizeof(doubles))) &&
@@ -1123,7 +1123,7 @@ vpath::Capability D3D11Backend::vertexPathCapability() const {
                                           vp::parseArithmeticRequest(std::getenv("GSR_VERTEX_ARITHMETIC"))) !=
                          vp::Arithmetic::None &&
                      !(g && g->lost.load());
-    c.proven = false;
+    c.proven = c.adapterExact && vpath::provenDirect3D11Vendor(m_impl->adapterVendor);
     // The kinds with a shader, or whose compile has not started (their first record starts it). A kind that is
     // compiling or failed is not offered: its runs stay in the microprogram, which is faster than evaluating its
     // records on the CPU (drakan_vertex_path follows the change).

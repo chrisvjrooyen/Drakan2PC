@@ -108,8 +108,8 @@ struct VideoSettings {
     float drawDistance = 1.0f;
     // draw_distance_taper: the factor stops at 70,000 units and large props keep their own distance
     bool drawDistanceTaper = true;
-    // vertex_processing: cpu (the original path) | gpu | auto; both give the same picture
-    std::string vertexProcessing = "cpu";
+    // vertex_processing: cpu (the original path) | gpu | auto (default); all give the same picture
+    std::string vertexProcessing = "auto";
     // terrain_distance: the ground keeps its textures this many times further out, 1 (original) .. 4
     float terrainDistance = 1.0f;
     // view_distance: the world is drawn and its distance fog ends this many times further out, 1 (original) .. 3

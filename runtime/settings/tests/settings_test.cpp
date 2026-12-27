@@ -1153,17 +1153,17 @@ int main(int argc, char** argv) {
               next.loaded().video.terrainDetailStrength == 0.5f);
     }
     {
-        // Vertex processing: cpu by default, the three values round-trip, anything else keeps the value, and the
+        // Vertex processing: auto by default, the three values round-trip, anything else keeps the value, and the
         // change is applied live (no restart).
         SettingsStore st;
         st.loadFromText("", "");
-        CHECK(st.loaded().video.vertexProcessing == "cpu");
+        CHECK(st.loaded().video.vertexProcessing == "auto");
         st.loadFromText("[video]\nvertex_processing = GPU\n", "");
         CHECK(st.loaded().video.vertexProcessing == "gpu");
         st.loadFromText("[video]\nvertex_processing = auto\n", "");
         CHECK(st.loaded().video.vertexProcessing == "auto");
         st.loadFromText("[video]\nvertex_processing = fastest\n", "");
-        CHECK(st.loaded().video.vertexProcessing == "cpu");
+        CHECK(st.loaded().video.vertexProcessing == "auto");
         auto n = st.loaded();
         n.video.vertexProcessing = "gpu";
         auto keys = changedKeys(st.loaded(), n);
