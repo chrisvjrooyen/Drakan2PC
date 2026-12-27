@@ -67,3 +67,9 @@ shown, and in which refresh) repeat the comparison, 24 s per run, normal setting
   is seen, or only how the statistics are updated, is not known.
 * A covered window gets no new statistics at all: `[screen]` lines that never change are no evidence.
 * The automatic mode was not among these runs; it uses one picture until it has seen three late ones in two seconds.
+
+## 2026-12-28: switch sooner
+
+In a foreground run of level 8 on the UHD 630 the automatic mode lost 10 refreshes: late pictures came further apart than
+the rule allowed (three in two seconds). The rule is now two in ten seconds. Replayed over 29 logged runs, it switches
+1.7 s sooner in that run and in no run that did not switch before.

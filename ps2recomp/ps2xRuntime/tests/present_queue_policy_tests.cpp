@@ -21,14 +21,20 @@ struct Run {
 } // namespace
 
 int main() {
-    Run burst; // ready after 3 ms, taken a refresh late: the third one switches, once
-    assert(!burst.frame(3, 33) && !burst.frame(3, 16) && !burst.frame(3, 33) && !burst.queue.deep());
+    Run burst; // ready after 3 ms, taken a refresh late: the second one switches, once
+    assert(!burst.frame(3, 33) && !burst.frame(3, 16) && !burst.queue.deep());
     assert(burst.frame(3, 33) && burst.queue.deep() && !burst.frame(3, 33));
+
+    Run spread; // two late pictures five seconds apart belong together
+    assert(!spread.frame(3, 33));
+    for (int k = 0; k < 300; ++k)
+        assert(!spread.frame(3, 16));
+    assert(spread.frame(3, 33));
 
     Run rare; // single late pictures far apart are left alone
     for (int i = 0; i < 20; ++i) {
         assert(!rare.frame(3, 33));
-        for (int k = 0; k < 130; ++k)
+        for (int k = 0; k < 700; ++k)
             assert(!rare.frame(3, 16));
     }
     Run slow, paused, unknown, smooth;
@@ -39,6 +45,6 @@ int main() {
         assert(!smooth.frame(3, 16));
     }
     Run fast; // 144 Hz: a refresh is 6.9 ms
-    assert(!fast.frame(1, 14, microseconds(6944)) && !fast.frame(1, 14, microseconds(6944)));
+    assert(!fast.frame(1, 14, microseconds(6944)));
     assert(fast.frame(1, 14, microseconds(6944)));
 }

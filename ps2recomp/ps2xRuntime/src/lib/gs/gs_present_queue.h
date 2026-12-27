@@ -34,8 +34,8 @@ public:
     bool deep() const { return m_deep; }
 
 private:
-    static constexpr int kLate = 3;
-    static constexpr std::chrono::seconds kWindow{2};
+    static constexpr int kLate = 2;
+    static constexpr std::chrono::seconds kWindow{10};
     Clock::time_point m_first{};
     int m_late = 0;
     bool m_deep = false;
