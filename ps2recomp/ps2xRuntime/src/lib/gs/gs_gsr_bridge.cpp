@@ -23,6 +23,7 @@
 #include "gs_frame_activity.h"
 #include "gs_precise_sleep.h"
 #include "gs_frame_limit.h"
+#include "gs_present_queue.h"
 #define GSR_BATCH_DEFINE 1
 #include "gs_gsr_batch.h"
 
@@ -198,6 +199,9 @@ struct GsrBridge::Impl {
     double refreshSeconds = 0.0; // monitorRefreshSeconds(parent), re-read every second (window moves, mode changes)
     std::chrono::steady_clock::time_point refreshQueryAt{};
     // pacing statistics (PS2X_GS_PACING=<seconds> prints them)
+    drakan_pacing::PresentQueue presentQueue; // host thread only, as the next two
+    bool presentQueueAuto = true;
+    std::chrono::steady_clock::time_point lastPresentEnd{};
     double pacingEvery = 0;
     std::chrono::steady_clock::time_point pacingT0 = std::chrono::steady_clock::now(),
                                           lastPresent = std::chrono::steady_clock::now();
@@ -1065,6 +1069,10 @@ std::unique_ptr<GsrBridge> GsrBridge::create(void* parentHwnd, GSRegisters* priv
     s.lastSig = priv->siglblid;
     s.eeSig.store(s.lastSig);
     s.gs->writePriv(kPrivBase + 0x1080, s.lastSig);
+    if (const char* queue = std::getenv("GSR_PRESENT_QUEUE"); queue && (queue[0] == '1' || queue[0] == '2')) {
+        s.presentQueueAuto = false;
+        s.gs->setFrameLatency(queue[0] == '2' ? 2 : 1);
+    }
     if (const char* pc = std::getenv("PS2X_GS_PACING"))
         s.pacingEvery = std::atof(pc);
     if (const char* overlap = std::getenv("GSR_PRESENT_OVERLAP"))
@@ -1698,8 +1706,23 @@ void GsrBridge::hostTick() {
     const bool vsyncLocked = s.vsync;
     // With frame generation on this waits for a free image of its presenter, with vsync off too: the generator paces
     // the presents, and an image drawn before one is free would be left out.
+    const auto slotAsked = std::chrono::steady_clock::now();
     if (vsyncLocked || s.gs->frameGenerationRequested())
         s.gs->waitForPresent(50);
+    const auto slotOpened = std::chrono::steady_clock::now();
+    if (frameTraceEnabled())
+        std::fprintf(
+            stderr, "[ft] Q %lld %lld\n",
+            (long long)std::chrono::duration_cast<std::chrono::microseconds>(slotAsked.time_since_epoch()).count(),
+            (long long)std::chrono::duration_cast<std::chrono::microseconds>(slotOpened - slotAsked).count());
+    // GSR_PRESENT_QUEUE: 1 = never a second waiting picture, 2 = from the start, else when the display is seen late.
+    if (vsyncLocked && s.presentQueueAuto && s.completionDriven.load(std::memory_order_acquire) &&
+        !drakan_settings_host::isOpen() && !drakan_dlss::neuralRequested() && !s.gs->frameGenerationRequested() &&
+        s.presentQueue.note(s.lastPresentEnd, slotAsked, slotOpened,
+                            std::chrono::nanoseconds((long long)(s.refreshSeconds * 1e9)))) {
+        std::fprintf(stderr, "[gsr] the display took finished pictures late: two may wait for it from now on\n");
+        s.gs->setFrameLatency(2);
+    }
     if (const auto now = std::chrono::steady_clock::now(); now >= s.refreshQueryAt) {
         s.refreshQueryAt = now + std::chrono::seconds(1);
         const double refresh = drakan_win::refreshSeconds();
@@ -1717,6 +1740,7 @@ void GsrBridge::hostTick() {
                                                 std::memory_order_relaxed);
     const auto dbgT1 = std::chrono::steady_clock::now();
     s.tickWindow();
+    s.lastPresentEnd = std::chrono::steady_clock::now();
     if (frameTraceEnabled())
         std::fprintf(stderr, "[ft] P %lld %llu\n",
                      (long long)std::chrono::duration_cast<std::chrono::microseconds>(

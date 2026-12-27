@@ -615,6 +615,7 @@ struct D3D11Backend::Impl {
     void renderViewImage(const DisplayState& d, uint32_t w, uint32_t h);
     ComPtr<ID3D11Buffer> cbPresent;
     HANDLE swapWait = nullptr;    // frame-latency waitable object (flip model)
+    UINT frameLatency = 1;        // presents that may wait for the display (Renderer::setFrameLatency)
     bool presentSlotHeld = false; // swapWait was consumed; the next Present uses that slot
     bool tearingOk =
         false; // DXGI_FEATURE_PRESENT_ALLOW_TEARING (VRR / G-SYNC: vsync off presents without waiting for the blank)

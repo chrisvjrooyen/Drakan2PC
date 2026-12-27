@@ -1056,3 +1056,10 @@ ray composition pass (6 to 6.6 ms of a 12 ms frame where water is in view) is th
 1050 Ti with an i7-8750H the heaviest tundra view went from 76.7 to 89.8 fps and the VU1 worker from 10.9 to 8.3 ms per
 frame, with 0 of 13.2 billion test pixels different. Intel and AMD stay on the processor:
 [journal](../journal/2026-12-27/gpu-vertex-default.md).
+
+## A second waiting picture when the display is late (2026-12-27)
+
+A frame that is ready in time can still be shown a refresh late when the display side does not take the previous picture.
+On a GTX and Intel laptop that dropped 20 to 50 frames about every 20 s at any speed. The host now lets two pictures wait
+once it has seen this three times in two seconds; missed frames fell from 77 to 5 and 6 in 45 s:
+[journal](../journal/2026-12-27/present-queue.md).

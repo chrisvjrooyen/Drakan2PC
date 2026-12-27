@@ -605,7 +605,7 @@ void D3D11Backend::Impl::createSwapchain(uint32_t width, uint32_t height) {
     {
         ComPtr<IDXGISwapChain2> sc2;
         if (SUCCEEDED(swap.As(&sc2))) {
-            sc2->SetMaximumFrameLatency(1);
+            sc2->SetMaximumFrameLatency(frameLatency);
             swapWait = sc2->GetFrameLatencyWaitableObject();
             presentSlotHeld = false;
         }
@@ -977,6 +977,7 @@ void D3D11Backend::Impl::applyLive(const LiveSettings& ls) {
     if (ls.mask & L::F_FRAMEGEN)
         setFrameGeneration(ls.frameGen);
     if (ls.mask & L::F_LATENCY) {
+        frameLatency = ls.latency; // also for a swap chain made later
         ComPtr<IDXGISwapChain2> sc2;
         if (swap && SUCCEEDED(swap.As(&sc2)))
             sc2->SetMaximumFrameLatency(ls.latency);
