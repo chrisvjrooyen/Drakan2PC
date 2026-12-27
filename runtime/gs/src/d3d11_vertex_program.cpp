@@ -98,9 +98,17 @@ struct D3D11Backend::Impl::ProgramGpu {
     std::vector<vp::Constants> previousConstants;
     std::vector<motion::BatchPrevious> batchPrevious;
     std::vector<vp::Pass> previousPasses;
+    std::vector<DrawVertex> fallbackVertices;
     std::vector<DrawVertex> fallback;
     program_draw::BoundsScratch boundsScratch;
     uint64_t boundsExact = 0, boundsVertices = 0; // vertices programBounds evaluated exactly, of all it bounded
+    // Strip batches halved because their bounds were too wide for the shader, and the records then evaluated here.
+    uint64_t wideSplits = 0, wideAlone = 0;
+    // GSR_VP_SPLIT_ALL (test): 1 = halve every strip batch down to single records, 2 = and evaluate those on the CPU
+    const int splitAll = [] {
+        const char* e = std::getenv("GSR_VP_SPLIT_ALL");
+        return e ? std::atoi(e) : 0;
+    }();
     bool motionTracked = false;
     uint64_t batches_ = 0, velocityBatches = 0;
 
@@ -136,6 +144,9 @@ struct D3D11Backend::Impl::ProgramGpu {
     ~ProgramGpu() {
         if (dumpFile)
             std::fclose(dumpFile);
+        if (wideSplits && (splitAll || std::getenv("DRAKAN_VERTEX_LOG")))
+            std::fprintf(stderr, "[gsr] vertex programs: batches halved %llu, single records too wide %llu\n",
+                         (unsigned long long)wideSplits, (unsigned long long)wideAlone);
         if (boundsVertices && std::getenv("DRAKAN_VERTEX_LOG"))
             std::fprintf(stderr,
                          "[gsr] vertex programs: bounds over %llu vertices, %llu evaluated exactly; pieces of strip "
@@ -1225,23 +1236,38 @@ void D3D11Backend::drawVertexProgram(const GsDrawState& st, const ClutBuf& clut,
                                              (int32_t)((st.xyoffset >> 32) & 0xFFFF), g.boundsScratch);
         g.boundsExact += bounds.exact;
         g.boundsVertices += batch.vertexCount;
-        wide = program_draw::mayDropWrapped(bounds, st.flags);
+        wide = program_draw::mayDropWrapped(bounds, st.flags) || (g.splitAll == 2 && !bp);
+    }
+    if (ready && (wide || g.splitAll) && !bp && batch.recordCount > 1) {
+        ++g.wideSplits;
+        // Bounds too wide would take the whole batch to the CPU: 18,000 vertices and 29 ms in Surdana. The records
+        // together are often too wide where none of them is, so halve the batch, in the same order, until the parts
+        // are narrow enough or a single record is left.
+        const uint32_t half = batch.recordCount / 2;
+        program_draw::SubBatch part;
+        program_draw::takeRecords(batch, 0, half, part);
+        drawVertexProgram(st, clut, part.batch);
+        program_draw::takeRecords(batch, half, batch.recordCount - half, part);
+        drawVertexProgram(st, clut, part.batch);
+        return;
     }
     if (!ready || wide) {
+        g.wideAlone += ready && !bp;
         // The exact CPU evaluation of the batch as a triangle list, through the ordinary draw (no motion history
         // for this one batch). The core took only records whose vertices are all drawn (no skip bit).
         const int ofx = (int)(st.xyoffset & 0xFFFF), ofy = (int)((st.xyoffset >> 32) & 0xFFFF);
-        g.fallback.resize(batch.indexCount);
-        for (uint32_t n = 0; n < batch.indexCount; ++n) {
+        // every vertex once: a strip's triangles share them
+        g.fallbackVertices.resize(batch.vertexCount);
+        for (uint32_t n = 0; n < batch.vertexCount; ++n) {
             vp::Output o;
             if (bp) {
-                const vp::BatchVertex& v = batch.batchVertices[batch.indices[n]];
+                const vp::BatchVertex& v = batch.batchVertices[n];
                 o = vp::evaluateVertex(batch.passes + v.slot / kPassRows, vp::kBatchMaxPasses, v);
             } else {
-                const VertexProgramVertex& v = batch.vertices[batch.indices[n]];
+                const VertexProgramVertex& v = batch.vertices[n];
                 o = vp::evaluate(v.program, batch.constants[v.constants], v.in);
             }
-            DrawVertex& d = g.fallback[n];
+            DrawVertex& d = g.fallbackVertices[n];
             d.x = ((int)o.x - ofx) * (1.0f / 16.0f);
             d.y = ((int)o.y - ofy) * (1.0f / 16.0f);
             d.z = (float)o.z;
@@ -1254,6 +1280,9 @@ void D3D11Backend::drawVertexProgram(const GsDrawState& st, const ClutBuf& clut,
             std::memcpy(&d.t, &o.t, 4);
             std::memcpy(&d.q, &o.q, 4);
         }
+        g.fallback.resize(batch.indexCount);
+        for (uint32_t n = 0; n < batch.indexCount; ++n)
+            g.fallback[n] = g.fallbackVertices[batch.indices[n]];
         uint32_t count = batch.indexCount;
         if (dropsWrappedTriangles(st.flags))
             count = program_draw::dropWrapped(g.fallback.data(), count);

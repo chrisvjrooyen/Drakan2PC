@@ -53,3 +53,19 @@ empty cache the screen was off.
   Keep the display on (`SetThreadExecutionState`) for unattended runs.
 * A live setting change re-reads the settings file: `DRAKAN_VSYNC=0` in the environment is lost at the first `--cycle`
   step. Use an ini with vsync and the frame limit off.
+
+## A 29 ms hitch, and its fix
+
+A run through Surdana had one renderer step of 28 to 29 ms with the path on (3 of 3 runs) and none
+with `vertex_processing = cpu` (1 run). The strip records of one batch together spanned more than 2,048 pixels, so the
+rule for wrapped triangles sent the whole batch, about 18,000 vertices, to the CPU evaluation. It also evaluated a
+vertex once for every triangle that uses it.
+
+`drawVertexProgram` now halves such a batch, in order, until the parts are narrow enough or one record is left, and the
+CPU evaluation computes each vertex once. In the five runs that counted it, two batches were halved per run, no single
+record was too wide, and no step in play took more than 8 ms (six runs in all). Frames over 20 ms in 23 s: 3 before
+(1 run), 1 or 2 after.
+
+Pictures, GTX 1050 Ti, `gsr_test_vertex_records`: 0 of 1,866 colour frames and 0 of 354 depth pictures differ, with the
+default, with `GSR_VP_SPLIT_ALL=1` (478 batches halved) and with `GSR_VP_SPLIT_ALL=2` (the records evaluated on the
+CPU). Not run on Intel, where the path is off by default.

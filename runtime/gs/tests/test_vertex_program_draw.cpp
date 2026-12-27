@@ -506,7 +506,69 @@ void testHistoryValue() {
 }
 } // namespace
 
+// takeRecords: the parts of a batch, one after the other, are the batch (records, triangles and scope notes in order).
+void testSplit() {
+    std::mt19937 rng(7);
+    for (int run = 0; run < 200; ++run) {
+        const uint32_t recordCount = 1 + rng() % 9;
+        std::vector<VertexProgramRecord> records;
+        std::vector<VertexProgramVertex> vertices;
+        std::vector<uint32_t> indices;
+        std::vector<motion::Note> notes;
+        for (uint32_t r = 0; r < recordCount; ++r) {
+            if (rng() % 2)
+                notes.push_back({r, scopeOf(r)});
+            VertexProgramRecord record;
+            record.firstVertex = (uint32_t)vertices.size();
+            record.vertexCount = 1 + rng() % 7; // fewer than three: no triangle
+            record.constants = r;
+            for (uint32_t k = 2; k < record.vertexCount; ++k)
+                for (uint32_t c = 0; c < 3; ++c)
+                    indices.push_back(record.firstVertex + k - 2 + c);
+            vertices.resize(vertices.size() + record.vertexCount);
+            records.push_back(record);
+        }
+        if (rng() % 2)
+            notes.push_back({recordCount, scopeOf(99)}); // after the last record
+        VertexProgramBatch b;
+        b.vertices = vertices.data();
+        b.vertexCount = (uint32_t)vertices.size();
+        b.indices = indices.data();
+        b.indexCount = (uint32_t)indices.size();
+        b.records = records.data();
+        b.recordCount = recordCount;
+        b.notes = notes.data();
+        b.noteCount = (uint32_t)notes.size();
+        b.countedVertices = b.vertexCount;
+        const uint32_t cut = rng() % (recordCount + 1);
+        program_draw::SubBatch part[2];
+        program_draw::takeRecords(b, 0, cut, part[0]);
+        program_draw::takeRecords(b, cut, recordCount - cut, part[1]);
+        uint32_t record = 0, vertex = 0, index = 0, note = 0, counted = 0;
+        bool same = true;
+        for (int k = 0; k < 2; ++k) {
+            const VertexProgramBatch& q = part[k].batch;
+            same = same && q.vertices == b.vertices + vertex;
+            for (uint32_t i = 0; i < q.indexCount; ++i, ++index)
+                same = same && index < b.indexCount && q.indices[i] < q.vertexCount &&
+                       q.indices[i] + vertex == b.indices[index];
+            for (uint32_t i = 0; i < q.noteCount; ++i, ++note)
+                same = same && note < b.noteCount && q.notes[i].vertex + record == b.notes[note].vertex;
+            for (uint32_t i = 0; i < q.recordCount; ++i)
+                same = same && q.records[i].firstVertex + vertex == b.records[record + i].firstVertex &&
+                       q.records[i].constants == b.records[record + i].constants;
+            record += q.recordCount;
+            vertex += q.vertexCount;
+            counted += q.countedVertices;
+        }
+        expect(same && record == recordCount && vertex == b.vertexCount && index == b.indexCount &&
+                   note == b.noteCount && counted == b.countedVertices,
+               "the parts of a batch are the batch");
+    }
+}
+
 int main() {
+    testSplit();
     testDecisions();
     testTracking();
     testBatchPath();

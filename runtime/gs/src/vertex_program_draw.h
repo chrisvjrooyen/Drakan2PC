@@ -1141,6 +1141,52 @@ inline Bounds programBounds(const VertexProgramBatch& b, int32_t offsetX, int32_
     return b.batchPath ? batchBounds(b, offsetX, offsetY, scratch) : stripBounds(b, offsetX, offsetY, scratch);
 }
 
+// The strip records [first, first + count) of a batch as a batch of their own, with the storage its rebased parts need.
+// Drawn one after the other, the parts of a split batch are the batch: same records, same order, and every scope note
+// before the record it stood before (Note::vertex counts records; the notes after the last record go to the last part).
+struct SubBatch {
+    VertexProgramBatch batch;
+    std::vector<uint32_t> indices;
+    std::vector<VertexProgramRecord> records;
+    std::vector<motion::Note> notes;
+};
+inline void takeRecords(const VertexProgramBatch& b, uint32_t first, uint32_t count, SubBatch& out) {
+    const uint32_t end = first + count;
+    const uint32_t v0 = first < b.recordCount ? b.records[first].firstVertex : b.vertexCount;
+    const uint32_t v1 = end < b.recordCount ? b.records[end].firstVertex : b.vertexCount;
+    // the core appends the triangles record by record, so a record's indices are one run
+    const uint32_t* const i0 =
+        std::partition_point(b.indices, b.indices + b.indexCount, [&](uint32_t index) { return index < v0; });
+    const uint32_t* const i1 =
+        std::partition_point(i0, b.indices + b.indexCount, [&](uint32_t index) { return index < v1; });
+    out.indices.assign(i0, i1);
+    for (uint32_t& index : out.indices)
+        index -= v0;
+    out.records.assign(b.records + first, b.records + end);
+    out.batch = b;
+    out.batch.countedVertices = 0;
+    for (VertexProgramRecord& record : out.records) {
+        record.firstVertex -= v0;
+        out.batch.countedVertices += record.vertexCount;
+    }
+    out.notes.clear();
+    for (uint32_t i = 0; i < b.noteCount; ++i) {
+        const uint32_t at = b.notes[i].vertex;
+        if (!count || at < first || (at >= end && end < b.recordCount)) // an empty part takes none
+            continue;
+        out.notes.push_back(b.notes[i]);
+        out.notes.back().vertex = at - first;
+    }
+    out.batch.vertices = b.vertices + v0;
+    out.batch.vertexCount = v1 - v0;
+    out.batch.indices = out.indices.data();
+    out.batch.indexCount = static_cast<uint32_t>(out.indices.size());
+    out.batch.records = out.records.data();
+    out.batch.recordCount = count;
+    out.batch.notes = out.notes.data();
+    out.batch.noteCount = static_cast<uint32_t>(out.notes.size());
+}
+
 // Three vertices over the scissor: perspective (q is not a UI value), fog 0, so Impl::draw classifies the draw as
 // the world geometry a record is, and takes the scissor as its bounds.
 inline void standIns(const GsDrawState& st, DrawVertex out[3]) {
