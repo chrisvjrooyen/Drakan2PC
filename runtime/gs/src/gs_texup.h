@@ -69,11 +69,14 @@ Algo classify(const Stats& s);
 // of the Flame Ruined Village; palette and 32-bit art with stripes or sparkles reaches that too).
 bool looksUninitialized(const uint32_t* px, uint32_t w, uint32_t h, bool rawColour = false);
 
+// Runs rows [0, count) in parts, possibly on several threads at once, and returns when all are done (Pool::shareRows).
+using RowSharer = std::function<void(uint32_t count, const std::function<void(uint32_t first, uint32_t last)>& rows)>;
+
 // Upscale `src` (w x h) by factor 2 / 4 / 8 (anything else is rounded down to a power of two, 1 = copy). wrapX / wrapY:
 // the texture tiles (GS REPEAT), so the kernels read the opposite edge instead of clamping. `out` receives (w*factor) x
-// (h*factor) pixels.
+// (h*factor) pixels. With `share` the work is spread over threads; the result is the same.
 void upscale(const uint32_t* src, uint32_t w, uint32_t h, uint32_t factor, Algo algo, bool wrapX, bool wrapY,
-             std::vector<uint32_t>& out);
+             std::vector<uint32_t>& out, const RowSharer* share = nullptr);
 
 // 2x2 box filter (alpha-weighted colour) down to the next mip level; w,h are the source size, the result is max(1,w/2)
 // x max(1,h/2).
@@ -94,6 +97,9 @@ public:
     explicit Pool(unsigned threads);
     ~Pool();
     void submit(std::function<void()> job, bool urgent = false);
+    // Runs rows [0, count) on this thread and, through the urgent lane, on every worker that is free. Returns when all
+    // are done. Never waits for a busy worker: this thread then does the work alone. Not for use inside a job.
+    void shareRows(uint32_t count, const std::function<void(uint32_t first, uint32_t last)>& rows);
     unsigned threads() const { return (unsigned)m_threads.size(); }
 
 private:

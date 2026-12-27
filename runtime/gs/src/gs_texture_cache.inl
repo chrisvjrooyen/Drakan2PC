@@ -507,9 +507,17 @@ void GSR_IMPL::setupUpscale(TexEntry& e, const std::vector<uint32_t>& base, uint
         std::fprintf(stderr, "[texup] menu artwork: %s\n", rpath.c_str());
     std::vector<uint32_t> copy = base;
     const uint32_t gen = upGen;
-    auto job = [this, gen, key, copy = std::move(copy), W, H, mxl, factor, algo, wrapS, wrapT, replace, rpath,
-                useGameAlpha, generated, generatedFactor, preview, overlayPack, overlayAlias, withMaterial,
-                materialCopy, materialHash, materialDir = texDir] {
+    // Jobs of the page on screen run right here, with the pool's help (see below).
+    const bool guiPage = !engineWorldOpen && sceneCamera.guiScreen >= 0;
+    const bool runHere = generated || guiPage;
+    texup::RowSharer share;
+    if (runHere && pool)
+        share = [workers = pool.get()](uint32_t count, const std::function<void(uint32_t, uint32_t)>& rows) {
+            workers->shareRows(count, rows);
+        };
+    auto job = [this, gen, key, share = std::move(share), copy = std::move(copy), W, H, mxl, factor, algo, wrapS, wrapT,
+                replace, rpath, useGameAlpha, generated, generatedFactor, preview, overlayPack, overlayAlias,
+                withMaterial, materialCopy, materialHash, materialDir = texDir] {
         const auto t0 = std::chrono::steady_clock::now();
         UpDone d;
         d.key = key;
@@ -531,7 +539,7 @@ void GSR_IMPL::setupUpscale(TexEntry& e, const std::vector<uint32_t>& base, uint
                 if (overlayAlias)
                     applyGameAlpha(b0, tw, th, copy, W, H);
             } else
-                texup::upscale(copy.data(), W, H, N, texup::Algo::XBrz, wrapS, wrapT, b0);
+                texup::upscale(copy.data(), W, H, N, texup::Algo::XBrz, wrapS, wrapT, b0, &share);
             for (size_t i = 0; i < b0.size(); ++i) {
                 const uint32_t c = generated->coverage[i];
                 if (!c)
@@ -571,13 +579,13 @@ void GSR_IMPL::setupUpscale(TexEntry& e, const std::vector<uint32_t>& base, uint
                 std::fprintf(stderr, "[gsr] texture replacement '%s' could not be loaded\n", rpath.c_str());
                 if (!preview.path.empty()) {
                     N = factor;
-                    texup::upscale(copy.data(), W, H, N, texup::Algo::Smooth, wrapS, wrapT, b0);
+                    texup::upscale(copy.data(), W, H, N, texup::Algo::Smooth, wrapS, wrapT, b0, &share);
                 }
             }
         } else {
             if (used == texup::Algo::Auto)
                 used = texup::classify(texup::analyse(copy.data(), W, H));
-            texup::upscale(copy.data(), W, H, N, used, wrapS, wrapT, b0);
+            texup::upscale(copy.data(), W, H, N, used, wrapS, wrapT, b0, &share);
         }
         if (!b0.empty()) {
             d.factor = N;
@@ -615,8 +623,6 @@ void GSR_IMPL::setupUpscale(TexEntry& e, const std::vector<uint32_t>& base, uint
     // behind every world texture and showed the native art for a while. Every image of the page (pack image or live
     // upscale) is built right here, so the page is HD from its first frame; the first open of a page pays that once
     // (later opens hit the cache). 1:1 UI sprites outside a page take the pool's urgent lane.
-    const bool guiPage = !engineWorldOpen && sceneCamera.guiScreen >= 0;
-    const bool runHere = generated || guiPage;
     if (runHere)
         job();
     else
@@ -1143,8 +1149,8 @@ bool GSR_IMPL::decodeTexture(const GsDrawState& s, const ClutBuf& clut, const Te
     e.w = W;
     e.h = H;
     // Order of the Flame's converted Volcanic floor is a solid terrain layer. Identify the tile before HD replacement.
-    e.volcanicLava = W == 128 && H == 128 && !aliased &&
-                     texup::hashContentRgb(levels[0].data(), W, H) == 0x199a9a29d73f6afdull;
+    e.volcanicLava =
+        W == 128 && H == 128 && !aliased && texup::hashContentRgb(levels[0].data(), W, H) == 0x199a9a29d73f6afdull;
     if ((modernWater || rayShadows || rayReflections || rayGlobalIllumination) && !levels.empty() && !levels[0].empty())
         sampleRayMaterial(s, r, levels[0], e);
     std::copy(e.averageColor, e.averageColor + 3, out.averageColor);

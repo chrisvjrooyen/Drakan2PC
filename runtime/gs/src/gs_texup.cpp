@@ -3,16 +3,21 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <memory>
 #include <system_error>
 #include <unordered_set>
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/fetch.h>
+#endif
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
 #endif
 
 namespace gsr::texup {
@@ -311,102 +316,118 @@ void blendCorner(int N, uint32_t col, const OutMatrix& o) {
     }
 }
 
-void xbrzPass(const uint32_t* src, uint32_t w, uint32_t h, int N, bool wrapX, bool wrapY, std::vector<uint32_t>& out) {
+// All rows [0, count) at once, or in parts on several threads.
+template <typename F>
+void inRows(const RowSharer* share, uint32_t count, const F& rows) {
+    if (share && *share)
+        (*share)(count, rows);
+    else
+        rows(0u, count);
+}
+
+void xbrzPass(const uint32_t* src, uint32_t w, uint32_t h, int N, bool wrapX, bool wrapY, std::vector<uint32_t>& out,
+              const RowSharer* share) {
     const Padded P = makePadded(src, w, h, wrapX, wrapY);
     const uint32_t pw = P.pw;
-    std::vector<uint8_t> blend((size_t)P.pw * P.ph, 0);
+    // Each row of corners decides about the row above it and the row below it. The two halves of a pixel's blend info
+    // are kept apart so that every row of corners writes bytes of its own and the rows can be shared out.
+    std::vector<uint8_t> blendLow((size_t)P.pw * P.ph, 0), blendHigh((size_t)P.pw * P.ph, 0);
 
     // corner pre-processing: corner (cx,cy) between F=(cx,cy) G=(cx+1,cy) J=(cx,cy+1) K=(cx+1,cy+1)
-    for (int cy = 1; cy <= (int)h + 1; ++cy)
-        for (int cx = 1; cx <= (int)w + 1; ++cx) {
-            const uint32_t b = P.at(cx, cy - 1), c = P.at(cx + 1, cy - 1), e = P.at(cx - 1, cy), f = P.at(cx, cy),
-                           g = P.at(cx + 1, cy), hh = P.at(cx + 2, cy), i = P.at(cx - 1, cy + 1), j = P.at(cx, cy + 1),
-                           k = P.at(cx + 1, cy + 1), l = P.at(cx + 2, cy + 1), n = P.at(cx, cy + 2),
-                           o = P.at(cx + 1, cy + 2);
-            if ((f == g && j == k) || (f == j && g == k))
-                continue;
-            const double jg =
-                colorDist(i, f) + colorDist(f, c) + colorDist(n, k) + colorDist(k, hh) + kCenterBias * colorDist(j, g);
-            const double fk =
-                colorDist(e, j) + colorDist(j, o) + colorDist(b, g) + colorDist(g, l) + kCenterBias * colorDist(f, k);
-            uint8_t& bF = blend[(size_t)cy * pw + cx];
-            uint8_t& bG = blend[(size_t)cy * pw + cx + 1];
-            uint8_t& bJ = blend[(size_t)(cy + 1) * pw + cx];
-            uint8_t& bK = blend[(size_t)(cy + 1) * pw + cx + 1];
-            if (jg < fk) {
-                const uint8_t t = (kDominantThr * jg < fk) ? BL_DOMINANT : BL_NORMAL;
-                if (f != g && f != j)
-                    bF = setCorner(bF, C_BR, t);
-                if (k != j && k != g)
-                    bK = setCorner(bK, C_TL, t);
-            } else if (fk < jg) {
-                const uint8_t t = (kDominantThr * fk < jg) ? BL_DOMINANT : BL_NORMAL;
-                if (j != f && j != k)
-                    bJ = setCorner(bJ, C_TR, t);
-                if (g != f && g != k)
-                    bG = setCorner(bG, C_BL, t);
+    inRows(share, h + 1, [&](uint32_t first, uint32_t last) {
+        for (int cy = (int)first + 1; cy <= (int)last; ++cy)
+            for (int cx = 1; cx <= (int)w + 1; ++cx) {
+                const uint32_t b = P.at(cx, cy - 1), c = P.at(cx + 1, cy - 1), e = P.at(cx - 1, cy), f = P.at(cx, cy),
+                               g = P.at(cx + 1, cy), hh = P.at(cx + 2, cy), i = P.at(cx - 1, cy + 1),
+                               j = P.at(cx, cy + 1), k = P.at(cx + 1, cy + 1), l = P.at(cx + 2, cy + 1),
+                               n = P.at(cx, cy + 2), o = P.at(cx + 1, cy + 2);
+                if ((f == g && j == k) || (f == j && g == k))
+                    continue;
+                const double jg = colorDist(i, f) + colorDist(f, c) + colorDist(n, k) + colorDist(k, hh) +
+                                  kCenterBias * colorDist(j, g);
+                const double fk = colorDist(e, j) + colorDist(j, o) + colorDist(b, g) + colorDist(g, l) +
+                                  kCenterBias * colorDist(f, k);
+                uint8_t& bF = blendLow[(size_t)cy * pw + cx];
+                uint8_t& bG = blendLow[(size_t)cy * pw + cx + 1];
+                uint8_t& bJ = blendHigh[(size_t)(cy + 1) * pw + cx];
+                uint8_t& bK = blendHigh[(size_t)(cy + 1) * pw + cx + 1];
+                if (jg < fk) {
+                    const uint8_t t = (kDominantThr * jg < fk) ? BL_DOMINANT : BL_NORMAL;
+                    if (f != g && f != j)
+                        bF = setCorner(bF, C_BR, t);
+                    if (k != j && k != g)
+                        bK = setCorner(bK, C_TL, t);
+                } else if (fk < jg) {
+                    const uint8_t t = (kDominantThr * fk < jg) ? BL_DOMINANT : BL_NORMAL;
+                    if (j != f && j != k)
+                        bJ = setCorner(bJ, C_TR, t);
+                    if (g != f && g != k)
+                        bG = setCorner(bG, C_BL, t);
+                }
             }
-        }
+    });
 
     const size_t ow = (size_t)w * N;
     out.assign(ow * h * N, 0);
-    for (uint32_t y = 0; y < h; ++y)
-        for (uint32_t x = 0; x < w; ++x) {
-            const int px = (int)x + 2, py = (int)y + 2;
-            uint32_t* blk = &out[(size_t)y * N * ow + (size_t)x * N];
-            const uint32_t e = P.at(px, py);
-            for (int j = 0; j < N; ++j)
-                for (int i = 0; i < N; ++i)
-                    blk[(size_t)j * ow + i] = e;
-            const uint8_t info = blend[(size_t)py * pw + px];
-            if (!info)
-                continue;
-            const uint32_t ker[9] = {
-                P.at(px - 1, py - 1), P.at(px, py - 1),     P.at(px + 1, py - 1), P.at(px - 1, py),    e,
-                P.at(px + 1, py),     P.at(px - 1, py + 1), P.at(px, py + 1),     P.at(px + 1, py + 1)};
-            for (int rot = 0; rot < 4; ++rot) {
-                const int* r = kRot[rot];
-                const uint32_t a = ker[r[0]], b = ker[r[1]], c = ker[r[2]], d = ker[r[3]], ee = ker[r[4]],
-                               f = ker[r[5]], g = ker[r[6]], hh = ker[r[7]], ii = ker[r[8]];
-                (void)a;
-                uint8_t bl[4];
-                for (int cc = 0; cc < 4; ++cc)
-                    bl[cc] = getCorner(info, (cc - rot) & 3);
-                if (bl[C_BR] < BL_NORMAL)
+    inRows(share, h, [&](uint32_t first, uint32_t last) {
+        for (uint32_t y = first; y < last; ++y)
+            for (uint32_t x = 0; x < w; ++x) {
+                const int px = (int)x + 2, py = (int)y + 2;
+                uint32_t* blk = &out[(size_t)y * N * ow + (size_t)x * N];
+                const uint32_t e = P.at(px, py);
+                for (int j = 0; j < N; ++j)
+                    for (int i = 0; i < N; ++i)
+                        blk[(size_t)j * ow + i] = e;
+                const uint8_t info = blendLow[(size_t)py * pw + px] | blendHigh[(size_t)py * pw + px];
+                if (!info)
                     continue;
-                auto eq = [&](uint32_t c1, uint32_t c2) { return colorDist(c1, c2) < kEqualTol; };
-                bool doLine;
-                if (bl[C_BR] >= BL_DOMINANT)
-                    doLine = true;
-                else if (bl[C_TR] != BL_NONE && !eq(ee, g))
-                    doLine = false;
-                else if (bl[C_BL] != BL_NONE && !eq(ee, c))
-                    doLine = false;
-                else if (!eq(ee, ii) && eq(g, hh) && eq(hh, ii) && eq(ii, f) && eq(f, c))
-                    doLine = false;
-                else
-                    doLine = true;
-                const uint32_t pxc = colorDist(ee, f) <= colorDist(ee, hh) ? f : hh;
-                const OutMatrix om{blk, ow, N, rot};
-                if (doLine) {
-                    const double fg = colorDist(f, g), hc = colorDist(hh, c);
-                    const bool shallow = kSteepThr * fg <= hc && ee != g && d != g;
-                    const bool steep = kSteepThr * hc <= fg && ee != c && b != c;
-                    if (shallow) {
-                        if (steep)
-                            blendLineSteepAndShallow(N, pxc, om);
-                        else
-                            blendLineShallow(N, pxc, om);
-                    } else {
-                        if (steep)
-                            blendLineSteep(N, pxc, om);
-                        else
-                            blendLineDiagonal(N, pxc, om);
-                    }
-                } else
-                    blendCorner(N, pxc, om);
+                const uint32_t ker[9] = {
+                    P.at(px - 1, py - 1), P.at(px, py - 1),     P.at(px + 1, py - 1), P.at(px - 1, py),    e,
+                    P.at(px + 1, py),     P.at(px - 1, py + 1), P.at(px, py + 1),     P.at(px + 1, py + 1)};
+                for (int rot = 0; rot < 4; ++rot) {
+                    const int* r = kRot[rot];
+                    const uint32_t a = ker[r[0]], b = ker[r[1]], c = ker[r[2]], d = ker[r[3]], ee = ker[r[4]],
+                                   f = ker[r[5]], g = ker[r[6]], hh = ker[r[7]], ii = ker[r[8]];
+                    (void)a;
+                    uint8_t bl[4];
+                    for (int cc = 0; cc < 4; ++cc)
+                        bl[cc] = getCorner(info, (cc - rot) & 3);
+                    if (bl[C_BR] < BL_NORMAL)
+                        continue;
+                    auto eq = [&](uint32_t c1, uint32_t c2) { return colorDist(c1, c2) < kEqualTol; };
+                    bool doLine;
+                    if (bl[C_BR] >= BL_DOMINANT)
+                        doLine = true;
+                    else if (bl[C_TR] != BL_NONE && !eq(ee, g))
+                        doLine = false;
+                    else if (bl[C_BL] != BL_NONE && !eq(ee, c))
+                        doLine = false;
+                    else if (!eq(ee, ii) && eq(g, hh) && eq(hh, ii) && eq(ii, f) && eq(f, c))
+                        doLine = false;
+                    else
+                        doLine = true;
+                    const uint32_t pxc = colorDist(ee, f) <= colorDist(ee, hh) ? f : hh;
+                    const OutMatrix om{blk, ow, N, rot};
+                    if (doLine) {
+                        const double fg = colorDist(f, g), hc = colorDist(hh, c);
+                        const bool shallow = kSteepThr * fg <= hc && ee != g && d != g;
+                        const bool steep = kSteepThr * hc <= fg && ee != c && b != c;
+                        if (shallow) {
+                            if (steep)
+                                blendLineSteepAndShallow(N, pxc, om);
+                            else
+                                blendLineShallow(N, pxc, om);
+                        } else {
+                            if (steep)
+                                blendLineSteep(N, pxc, om);
+                            else
+                                blendLineDiagonal(N, pxc, om);
+                        }
+                    } else
+                        blendCorner(N, pxc, om);
+                }
             }
-        }
+    });
 }
 
 // GS RGBA (R low, alpha 0..0x80) <-> ARGB with alpha 0..255
@@ -441,152 +462,257 @@ inline float catmull(float t) {
 // under the transparent texels.
 constexpr float kStraightRamp = 6.0f / 128.0f;
 
+// Four floats handled together (red, green, blue and one more). Every lane does the arithmetic of the plain C++
+// fallback in the same order, so both give the same pixels.
+#if defined(_M_X64) || defined(__SSE2__)
+struct Lanes {
+    __m128 v;
+    static Lanes of(float x) { return {_mm_set1_ps(x)}; }
+    static Lanes of(float a, float b, float c, float d) { return {_mm_setr_ps(a, b, c, d)}; }
+    friend Lanes operator+(Lanes a, Lanes b) { return {_mm_add_ps(a.v, b.v)}; }
+    friend Lanes operator-(Lanes a, Lanes b) { return {_mm_sub_ps(a.v, b.v)}; }
+    friend Lanes operator*(Lanes a, Lanes b) { return {_mm_mul_ps(a.v, b.v)}; }
+    friend Lanes operator/(Lanes a, Lanes b) { return {_mm_div_ps(a.v, b.v)}; }
+    friend Lanes smaller(Lanes a, Lanes b) { return {_mm_min_ps(a.v, b.v)}; }
+    friend Lanes larger(Lanes a, Lanes b) { return {_mm_max_ps(a.v, b.v)}; }
+    float last() const { return _mm_cvtss_f32(_mm_shuffle_ps(v, v, 0xFF)); }
+    // the first three lanes, rounded down, as the low three bytes (values 0..255)
+    uint32_t rgb() const {
+        const __m128i i = _mm_cvttps_epi32(v), s = _mm_packs_epi32(i, i);
+        return (uint32_t)_mm_cvtsi128_si32(_mm_packus_epi16(s, s)) & 0xFFFFFFu;
+    }
+};
+// `a` in the lanes where lo <= hi, `b` in the others
+inline Lanes chooseOrdered(Lanes lo, Lanes hi, Lanes a, Lanes b) {
+    const __m128 m = _mm_cmple_ps(lo.v, hi.v);
+    return {_mm_or_ps(_mm_and_ps(m, a.v), _mm_andnot_ps(m, b.v))};
+}
+#else
+struct Lanes {
+    float v[4];
+    static Lanes of(float x) { return {{x, x, x, x}}; }
+    static Lanes of(float a, float b, float c, float d) { return {{a, b, c, d}}; }
+    template <typename F>
+    static Lanes each(const Lanes& a, const Lanes& b, F f) {
+        return {{f(a.v[0], b.v[0]), f(a.v[1], b.v[1]), f(a.v[2], b.v[2]), f(a.v[3], b.v[3])}};
+    }
+    friend Lanes operator+(Lanes a, Lanes b) {
+        return each(a, b, [](float x, float y) { return x + y; });
+    }
+    friend Lanes operator-(Lanes a, Lanes b) {
+        return each(a, b, [](float x, float y) { return x - y; });
+    }
+    friend Lanes operator*(Lanes a, Lanes b) {
+        return each(a, b, [](float x, float y) { return x * y; });
+    }
+    friend Lanes operator/(Lanes a, Lanes b) {
+        return each(a, b, [](float x, float y) { return x / y; });
+    }
+    friend Lanes smaller(Lanes a, Lanes b) {
+        return each(a, b, [](float x, float y) { return x < y ? x : y; });
+    }
+    friend Lanes larger(Lanes a, Lanes b) {
+        return each(a, b, [](float x, float y) { return x > y ? x : y; });
+    }
+    float last() const { return v[3]; }
+    uint32_t rgb() const { return (uint32_t)v[0] | ((uint32_t)v[1] << 8) | ((uint32_t)v[2] << 16); }
+};
+inline Lanes chooseOrdered(Lanes lo, Lanes hi, Lanes a, Lanes b) {
+    Lanes r = b;
+    for (int i = 0; i < 4; ++i)
+        if (lo.v[i] <= hi.v[i])
+            r.v[i] = a.v[i];
+    return r;
+}
+#endif
+
+// Which of a few row buffers holds a row. `need` names the rows wanted together, never more than there are buffers.
+template <int Count>
+struct RowSlots {
+    int row[Count];
+    RowSlots() { std::fill(row, row + Count, -1); }
+    // The buffer of `y`; `fresh` when the caller has to fill it.
+    int find(int y, const int* need, int needs, bool& fresh) {
+        fresh = false;
+        for (int s = 0; s < Count; ++s)
+            if (row[s] == y)
+                return s;
+        fresh = true;
+        for (int s = 0; s < Count; ++s)
+            if (std::find(need, need + needs, row[s]) == need + needs) {
+                row[s] = y;
+                return s;
+            }
+        return 0; // not reached: `need` has at most Count rows
+    }
+};
+
 void smoothUpscale(const uint32_t* src, uint32_t w, uint32_t h, uint32_t N, bool wrapX, bool wrapY,
-                   std::vector<uint32_t>& out) {
+                   std::vector<uint32_t>& out, const RowSharer* share) {
     const uint32_t ow = w * N, oh = h * N;
-    // float planes per texel: premultiplied r g b, a (0..1 of the largest alpha), straight r g b; then the per-channel
-    // minimum and maximum colour of the texels with alpha in the filter footprint (only the min / max taps of a pass)
-    constexpr int kP = 7, kMin = 7, kMax = 10, kAll = 13;
+    // Per texel: colour times alpha with the alpha (0..1 of the largest alpha) behind it; the plain colour; then the
+    // smallest and largest colour of the texels with alpha in the filter footprint.
+    struct Texel {
+        Lanes weighted, plain, lo, hi;
+    };
     uint32_t maxA = 0;
     for (size_t i = 0; i < (size_t)w * h; ++i)
         maxA = std::max(maxA, src[i] >> 24);
     const float aMax = (float)std::max(1u, maxA);
-    std::vector<float> pm((size_t)w * h * kAll);
-    for (size_t i = 0; i < (size_t)w * h; ++i) {
-        const uint32_t c = src[i];
-        // GS textures can carry useful RGB with every alpha byte zero (CT24,
-        // TEXA=0, or TCC disabled): such a texture is filtered as opaque.
-        const float a = maxA ? (float)(c >> 24) / aMax : 1.0f;
-        for (int k = 0; k < 3; ++k) {
-            const float v = (float)((c >> (8 * k)) & 255);
-            pm[i * kAll + k] = v * a;
-            pm[i * kAll + 4 + k] = v;
-            pm[i * kAll + kMin + k] = a > 0.0f ? v : 1e9f;
-            pm[i * kAll + kMax + k] = a > 0.0f ? v : -1e9f;
-        }
-        pm[i * kAll + 3] = a;
-    }
     auto wrapIdx = [](int i, int n, bool wrap) { return wrap ? (((i % n) + n) % n) : std::clamp(i, 0, n - 1); };
-    auto taps = [&](uint32_t o, uint32_t n, bool wrap, float wt[4], int idx[4]) {
+    struct Taps {
+        float wt[4];
+        int idx[4];
+    };
+    auto taps = [&](uint32_t o, uint32_t n, bool wrap) {
+        Taps t;
         const float s = ((float)o + 0.5f) / (float)N - 0.5f;
         const int i0 = (int)std::floor(s);
         const float f = s - (float)i0;
         float ws = 0;
         for (int k = 0; k < 4; ++k) {
-            wt[k] = catmull(f - (float)(k - 1));
-            ws += wt[k];
+            t.wt[k] = catmull(f - (float)(k - 1));
+            ws += t.wt[k];
         }
         for (int k = 0; k < 4; ++k) {
-            wt[k] /= ws;
-            idx[k] = wrapIdx(i0 + k - 1, (int)n, wrap);
+            t.wt[k] /= ws;
+            t.idx[k] = wrapIdx(i0 + k - 1, (int)n, wrap);
         }
+        return t;
     };
-    // horizontal pass: h rows x ow
-    std::vector<float> tmp((size_t)ow * h * kAll);
-    for (uint32_t ox = 0; ox < ow; ++ox) {
-        float wt[4];
-        int xi[4];
-        taps(ox, w, wrapX, wt, xi);
-        for (uint32_t y = 0; y < h; ++y) {
-            float* t = &tmp[((size_t)y * ow + ox) * kAll];
-            for (int c = 0; c < kP; ++c) {
-                float acc = 0;
-                for (int k = 0; k < 4; ++k)
-                    acc += wt[k] * pm[((size_t)y * w + xi[k]) * kAll + c];
-                t[c] = acc;
-            }
-            for (int c = 0; c < 3; ++c) {
-                float lo = 1e9f, hi = -1e9f;
-                for (int k = 0; k < 4; ++k) {
-                    lo = std::min(lo, pm[((size_t)y * w + xi[k]) * kAll + kMin + c]);
-                    hi = std::max(hi, pm[((size_t)y * w + xi[k]) * kAll + kMax + c]);
-                }
-                t[kMin + c] = lo;
-                t[kMax + c] = hi;
-            }
+    std::vector<Taps> across(ow);
+    for (uint32_t ox = 0; ox < ow; ++ox)
+        across[ox] = taps(ox, w, wrapX);
+    const auto filter = [](const Texel& a, const Texel& b, const Texel& c, const Texel& d, const float wt[4]) {
+        const Lanes zero = Lanes::of(0.0f), w0 = Lanes::of(wt[0]), w1 = Lanes::of(wt[1]), w2 = Lanes::of(wt[2]),
+                    w3 = Lanes::of(wt[3]);
+        Texel t;
+        t.weighted = zero + w0 * a.weighted + w1 * b.weighted + w2 * c.weighted + w3 * d.weighted;
+        t.plain = zero + w0 * a.plain + w1 * b.plain + w2 * c.plain + w3 * d.plain;
+        t.lo = smaller(smaller(a.lo, b.lo), smaller(c.lo, d.lo));
+        t.hi = larger(larger(a.hi, b.hi), larger(c.hi, d.hi));
+        return t;
+    };
+    out.resize((size_t)ow * oh);
+
+    // Output rows [first, last). Only the rows the filters reach are kept: four source rows filtered across, and three
+    // output rows of colour for the unsharp mask.
+    const auto rows = [&](uint32_t first, uint32_t last) {
+        std::vector<Texel> texels(w), wide[4];
+        RowSlots<4> wideRows;
+        for (auto& r : wide)
+            r.resize(ow);
+        // One output row before the unsharp mask, with the neighbour of each end beside it: alpha-weighted colour
+        // (where any alpha) and plain colour (1 in the fourth lane), the ramp weight, and the alpha.
+        struct ColourRow {
+            std::vector<Lanes> weighted, plain;
+            std::vector<float> ramp, alpha;
+        } colour[3];
+        RowSlots<3> colourRows;
+        for (auto& r : colour) {
+            r.weighted.resize(ow + 2);
+            r.plain.resize(ow + 2);
+            r.ramp.resize(ow + 2);
+            r.alpha.resize(ow);
         }
-    }
-    // vertical pass + un-premultiply: alpha-weighted colour (where any alpha), plain colour, alpha and the ramp weight
-    const size_t on = (size_t)ow * oh;
-    std::vector<float> wcol(on * 3), scol(on * 3), al(on), cw(on);
-    for (uint32_t oy = 0; oy < oh; ++oy) {
-        float wt[4];
-        int yi[4];
-        taps(oy, h, wrapY, wt, yi);
-        for (uint32_t ox = 0; ox < ow; ++ox) {
-            float acc[kP] = {}, lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
-            for (int k = 0; k < 4; ++k) {
-                const float* t = &tmp[((size_t)yi[k] * ow + ox) * kAll];
-                for (int c = 0; c < kP; ++c)
-                    acc[c] += wt[k] * t[c];
-                for (int c = 0; c < 3; ++c) {
-                    lo[c] = std::min(lo[c], t[kMin + c]);
-                    hi[c] = std::max(hi[c], t[kMax + c]);
-                }
+        const auto filterAcross = [&](int y, std::vector<Texel>& to) {
+            for (uint32_t x = 0; x < w; ++x) {
+                const uint32_t c = src[(size_t)y * w + x];
+                // GS textures can carry useful RGB with every alpha byte zero (CT24, TEXA=0, or TCC disabled): such a
+                // texture is filtered as opaque.
+                const float a = maxA ? (float)(c >> 24) / aMax : 1.0f;
+                const Lanes rgb = Lanes::of((float)(c & 255), (float)((c >> 8) & 255), (float)((c >> 16) & 255), 1.0f);
+                texels[x] = {rgb * Lanes::of(a), rgb, a > 0.0f ? rgb : Lanes::of(1e9f),
+                             a > 0.0f ? rgb : Lanes::of(-1e9f)};
             }
-            const size_t i = (size_t)oy * ow + ox;
-            al[i] = std::clamp(acc[3], 0.0f, 1.0f);
-            cw[i] = std::clamp(acc[3] / kStraightRamp, 0.0f, 1.0f);
-            for (int c = 0; c < 3; ++c) {
-                const float plain = acc[4 + c];
+            for (uint32_t ox = 0; ox < ow; ++ox) {
+                const Taps& t = across[ox];
+                to[ox] = filter(texels[t.idx[0]], texels[t.idx[1]], texels[t.idx[2]], texels[t.idx[3]], t.wt);
+            }
+        };
+        const Lanes zero = Lanes::of(0.0f), full = Lanes::of(255.0f), rgbOnly = Lanes::of(1.0f, 1.0f, 1.0f, 0.0f),
+                    one4 = Lanes::of(0.0f, 0.0f, 0.0f, 1.0f);
+        const auto fillColour = [&](int oy, ColourRow& to) {
+            const Taps t = taps((uint32_t)oy, h, wrapY);
+            const Texel* from[4];
+            for (int k = 0; k < 4; ++k) {
+                bool fresh;
+                const int slot = wideRows.find(t.idx[k], t.idx, 4, fresh);
+                if (fresh)
+                    filterAcross(t.idx[k], wide[slot]);
+                from[k] = wide[slot].data();
+            }
+            for (uint32_t ox = 0; ox < ow; ++ox) {
+                const Texel p = filter(from[0][ox], from[1][ox], from[2][ox], from[3][ox], t.wt);
+                const float a = p.weighted.last(), ramp = std::clamp(a / kStraightRamp, 0.0f, 1.0f);
                 // Where the bicubic lobes leave little alpha, un-premultiplying rings far outside the colours of the
                 // footprint: keep it inside their range, widened by the plain colour so an opaque texture (where both
                 // agree) keeps its bicubic sharpness.
-                float weighted = cw[i] > 0.0f ? acc[c] / acc[3] : plain;
-                if (lo[c] <= hi[c])
-                    weighted = std::clamp(weighted, std::min(lo[c], plain), std::max(hi[c], plain));
-                wcol[i * 3 + c] = std::clamp(weighted, 0.0f, 255.0f);
-                scol[i * 3 + c] = std::clamp(plain, 0.0f, 255.0f);
+                const Lanes raw = ramp > 0.0f ? p.weighted / Lanes::of(a) : p.plain;
+                const Lanes kept = smaller(larger(raw, smaller(p.lo, p.plain)), larger(p.hi, p.plain));
+                const Lanes weighted = chooseOrdered(p.lo, p.hi, kept, raw);
+                to.weighted[ox + 1] = smaller(larger(weighted, zero), full) * rgbOnly + one4;
+                to.plain[ox + 1] = smaller(larger(p.plain, zero), full) * rgbOnly + one4;
+                to.ramp[ox + 1] = ramp;
+                to.alpha[ox] = std::clamp(a, 0.0f, 1.0f);
+            }
+            const uint32_t before = wrapX ? ow : 1, after = wrapX ? 1 : ow;
+            to.weighted[0] = to.weighted[before];
+            to.weighted[ow + 1] = to.weighted[after];
+            to.plain[0] = to.plain[before];
+            to.plain[ow + 1] = to.plain[after];
+            to.ramp[0] = to.ramp[before];
+            to.ramp[ow + 1] = to.ramp[after];
+        };
+        // Unsharp mask (3x3 binomial blur at the output resolution) on each colour, then the ramp blends them. The
+        // blur of the alpha-weighted colour only takes neighbours that carry alpha, so a cut-out edge is not sharpened
+        // against the colour under its transparent texels.
+        const Lanes amount = Lanes::of(0.45f);
+        static const float k3[3] = {0.25f, 0.5f, 0.25f};
+        for (int y = (int)first; y < (int)last; ++y) {
+            const int need[3] = {wrapIdx(y - 1, (int)oh, wrapY), y, wrapIdx(y + 1, (int)oh, wrapY)};
+            const ColourRow* row[3];
+            for (int k = 0; k < 3; ++k) {
+                bool fresh;
+                const int slot = colourRows.find(need[k], need, 3, fresh);
+                if (fresh)
+                    fillColour(need[k], colour[slot]);
+                row[k] = &colour[slot];
+            }
+            uint32_t* to = &out[(size_t)y * ow];
+            for (uint32_t x = 1; x <= ow; ++x) {
+                const float k = row[1]->ramp[x];
+                Lanes vw = zero, vs = zero;
+                if (k > 0.0f) {
+                    Lanes blur = zero;
+                    for (int dy = 0; dy < 3; ++dy)
+                        for (int dx = 0; dx < 3; ++dx)
+                            blur = blur + Lanes::of(k3[dy] * k3[dx] * row[dy]->ramp[x + dx - 1]) *
+                                              row[dy]->weighted[x + dx - 1];
+                    const Lanes c = row[1]->weighted[x];
+                    const float bw = blur.last();
+                    vw = c + (bw > 0.0f ? amount * (c - blur / Lanes::of(bw)) : zero);
+                }
+                if (k < 1.0f) {
+                    Lanes blur = zero;
+                    for (int dy = 0; dy < 3; ++dy)
+                        for (int dx = 0; dx < 3; ++dx)
+                            blur = blur + Lanes::of(k3[dy] * k3[dx]) * row[dy]->plain[x + dx - 1];
+                    const Lanes c = row[1]->plain[x];
+                    vs = c + amount * (c - blur / Lanes::of(blur.last()));
+                }
+                const Lanes v = smaller(larger(vw * Lanes::of(k) + vs * Lanes::of(1.0f - k), zero), full);
+                const uint32_t a = (uint32_t)std::clamp(row[1]->alpha[x - 1] * aMax + 0.5f, 0.0f, (float)maxA);
+                to[x - 1] = (v + Lanes::of(0.5f)).rgb() | (a << 24);
             }
         }
-    }
-    // Unsharp mask (3x3 binomial blur at the output resolution) on each colour, then the ramp blends them. The blur
-    // of the alpha-weighted colour only takes neighbours that carry alpha, so a cut-out edge is not sharpened against
-    // the colour under its transparent texels.
-    const float amount = 0.45f;
-    out.resize(on);
-    auto cidx = [&](int x, int y) {
-        x = wrapIdx(x, (int)ow, wrapX);
-        y = wrapIdx(y, (int)oh, wrapY);
-        return (size_t)y * ow + x;
     };
-    static const float k3[3] = {0.25f, 0.5f, 0.25f};
-    auto sharpen = [&](const std::vector<float>& col, int x, int y, bool alphaWeighted, float v[3]) {
-        const size_t i = (size_t)y * ow + x;
-        float blur[3] = {}, bw = 0;
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx) {
-                const size_t j = cidx(x + dx, y + dy);
-                const float wgt = k3[dy + 1] * k3[dx + 1] * (alphaWeighted ? cw[j] : 1.0f);
-                bw += wgt;
-                for (int c = 0; c < 3; ++c)
-                    blur[c] += wgt * col[j * 3 + c];
-            }
-        for (int c = 0; c < 3; ++c)
-            v[c] = col[i * 3 + c] + (bw > 0.0f ? amount * (col[i * 3 + c] - blur[c] / bw) : 0.0f);
-    };
-    for (int y = 0; y < (int)oh; ++y)
-        for (int x = 0; x < (int)ow; ++x) {
-            const size_t i = (size_t)y * ow + x;
-            const float k = cw[i];
-            float vw[3] = {}, vs[3] = {};
-            if (k > 0.0f)
-                sharpen(wcol, x, y, true, vw);
-            if (k < 1.0f)
-                sharpen(scol, x, y, false, vs);
-            uint32_t o = 0;
-            for (int c = 0; c < 3; ++c) {
-                const float v = std::clamp(vw[c] * k + vs[c] * (1.0f - k), 0.0f, 255.0f);
-                o |= (uint32_t)(v + 0.5f) << (8 * c);
-            }
-            const uint32_t a = (uint32_t)std::clamp(al[i] * aMax + 0.5f, 0.0f, (float)maxA);
-            out[i] = o | (a << 24);
-        }
+    inRows(share, oh, rows);
 }
 } // namespace
 
 void upscale(const uint32_t* src, uint32_t w, uint32_t h, uint32_t factor, Algo algo, bool wrapX, bool wrapY,
-             std::vector<uint32_t>& out) {
+             std::vector<uint32_t>& out, const RowSharer* share) {
     uint32_t N = 1;
     while (N * 2 <= factor && N < 8)
         N *= 2;
@@ -597,7 +723,7 @@ void upscale(const uint32_t* src, uint32_t w, uint32_t h, uint32_t factor, Algo 
     if (algo == Algo::Auto)
         algo = classify(analyse(src, w, h));
     if (algo == Algo::Smooth) {
-        smoothUpscale(src, w, h, N, wrapX, wrapY, out);
+        smoothUpscale(src, w, h, N, wrapX, wrapY, out, share);
         return;
     }
     // xBRZ on ARGB (alpha rescaled to 0..255 when the texture uses the GS 0..0x80 range)
@@ -611,7 +737,7 @@ void upscale(const uint32_t* src, uint32_t w, uint32_t h, uint32_t factor, Algo 
     uint32_t cw = w, ch = h, cur = 1;
     while (cur < N) {
         const int step = (N / cur >= 4) ? 4 : 2;
-        xbrzPass(a.data(), cw, ch, step, wrapX, wrapY, b);
+        xbrzPass(a.data(), cw, ch, step, wrapX, wrapY, b, share);
         a.swap(b);
         cw *= step;
         ch *= step;
@@ -627,6 +753,18 @@ void downsample2x(const uint32_t* src, uint32_t w, uint32_t h, std::vector<uint3
     out.resize((size_t)nw * nh);
     for (uint32_t y = 0; y < nh; ++y)
         for (uint32_t x = 0; x < nw; ++x) {
+            if (w > 1 && h > 1) {
+                // Four texels of one alpha above 0: the weights cancel out and leave the rounded plain average.
+                const uint32_t* const top = src + (size_t)(y * 2) * w + x * 2;
+                const uint32_t c0 = top[0], c1 = top[1], c2 = top[w], c3 = top[w + 1];
+                if ((((c0 ^ c1) | (c0 ^ c2) | (c0 ^ c3)) >> 24) == 0 && (c0 >> 24) != 0) {
+                    const uint32_t rb = (c0 & 0xFF00FFu) + (c1 & 0xFF00FFu) + (c2 & 0xFF00FFu) + (c3 & 0xFF00FFu);
+                    const uint32_t g = ((c0 >> 8) & 255) + ((c1 >> 8) & 255) + ((c2 >> 8) & 255) + ((c3 >> 8) & 255);
+                    out[(size_t)y * nw + x] =
+                        (c0 & 0xFF000000u) | (((rb + 0x20002u) >> 2) & 0xFF00FFu) | (((g + 2) >> 2) << 8);
+                    continue;
+                }
+            }
             uint32_t sa = 0, sr = 0, sg = 0, sb = 0, n = 0, wsum = 0;
             for (uint32_t dy = 0; dy < 2; ++dy)
                 for (uint32_t dx = 0; dx < 2; ++dx) {
@@ -1707,6 +1845,48 @@ void Pool::submit(std::function<void()> job, bool urgent) {
         (urgent ? m_urgent : m_q).push_back(std::move(job));
     }
     m_cv.notify_one();
+}
+
+void Pool::shareRows(uint32_t count, const std::function<void(uint32_t, uint32_t)>& rows) {
+    // A few more parts than threads, so that one slow thread does not hold up the rest.
+    const uint32_t helpers = (uint32_t)m_threads.size(), parts = std::min(count, (helpers + 1) * 3);
+    if (!helpers || parts < 2) {
+        rows(0, count);
+        return;
+    }
+    // Shared with the helpers: one that only starts after every part is taken finds nothing to do and never touches
+    // `rows`, which is gone by then.
+    struct Work {
+        std::atomic<uint32_t> next{0};
+        uint32_t left = 0;
+        std::mutex mu;
+        std::condition_variable done;
+        std::exception_ptr error;
+    };
+    const auto work = std::make_shared<Work>();
+    work->left = parts;
+    const auto take = [work, parts, count, &rows] {
+        for (uint32_t i; (i = work->next.fetch_add(1)) < parts;) {
+            std::exception_ptr error;
+            try {
+                rows((uint32_t)((uint64_t)count * i / parts), (uint32_t)((uint64_t)count * (i + 1) / parts));
+            } catch (...) {
+                error = std::current_exception();
+            }
+            std::lock_guard<std::mutex> lk(work->mu);
+            if (error)
+                work->error = error;
+            if (--work->left == 0)
+                work->done.notify_all();
+        }
+    };
+    for (uint32_t i = 0; i < std::min(helpers, parts - 1); ++i)
+        submit(take, true);
+    take();
+    std::unique_lock<std::mutex> lk(work->mu);
+    work->done.wait(lk, [&] { return work->left == 0; });
+    if (work->error)
+        std::rethrow_exception(work->error);
 }
 
 } // namespace gsr::texup

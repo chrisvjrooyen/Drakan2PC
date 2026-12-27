@@ -3,6 +3,7 @@
 //   gsr_test_texup --file in.png --factor 4 --algo xbrz|smooth|auto --out out.png [--wrap]   upscale one image (timing
 //   printed)
 #include "gs_texup.h"
+#include "texup_reference.h"
 
 #include <atomic>
 #include <chrono>
@@ -125,6 +126,76 @@ int main(int argc, char** argv) {
             release = true;
         } // joins after draining both lanes
         CHECK((order == std::vector<int>{10, 11, 1, 2}), "urgent pool jobs run before queued background jobs");
+    }
+    // The four-lane smooth upscaler gives the pixels of the plain one, and work shared out over threads gives the
+    // pixels of one thread, also while every worker is busy.
+    {
+        Pool pool(3);
+        const RowSharer share = [&](uint32_t n, const std::function<void(uint32_t, uint32_t)>& rows) {
+            pool.shareRows(n, rows);
+        };
+        uint32_t seed = 12345;
+        const auto random = [&] { return (seed = seed * 1664525u + 1013904223u) >> 8; };
+        int smoothDiffer = 0, sharedDiffer = 0, mipDiffer = 0, images = 0;
+        const uint32_t sizes[][2] = {{1, 1}, {2, 5}, {8, 8}, {16, 4}, {33, 17}, {64, 64}, {128, 32}};
+        for (const auto& size : sizes)
+            for (int kind = 0; kind < 5; ++kind)
+                for (int wrap = 0; wrap < 4; ++wrap)
+                    for (uint32_t factor : {2u, 4u, 8u}) {
+                        const uint32_t w = size[0], h = size[1];
+                        std::vector<uint32_t> img((size_t)w * h), plain, now, shared;
+                        for (uint32_t i = 0; i < img.size(); ++i) {
+                            const uint32_t x = i % w, y = i / w, noise = random();
+                            const uint32_t alpha[5] = {0x80, 0, noise & 0x80, (noise >> 3) & 0xFF, x * 0x80 / w};
+                            img[i] = kind == 2 ? px((x / 3 & 1) * 200, (y / 3 & 1) * 90, 40, alpha[kind])
+                                               : (noise & 0x3F3F3F) + px(x * 2 & 127, y * 3 & 127, 60, alpha[kind]);
+                        }
+                        ++images;
+                        texup_reference::downsample2x(img.data(), w, h, plain);
+                        downsample2x(img.data(), w, h, now);
+                        mipDiffer += plain != now;
+                        texup_reference::smoothUpscale(img.data(), w, h, factor, wrap & 1, wrap & 2, plain);
+                        upscale(img.data(), w, h, factor, Algo::Smooth, wrap & 1, wrap & 2, now);
+                        smoothDiffer += plain != now;
+                        upscale(img.data(), w, h, factor, Algo::Smooth, wrap & 1, wrap & 2, shared, &share);
+                        sharedDiffer += shared != now;
+                        upscale(img.data(), w, h, factor, Algo::XBrz, wrap & 1, wrap & 2, now);
+                        upscale(img.data(), w, h, factor, Algo::XBrz, wrap & 1, wrap & 2, shared, &share);
+                        sharedDiffer += shared != now;
+                    }
+        std::printf("  %d images: smooth differs from the plain version in %d, shared from one thread in %d\n", images,
+                    smoothDiffer, sharedDiffer);
+        CHECK(smoothDiffer == 0, "the four-lane smooth upscale gives the pixels of the plain one");
+        CHECK(mipDiffer == 0, "the box filter's short way gives the pixels of the long one");
+        CHECK(sharedDiffer == 0, "an upscale shared over threads gives the pixels of one thread");
+
+        std::atomic<bool> release{false};
+        std::atomic<int> busy{0};
+        for (int i = 0; i < 3; ++i)
+            pool.submit([&] {
+                ++busy;
+                while (!release)
+                    std::this_thread::yield();
+            });
+        while (busy < 3)
+            std::this_thread::yield();
+        std::vector<int> hits(100, 0);
+        pool.shareRows(100, [&](uint32_t a, uint32_t b) {
+            for (; a < b; ++a)
+                ++hits[a];
+        });
+        CHECK(hits == std::vector<int>(100, 1), "rows are shared out while every worker is busy");
+        release = true;
+        bool thrown = false;
+        try {
+            pool.shareRows(100, [](uint32_t a, uint32_t) {
+                if (a == 0)
+                    throw std::bad_alloc();
+            });
+        } catch (const std::bad_alloc&) {
+            thrown = true;
+        }
+        CHECK(thrown, "a failed part of shared work reaches the caller");
     }
     std::string in, out, algo = "auto";
     uint32_t factor = 2;
