@@ -69,3 +69,27 @@ record was too wide, and no step in play took more than 8 ms (six runs in all). 
 Pictures, GTX 1050 Ti, `gsr_test_vertex_records`: 0 of 1,866 colour frames and 0 of 354 depth pictures differ, with the
 default, with `GSR_VP_SPLIT_ALL=1` (478 batches halved) and with `GSR_VP_SPLIT_ALL=2` (the records evaluated on the
 CPU). Not run on Intel, where the path is off by default.
+
+## Intel again: the pictures pass, the speed does not (later the same day)
+
+`gsr_test_vertex_records` on the UHD 630 with nothing else running:
+
+| Scale | Colour frames | Depth pictures | Checks |
+|---|---|---|---|
+| 1 | 622, 0 differ | 118, 0 differ | 3,350, 0 failed |
+| 3 | 622, 0 differ | 118, 0 differ | 3,350, 0 failed |
+| 8, two runs | 583, 0 differ | 114, 1 and 0 differ | 3,393, 46 and 45 failed |
+
+At scale 8 the device is removed with `DXGI_ERROR_DEVICE_HUNG` in frame 30 of both runs, so the failure above was not
+caused by the load on the PC. The target is 5120x4096 there. That the frame only takes longer than Windows allows is
+likely, not shown. The game's automatic scale on this chip is 1.
+
+Tundra C, no frame limit, three runs each in turn, median (range), after the native skinning:
+
+| Vertices | fps | 1 % low ms | VU1 worker ms | Present ms |
+|---|---|---|---|---|
+| cpu | 80.5 (75.7 to 81.6) | 17.8 (17.6 to 19.3) | 10.8 | 0.4 |
+| gpu | 76.1 (76.0 to 76.2) | 17.6 (15.8 to 18.2) | 8.2 | 6.6 |
+
+The worker saves 2.6 ms and the chip becomes the limit. Intel therefore stays off the list for its speed; the pictures
+are no longer the reason at scales up to 3.
