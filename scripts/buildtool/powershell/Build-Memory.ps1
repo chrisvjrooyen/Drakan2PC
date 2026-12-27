@@ -183,12 +183,17 @@ public sealed class DrakanBuildMemory : IDisposable {
 '@
 }
 
+# Critically low, in bytes: 8 % of the memory, between 768 MB and 2 GB. Every number is 64-bit: 768MB alone is an Int32,
+# and [Math]::Max then takes Int32 for both and fails from 25 GB of memory on (issue 60).
+function Get-BuildMemoryLimit([uint64]$TotalBytes) {
+    [Math]::Min([uint64]2GB, [Math]::Max([uint64]768MB, [uint64]($TotalBytes * 0.08)))
+}
+
 # Starts the watcher, or returns $null where this build has no job of its own. -CanChunk: smaller chunks are still
 # possible, so a large last compiler may be ended after 30 seconds without memory.
 function Start-BuildMemoryWatch([string]$Log, [switch]$Echo, [switch]$CanChunk) {
     if ($env:OS -ne 'Windows_NT' -or -not [DrakanBuildJob]::Enter()) { return $null }
-    # Critically low: 8 % of the memory, between 768 MB and 2 GB. Continue at twice that.
-    $low = [uint64][Math]::Min(2GB, [Math]::Max(768MB, [DrakanBuildMemory]::TotalBytes() * 0.08))
+    $low = Get-BuildMemoryLimit ([DrakanBuildMemory]::TotalBytes()) # compilers continue at twice that
     $stop = if ($CanChunk) { [uint64]1.5GB } else { [uint64]0 }
     [DrakanBuildMemory]::new('cl.exe', $low, 2 * $low, $stop, 30000, 1000, $Log, [bool]$Echo, $null)
 }

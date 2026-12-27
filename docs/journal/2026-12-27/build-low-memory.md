@@ -29,3 +29,10 @@ inheritance.
 - The watcher has been tested with stand-in processes and made-up memory figures, not yet in a real shortage.
 - The rest of the same build then ran with it (3 compilers, slices one by one): largest cl 2.8 GB, all compilers together
   3.8 GB, never less than 4.6 GB free. The watcher had nothing to do, so this shows only that it leaves a normal build alone.
+
+## Correction: the build stopped at once on PCs with 25 GB of memory or more (issue 60)
+
+v0.1.115 failed at step 5 with "Value was either too large or too small for an Int32". The limit was worked out with
+`[Math]::Max(768MB, <double>)`: `768MB` is an Int32, so PowerShell chose the Int32 overload, and 8 % of 25 GB no longer
+fits. The laptop above has 16 GB, and the tests made their own watcher with made-up limits, so neither showed it. The
+limit is now 64-bit throughout (`Get-BuildMemoryLimit`), tested from 0 to 2048 GB, and one test starts the real watcher.

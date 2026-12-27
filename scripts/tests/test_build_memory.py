@@ -63,6 +63,14 @@ class WatchTests(unittest.TestCase):
         self.assertIn("PASSED", out)
         return out
 
+    def test_the_watcher_starts_with_the_memory_of_this_pc(self):
+        self.watch("""
+            $m = Start-BuildMemoryWatch ''
+            if ($m -isnot [DrakanBuildMemory]) { throw "no watcher: $m" }
+            $m.Dispose()
+            'PASSED'
+        """)
+
     def test_low_memory_pauses_the_newest_and_continues_them_later(self):
         self.watch("""
             $w = @(Start-Worker; Start-Worker; Start-Worker)
@@ -158,6 +166,11 @@ class WatchTests(unittest.TestCase):
 
 @unittest.skipUnless(PWSH, "PowerShell 7 (pwsh) not on PATH")
 class PolicyTests(unittest.TestCase):
+    def test_the_low_memory_limit_for_small_and_large_pcs(self):
+        out = run("foreach ($gb in 0, 8, 16, 25, 32, 64, 128, 2048) { Get-BuildMemoryLimit ($gb * 1GB) }")
+        low, high = 768 << 20, 2 << 30
+        self.assertEqual([int(v) for v in out.split()], [low, low, round((16 << 30) * 0.08)] + [high] * 5)
+
     def test_fewer_compilers_first_then_smaller_chunks_then_stop(self):
         out = run("""
             $s = [pscustomobject]@{ Jobs = 2; CompilerProcesses = 4; VuChunk = 8 }
