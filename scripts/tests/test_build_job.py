@@ -59,6 +59,9 @@ class BuildJobTests(unittest.TestCase):
     def test_killing_the_builder_ends_its_children(self):
         builder, child = self.start_builder("")
         self.assertTrue(alive(child))
+        # Under PowerShell from the Store a new child joins the job up to 0.2 s after it starts (Build-Job.ps1); one
+        # started just before the end finishes on its own.
+        time.sleep(1.5)
         subprocess.run(["taskkill", "/F", "/PID", str(builder.pid)], capture_output=True, check=True)
         builder.wait(10)
         self.assertTrue(self.wait_gone(child), "the compiler stand-in kept running after the builder ended")
