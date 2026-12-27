@@ -2206,6 +2206,62 @@ static void staleTargetTextureTest(Config cfg) {
         expectPixel(img, 32 * sc, 56 * sc, 0, 255, 0, 3, "upload over read back rows: lower half");
         expectTrue(gs->stats().rtSamples == before, "upload over read back rows of a dirty target is decoded");
     }
+    {
+        // The game stops drawing into the target and uploads a texture over its upper half one frame later, while the
+        // GPU may still be busy with the copy made for the readback: patched or read back, the texture must come from
+        // memory and the lower half must keep the drawing.
+        int wrongTexture = 0, wrongDrawing = 0, sampled = 0;
+        for (uint32_t turn = 0; turn < 24; ++turn) {
+            const uint8_t shade = (uint8_t)(100 + turn * 6);
+            Gif a;
+            setup(a);
+            fill(a, 0x20, 2, 128, 0, 0, shade);
+            a.ad({{FRAME_1, 0x20ull | (2ull << 16)}}); // a shaded triangle leaves the target owned by the GPU
+            a.tag(3, true, true, mkPrim(3, 1, 0, 0, 0, 0), 0, 2, 0x51);
+            a.qw(shade, 0 | (0x80ull << 32));
+            a.qw(xy(0, 0), 0);
+            a.qw(shade, 0 | (0x80ull << 32));
+            a.qw(xy(256, 0), 0);
+            a.qw(shade, 0 | (0x80ull << 32));
+            a.qw(xy(0, 256), 0);
+            gs->submitGifPacket(GifPath::Path3, a.d.data(), (uint32_t)a.d.size());
+            for (int idle = 0; idle < 2; ++idle) {
+                Gif b;
+                setup(b);
+                for (int k = 0; k < 40; ++k)
+                    fill(b, 0, 1, 64, 10, 10, 10);
+                gs->submitGifPacket(GifPath::Path3, b.d.data(), (uint32_t)b.d.size());
+                gs->vsync(true);
+            }
+            const uint32_t colour = 0x80000000u | ((turn * 9 + 20) << 8) | 200u;
+            std::vector<uint8_t> px(128 * 64 * 4);
+            for (size_t p = 0; p < px.size(); p += 4)
+                std::memcpy(&px[p], &colour, 4);
+            Gif g;
+            setup(g);
+            uploadImage(g, 0x20u * 32u, 2, 0, 0, 0, 128, 64, px);
+            fill(g, 0, 1, 64, 0, 0, 0);
+            g.ad({{TEX1_1, 0},
+                  {CLAMP_1, 0},
+                  {TEX0_1, mkTex0(0x20u * 32u, 2, 0, 7, 6, 0, 1, 0, 0, 0, 0, 0)},
+                  {PRIM, mkPrim(6, 0, 1, 0, 0, 1)}});
+            sprite(g, 0, 0, 64, 64, 0x80, 0x80, 0x80, 0x80, 0, (int)mkPrim(6, 0, 1, 0, 0, 1), 0, 0, 128, 64);
+            const uint64_t before = gs->stats().rtSamples;
+            gs->submitGifPacket(GifPath::Path3, g.d.data(), (uint32_t)g.d.size());
+            sampled += gs->stats().rtSamples != before;
+            if (!present(img)) {
+                ++g_fail;
+                return;
+            }
+            const uint8_t* const at = &img.rgba[(size_t(32 * sc) * img.width + 32 * sc) * 4];
+            wrongTexture += std::abs(at[0] - 200) > 3 || std::abs(at[1] - int(turn * 9 + 20)) > 3 || at[2] > 3;
+            wrongDrawing += (gs->readVram(0, 0x20u * 32u, 2, 20, 100) & 0xFFFFFFu) != shade ||
+                            (gs->readVram(0, 0x20u * 32u, 2, 20, 20) & 0xFFFFFFu) != (colour & 0xFFFFFFu);
+        }
+        expectTrue(sampled == 0, "texture uploaded over a target just abandoned is decoded from memory");
+        expectTrue(wrongTexture == 0, "texture uploaded over a target just abandoned is shown");
+        expectTrue(wrongDrawing == 0, "drawing beside that texture reaches memory unchanged");
+    }
 }
 
 // A small scratch target is allocated with 512 rows but the game draws only its first 64 or 128; the rows below are
