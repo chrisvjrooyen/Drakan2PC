@@ -589,10 +589,11 @@ inline void install(PS2Runtime& rt) {
     const bool knownStoreImage = rt.hasFunction(kStoreImage);
     const bool frameQueue = drakan_cfg::getBool("video", "frame_queue", nullptr, false);
     using ReadbackMode = ps2x_readback::Mode;
-    const auto readbackDefault = frameQueue        ? ReadbackMode::Late
-                                 : knownStoreImage ? ReadbackMode::Eager
-                                                   : ReadbackMode::Poll;
+    // The only per-frame read is the 32 row probe image of a light: its bytes of the frame before cost no wait for the
+    // workers (docs/journal/2026-12-27/late-readback.md). PS2X_READBACK=eager waits for the current ones.
+    const auto readbackDefault = frameQueue || knownStoreImage ? ReadbackMode::Late : ReadbackMode::Poll;
     ps2x_readback::configuredMode().store(readbackDefault, std::memory_order_relaxed);
+    ps2x_readback::configuredFrameQueue().store(frameQueue, std::memory_order_relaxed);
     const char* metricsValue = std::getenv("DRAKAN_FRAME_METRICS");
     const bool metrics = metricsValue && std::atoi(metricsValue) != 0;
     drakan_presentation::g_frameMetrics.enable(metrics);

@@ -33,10 +33,15 @@
 namespace ps2x_readback {
 enum class Mode { Poll, Eager, Late };
 
-// The PAL port configures Eager at startup for its known store-image routine. Frame queue opts in to Late and
-// PS2X_FRAME_QUEUE=1. The two environment overrides still take precedence independently.
+// The PAL port configures Late at startup for its known store-image routine; the frame queue is a separate choice
+// (drakan.ini [video] frame_queue) and implies Late. The two environment overrides take precedence independently.
 inline std::atomic<Mode>& configuredMode() {
     static std::atomic<Mode> value{Mode::Poll};
+    return value;
+}
+
+inline std::atomic<bool>& configuredFrameQueue() {
+    static std::atomic<bool> value{false};
     return value;
 }
 
@@ -100,7 +105,7 @@ inline bool frameQueue() {
     }();
     if (fromEnvironment >= 0)
         return fromEnvironment == 1;
-    return configuredMode().load(std::memory_order_relaxed) == Mode::Late;
+    return configuredFrameQueue().load(std::memory_order_relaxed);
 }
 
 // How many flipped frames may be unfinished when the game goes on after a flip with the frame queue: this one and the

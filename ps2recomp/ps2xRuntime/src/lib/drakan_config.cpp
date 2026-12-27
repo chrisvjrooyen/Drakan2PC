@@ -195,8 +195,8 @@ constexpr Entry kEntries[] = {
      "1 = with vsync or frame_limit = auto, advance the world by whole display refreshes per frame (smooth motion; "
      "total game time unchanged); restart required (env DRAKAN_TICK_SNAP)"},
     {"video", "frame_queue", "0",
-     "experimental: 1 = the game's per-frame picture read-back and its display commits no longer stop the game "
-     "thread (steadier frame times; the game sees that small read-back picture one frame late); 0 = original; "
+     "experimental: 1 = the game's display commits no longer stop the game thread; 0 = default (the small per-frame "
+     "picture read-back never stops it; env PS2X_READBACK=eager waits for it again); "
      "restart required (env PS2X_FRAME_QUEUE=1 with PS2X_READBACK=late)"},
     {"video", "flip_on_submit", "0",
      "1 = show each finished frame as soon as the game hands it over; 0 = original (the frame may wait for the "
