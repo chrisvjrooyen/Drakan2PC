@@ -86,8 +86,13 @@ bool D3D11Backend::Impl::stretchDepth(DepthBuf& depth, uint32_t sourceW, uint32_
     std::memcpy(mapped.pData, params, sizeof(params));
     ctx->Unmap(cbPresent.Get(), 0);
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    gpuPasses.checkpoint("depth copy");
     ctx->CopyResource(depth.copy.Get(), depth.tex.Get());
+    gpuPasses.checkpoint("depth stretch draw");
     ctx->OMSetRenderTargets(0, nullptr, depth.dsv.Get());
+    // The world's draws leave a two-source blend bound. Intel UHD 630 hangs when a shader without a second colour is
+    // drawn with it (docs/journal/2026-12-28/fsr-intel-hang.md), even with no colour target.
+    ctx->OMSetBlendState(blendOff.Get(), nullptr, 0xffffffffu);
     ctx->OMSetDepthStencilState(getDepthState(D3D11_COMPARISON_ALWAYS, true), 0);
     const D3D11_VIEWPORT vp{0, 0, (float)destW, (float)destH, 0, 1};
     const D3D11_RECT sc{0, 0, (LONG)destW, (LONG)destH};
@@ -208,7 +213,9 @@ void D3D11Backend::Impl::enterTemporalWorld(RT& rt, uint32_t zbp, float zmax, ui
             rt.wjx = rt.wjy = 0;
             return;
         }
+        gpuPasses.checkpoint("backdrop copy");
         auto* image = snapshot(rt, nullptr);
+        gpuPasses.checkpoint("backdrop stretch");
         if (!tp->stretch(image, rt.w * scale, rt.h * scale, geometry.outW, geometry.outH, rt.rtv.Get(),
                          geometry.renderW, geometry.renderH, true, true)) {
             ctx->OMSetRenderTargets(0, nullptr, nullptr);

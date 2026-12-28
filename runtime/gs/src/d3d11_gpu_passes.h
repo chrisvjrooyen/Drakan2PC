@@ -9,8 +9,10 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <chrono>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace gsr {
@@ -24,11 +26,23 @@ public:
         m_on = device && context;
     }
     bool on() const { return m_on; }
+    // GSR_GPU_PASS_WAIT=1: the CPU waits for the GPU at the end of every pass and names one that takes 250 ms or
+    // fails. Slow; for a card that hangs, where the trail only lists what was sent to it.
+    void waitAfterEachPass(ID3D11Device* device, ID3D11DeviceContext* context) {
+        m_waitContext = context;
+        const D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
+        if (device && context)
+            device->CreateQuery(&desc, &m_waitQuery);
+    }
     gpupass::Pass current() const { return m_current; }
     WorkTrail trail; // always on, whether the passes are timed or not
 
+    // GSR_GPU_PASS_WAIT: waits inside a pass too, so that the step before `step` gets a line of its own.
+    void checkpoint(const char* step) { finishPass(step); }
+
     // From here on the GPU works for `pass`. worldBegin: the engine opens a world here.
     void mark(gpupass::Pass pass, bool worldBegin = false) {
+        finishPass(gpupass::name(pass));
         if (pass == gpupass::Pass::PresentBlit) // frameBoundary returns to what the present interrupted
             m_interrupted = m_current;
         m_current = pass;
@@ -97,6 +111,25 @@ public:
     };
 
 private:
+    void finishPass(const char* next) {
+        if (!m_waitQuery)
+            return;
+        const auto start = std::chrono::steady_clock::now();
+        auto elapsedMs = [&] {
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        };
+        m_waitContext->End(m_waitQuery.Get());
+        HRESULT hr = S_FALSE;
+        while ((hr = m_waitContext->GetData(m_waitQuery.Get(), nullptr, 0, 0)) == S_FALSE && elapsedMs() < 10000.0)
+            std::this_thread::yield();
+        if (hr == S_OK && elapsedMs() < 250.0)
+            return;
+        std::fprintf(stderr, "[gpu-wait] pass %s (before %s): %.0f ms, result 0x%08lx\n", gpupass::name(m_current),
+                     next, elapsedMs(), static_cast<unsigned long>(hr));
+        if (hr != S_OK)
+            m_waitQuery.Reset(); // the device is gone: the first line names the pass
+    }
+
     static constexpr size_t kRing = 8, kMaxMarks = 96, kWindow = 120;
     struct Slot {
         Microsoft::WRL::ComPtr<ID3D11Query> disjoint, end;
@@ -172,6 +205,8 @@ private:
         }
     }
 
+    Microsoft::WRL::ComPtr<ID3D11Query> m_waitQuery; // GSR_GPU_PASS_WAIT
+    ID3D11DeviceContext* m_waitContext = nullptr;
     ID3D11Device* m_device = nullptr;
     ID3D11DeviceContext* m_context = nullptr;
     bool m_on = false, m_raw = false;

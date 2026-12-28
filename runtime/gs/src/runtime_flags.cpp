@@ -133,6 +133,8 @@ RuntimeFlags parse() {
     if (const char* e = env("GSR_UPSCALE_SHARP"))
         f.upscaleSharp = (float)std::atof(e);
     f.upscaleTiming = present("GSR_UPSCALE_TIMING");
+    if (const char* e = env("GSR_GPU_PASS_WAIT"))
+        f.gpuPassWait = *e != '0';
     if (const char* e = env("GSR_GPU_PASS_TIMING"))
         f.gpuPassTiming = std::max(1, std::atoi(e));
     f.dlssLog = present("DRAKAN_DLSS_LOG");

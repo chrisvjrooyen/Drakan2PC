@@ -336,6 +336,8 @@ bool D3D11Backend::Impl::init() {
         upVendor = cfg.upscaler;
         tpLog = runtimeFlags().dlssLog;
         tpTiming = runtimeFlags().upscaleTiming;
+        if (runtimeFlags().gpuPassWait)
+            gpuPasses.waitAfterEachPass(dev.Get(), ctx.Get());
         if (runtimeFlags().gpuPassTiming)
             gpuPasses.enable(dev.Get(), ctx.Get(), runtimeFlags().gpuPassTiming == 2);
         if (m)

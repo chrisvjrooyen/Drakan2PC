@@ -124,7 +124,10 @@ Measurements and pictures: [fsr-upscaling.md](../journal/2026-12-22/fsr-upscalin
   below 85 %.
 - After an error or a lost graphics device it stops with one log line and a reason in the status row, and the game goes
   on. After a lost device a restart of the game is needed to use it again.
-- Not run yet: Radeon and Intel cards, AMD's machine learning version, GeForce RTX 40, screens above 60 Hz, HDR.
+- Intel UHD 630 and GTX 1050 Ti: FSR runs since the depth resize resets its blend state (it hung the Intel chip before);
+  it is slower than no upscaling on Intel, and faster on the GTX only at scale 4
+  ([fsr-intel-hang.md](../journal/2026-12-28/fsr-intel-hang.md)).
+- Not run yet: Radeon and other Intel cards, AMD's machine learning version, GeForce RTX 40, screens above 60 Hz, HDR.
 
 Measurements and the open questions: [frame-generation.md](../journal/2026-12-22/frame-generation.md) and
 [dlss-frame-generation-check.md](../journal/2026-12-23/dlss-frame-generation-check.md).

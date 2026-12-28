@@ -116,6 +116,7 @@ struct RuntimeFlags {
     std::optional<uint32_t> upscalePreset; // GSR_UPSCALE_PRESET: j=10 k=11 l=12 m=13, anything else 0 (auto)
     std::optional<float> upscaleSharp;     // GSR_UPSCALE_SHARP: atof; overrides Config::upscaleSharpness
     bool upscaleTiming = false;            // GSR_UPSCALE_TIMING: presence
+    bool gpuPassWait = false;              // GSR_GPU_PASS_WAIT: wait for the GPU after every pass, name one that hangs
     int gpuPassTiming = 0; // GSR_GPU_PASS_TIMING: 1 = GPU time per pass (gpu_pass_stats.h), 2 = also raw marks
     bool dlssLog = false;  // DRAKAN_DLSS_LOG: presence (backend tpLog and NGX log callback)
     std::optional<std::string> dlssDir;           // DRAKAN_DLSS_DIR: string; extra folder searched for nvngx_dlss.dll
